@@ -11,7 +11,11 @@ import {
 } from "../config";
 import { useTodosStore } from "./todoStore";
 import type { AgentUsage } from "../lib/agent";
-import { EMPTY_PROVIDER_KEYS, type ProviderKeys, type CustomEndpointKeys } from "../lib/keyring";
+import {
+  EMPTY_PROVIDER_KEYS,
+  type ProviderKeys,
+  type CustomEndpointKeys,
+} from "../lib/keyring";
 import {
   deleteSessionData,
   deriveTitle,
@@ -87,10 +91,7 @@ export type PendingSelection = {
   source: "terminal" | "editor";
 };
 
-export type ApprovalResponder = (
-  approvalId: string,
-  approved: boolean,
-) => void;
+export type ApprovalResponder = (approvalId: string, approved: boolean) => void;
 
 type StoreState = {
   live: Live;
@@ -113,7 +114,9 @@ type StoreState = {
   setCustomEndpointKeys: (keys: CustomEndpointKeys) => void;
 
   selectedModelId: string;
-  setSelectedModelId: (id: string) => void;
+  selectedOpenrouterModelId: string | null;
+  setSelectedModelId: (id: string, recentId?: string) => void;
+  setSelectedOpenrouterModelId: (id: string | null) => void;
 
   mini: MiniState;
   openMini: () => void;
@@ -229,10 +232,17 @@ export const useChatStore = create<StoreState>((set, get) => ({
   setCustomEndpointKeys: (keys) => set({ customEndpointKeys: keys }),
 
   selectedModelId: DEFAULT_MODEL_ID,
-  setSelectedModelId: (id) => {
-    set({ selectedModelId: id });
-    void pushRecentModel(id);
+  selectedOpenrouterModelId: null,
+  setSelectedModelId: (id, recentId = id) => {
+    set({
+      selectedModelId: id,
+      ...(id === "openrouter-custom"
+        ? {}
+        : { selectedOpenrouterModelId: null }),
+    });
+    void pushRecentModel(recentId);
   },
+  setSelectedOpenrouterModelId: (id) => set({ selectedOpenrouterModelId: id }),
 
   mini: { open: false },
   openMini: () => set({ mini: { open: true } }),
@@ -266,7 +276,10 @@ export const useChatStore = create<StoreState>((set, get) => ({
     set((s) => ({
       panelOpen: true,
       focusSignal: s.focusSignal + 1,
-      pendingSelections: [...s.pendingSelections, { id, text: trimmed, source }],
+      pendingSelections: [
+        ...s.pendingSelections,
+        { id, text: trimmed, source },
+      ],
     }));
   },
   consumeSelections: () => {
@@ -428,7 +441,8 @@ export function getAgentMeta(): AgentMeta {
 }
 
 export function getActiveProviderKey(): string | null {
-  const { selectedModelId, apiKeys, customEndpointKeys } = useChatStore.getState();
+  const { selectedModelId, apiKeys, customEndpointKeys } =
+    useChatStore.getState();
   if (isCompatModelId(selectedModelId)) {
     const eid = endpointIdFromCompatModel(selectedModelId);
     return customEndpointKeys[eid] ?? null;

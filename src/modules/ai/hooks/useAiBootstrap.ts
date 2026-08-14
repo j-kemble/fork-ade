@@ -25,6 +25,9 @@ export function useAiBootstrap(): {
   const setApiKeys = useChatStore((s) => s.setApiKeys);
   const setCustomEndpointKeys = useChatStore((s) => s.setCustomEndpointKeys);
   const setSelectedModelId = useChatStore((s) => s.setSelectedModelId);
+  const setSelectedOpenrouterModelId = useChatStore(
+    (s) => s.setSelectedOpenrouterModelId,
+  );
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const hydrateSessions = useChatStore((s) => s.hydrateSessions);
 
@@ -86,13 +89,31 @@ export function useAiBootstrap(): {
   // into chatStore so the dropdown reflects what the user picked in Settings.
   const initPrefs = usePreferencesStore((s) => s.init);
   const prefDefaultModel = usePreferencesStore((s) => s.defaultModelId);
+  const prefOpenrouterModelId = usePreferencesStore((s) => s.openrouterModelId);
   useEffect(() => {
     void initPrefs();
   }, [initPrefs]);
   useEffect(() => {
     if (!prefsHydrated) return;
+    if (prefDefaultModel !== "openrouter-custom") {
+      setSelectedOpenrouterModelId(null);
+    }
     setSelectedModelId(prefDefaultModel);
-  }, [prefsHydrated, prefDefaultModel, setSelectedModelId]);
+  }, [
+    prefsHydrated,
+    prefDefaultModel,
+    setSelectedModelId,
+    setSelectedOpenrouterModelId,
+  ]);
+  useEffect(() => {
+    if (!prefsHydrated || prefDefaultModel !== "openrouter-custom") return;
+    setSelectedOpenrouterModelId(prefOpenrouterModelId || null);
+  }, [
+    prefsHydrated,
+    prefDefaultModel,
+    prefOpenrouterModelId,
+    setSelectedOpenrouterModelId,
+  ]);
 
   useEffect(() => {
     void hydrateSessions();
