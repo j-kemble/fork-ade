@@ -147,6 +147,8 @@ export type Preferences = {
   openaiCompatibleContextLimit: number;
   customEndpoints: CustomEndpoint[];
   openrouterModelId: string;
+  openrouterModelContextLimit: number | null;
+  openrouterModelSupportsTools: boolean | null;
   sttProvider: SttProvider;
   groqSttModel: string;
   whispercppBaseURL: string;
@@ -237,6 +239,8 @@ const KEY_OPENAI_COMPAT_MODEL_ID = "openaiCompatibleModelId";
 const KEY_OPENAI_COMPAT_CONTEXT_LIMIT = "openaiCompatibleContextLimit";
 const KEY_CUSTOM_ENDPOINTS = "customEndpoints";
 const KEY_OPENROUTER_MODEL_ID = "openrouterModelId";
+const KEY_OPENROUTER_MODEL_CONTEXT_LIMIT = "openrouterModelContextLimit";
+const KEY_OPENROUTER_MODEL_SUPPORTS_TOOLS = "openrouterModelSupportsTools";
 const KEY_STT_PROVIDER = "sttProvider";
 const KEY_GROQ_STT_MODEL = "groqSttModel";
 const KEY_WHISPERCPP_BASE_URL = "whispercppBaseURL";
@@ -321,6 +325,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openaiCompatibleContextLimit: 128_000,
   customEndpoints: [],
   openrouterModelId: "",
+  openrouterModelContextLimit: null,
+  openrouterModelSupportsTools: null,
   sttProvider: DEFAULT_STT_PROVIDER,
   groqSttModel: "whisper-large-v3-turbo",
   whispercppBaseURL: WHISPERCPP_DEFAULT_BASE_URL,
@@ -370,7 +376,11 @@ async function writePref<T>(key: string, value: T): Promise<void> {
 }
 
 function isPersistedModelId(value: string): boolean {
-  return isKnownModelId(value) || isCompatModelId(value) || value.includes("/");
+  return (
+    isKnownModelId(value) ||
+    isCompatModelId(value) ||
+    value.startsWith("openrouter:")
+  );
 }
 
 export async function loadPreferences(): Promise<Preferences> {
@@ -379,6 +389,12 @@ export async function loadPreferences(): Promise<Preferences> {
   const entries = await store.entries();
   const map = new Map<string, unknown>(entries);
   const get = <T>(k: string): T | undefined => map.get(k) as T | undefined;
+  const storedOpenrouterContextLimit = get<unknown>(
+    KEY_OPENROUTER_MODEL_CONTEXT_LIMIT,
+  );
+  const storedOpenrouterSupportsTools = get<unknown>(
+    KEY_OPENROUTER_MODEL_SUPPORTS_TOOLS,
+  );
   return {
     theme: get<ThemePref>(KEY_THEME) ?? DEFAULT_PREFERENCES.theme,
     themeId: get<string>(KEY_THEME_ID) ?? DEFAULT_PREFERENCES.themeId,
@@ -459,6 +475,16 @@ export async function loadPreferences(): Promise<Preferences> {
     openrouterModelId:
       get<string>(KEY_OPENROUTER_MODEL_ID) ??
       DEFAULT_PREFERENCES.openrouterModelId,
+    openrouterModelContextLimit:
+      typeof storedOpenrouterContextLimit === "number" &&
+      Number.isSafeInteger(storedOpenrouterContextLimit) &&
+      storedOpenrouterContextLimit > 0
+        ? storedOpenrouterContextLimit
+        : null,
+    openrouterModelSupportsTools:
+      typeof storedOpenrouterSupportsTools === "boolean"
+        ? storedOpenrouterSupportsTools
+        : null,
     sttProvider:
       get<SttProvider>(KEY_STT_PROVIDER) ?? DEFAULT_PREFERENCES.sttProvider,
     groqSttModel:
@@ -715,6 +741,23 @@ export async function setOpenrouterModelId(value: string): Promise<void> {
   await writePref(KEY_OPENROUTER_MODEL_ID, value);
 }
 
+export async function setOpenrouterModelContextLimit(
+  value: number | null,
+): Promise<void> {
+  const normalized =
+    value != null && Number.isSafeInteger(value) && value > 0 ? value : null;
+  await writePref(KEY_OPENROUTER_MODEL_CONTEXT_LIMIT, normalized);
+}
+
+export async function setOpenrouterModelSupportsTools(
+  value: boolean | null,
+): Promise<void> {
+  await writePref(
+    KEY_OPENROUTER_MODEL_SUPPORTS_TOOLS,
+    typeof value === "boolean" ? value : null,
+  );
+}
+
 export async function setSttProvider(value: SttProvider): Promise<void> {
   await writePref(KEY_STT_PROVIDER, value);
 }
@@ -927,6 +970,8 @@ export async function onPreferencesChange(
     [KEY_OPENAI_COMPAT_CONTEXT_LIMIT]: "openaiCompatibleContextLimit",
     [KEY_CUSTOM_ENDPOINTS]: "customEndpoints",
     [KEY_OPENROUTER_MODEL_ID]: "openrouterModelId",
+    [KEY_OPENROUTER_MODEL_CONTEXT_LIMIT]: "openrouterModelContextLimit",
+    [KEY_OPENROUTER_MODEL_SUPPORTS_TOOLS]: "openrouterModelSupportsTools",
     [KEY_STT_PROVIDER]: "sttProvider",
     [KEY_GROQ_STT_MODEL]: "groqSttModel",
     [KEY_WHISPERCPP_BASE_URL]: "whispercppBaseURL",

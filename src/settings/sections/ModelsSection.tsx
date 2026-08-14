@@ -73,7 +73,9 @@ import {
   setOpenaiCompatibleBaseURL,
   setOpenaiCompatibleContextLimit,
   setOpenaiCompatibleModelId,
+  setOpenrouterModelContextLimit,
   setOpenrouterModelId,
+  setOpenrouterModelSupportsTools,
   setRecentModelIds,
   setSttProvider,
   setWhispercppBaseURL,
@@ -334,6 +336,8 @@ export function ModelsSection() {
   const removeProvider = (id: ProviderId) => {
     if (id === "openrouter") {
       void setOpenrouterModelId("");
+      void setOpenrouterModelContextLimit(null);
+      void setOpenrouterModelSupportsTools(null);
       void onClearKey(id);
     } else if (isLocalProvider(id)) {
       const cfg = localConfig(id);
@@ -629,6 +633,12 @@ function DefaultModelPicker({
                         const openrouterModel = mod as OpenRouterModelInfo;
                         void setOpenrouterModelId(
                           openrouterModel.openrouterModelId,
+                        );
+                        void setOpenrouterModelContextLimit(
+                          openrouterModel.contextLength,
+                        );
+                        void setOpenrouterModelSupportsTools(
+                          openrouterModel.supportsTools,
                         );
                         void setDefaultModel("openrouter-custom");
                       } else {
@@ -1106,6 +1116,11 @@ function OpenRouterModelField({
   const selected = catalog.models.find(
     (model) => model.openrouterModelId === value.trim(),
   );
+  const commit = (nextValue: string, model = selected) => {
+    onCommit(nextValue);
+    void setOpenrouterModelContextLimit(model?.contextLength ?? null);
+    void setOpenrouterModelSupportsTools(model?.supportsTools ?? null);
+  };
 
   return (
     <div className="flex flex-1 flex-col gap-1.5">
@@ -1113,7 +1128,7 @@ function OpenRouterModelField({
         <Input
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          onBlur={() => onCommit(value.trim())}
+          onBlur={() => commit(value.trim())}
           placeholder={placeholder}
           spellCheck={false}
           className="h-8 flex-1 font-mono text-[11.5px]"
@@ -1143,7 +1158,7 @@ function OpenRouterModelField({
                 key={model.openrouterModelId}
                 onSelect={() => {
                   onChange(model.openrouterModelId);
-                  onCommit(model.openrouterModelId);
+                  commit(model.openrouterModelId, model);
                 }}
                 className="flex items-start gap-2 text-[11.5px]"
               >

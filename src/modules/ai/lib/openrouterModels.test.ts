@@ -1,8 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
 import {
+  getOpenRouterModelContextLimit,
+  loadOpenRouterCatalog,
   parseOpenRouterModels,
   toOpenRouterModelInfo,
 } from "./openrouterModels";
+
+function responseFor(id: string, contextLength = 100_000) {
+  const body = JSON.stringify({
+    data: [{ id, context_length: contextLength, supported_parameters: [] }],
+  });
+  return {
+    status: 200,
+    headers: {},
+    body: Array.from(new TextEncoder().encode(body)),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  invokeMock.mockReset();
+});
 
 describe("OpenRouter model catalog", () => {
   it("maps catalog metadata into selectable model info", () => {
@@ -23,7 +53,7 @@ describe("OpenRouter model catalog", () => {
     );
 
     expect(model).toMatchObject({
-      id: "anthropic/claude-sonnet-4.5",
+      id: "openrouter:anthropic/claude-sonnet-4.5",
       provider: "openrouter",
       label: "Claude Sonnet 4.5",
       openrouterModelId: "anthropic/claude-sonnet-4.5",
@@ -54,5 +84,55 @@ describe("OpenRouter model catalog", () => {
     expect(() => parseOpenRouterModels(JSON.stringify({ data: {} }))).toThrow(
       "invalid model catalog",
     );
+  });
+
+  it("skips entries with malformed consumed fields", () => {
+    const models = parseOpenRouterModels(
+      JSON.stringify({
+        data: [
+          { id: "bad/context", context_length: "200000" },
+          { id: "bad/modalities", architecture: { input_modalities: [1] } },
+          { id: "bad/parameters", supported_parameters: ["tools", 2] },
+          {
+            id: "valid/model",
+            context_length: 64_000,
+            architecture: { input_modalities: ["text"] },
+          },
+        ],
+      }),
+    );
+
+    expect(models).toHaveLength(1);
+    expect(models[0]).toMatchObject({
+      id: "openrouter:valid/model",
+      contextLength: 64_000,
+    });
+  });
+
+  it("does not reuse a valid-TTL catalog after API-key rotation", async () => {
+    invokeMock.mockResolvedValueOnce(responseFor("provider-a/model", 32_000));
+    await loadOpenRouterCatalog("key-a");
+    expect(getOpenRouterModelContextLimit("provider-a/model")).toBe(32_000);
+
+    invokeMock.mockResolvedValueOnce(responseFor("provider-b/model", 64_000));
+    await loadOpenRouterCatalog("key-b");
+
+    expect(getOpenRouterModelContextLimit("provider-a/model")).toBeUndefined();
+    expect(getOpenRouterModelContextLimit("provider-b/model")).toBe(64_000);
+  });
+
+  it("does not let an old in-flight request overwrite a rotated key", async () => {
+    const oldRequest = deferred<ReturnType<typeof responseFor>>();
+    invokeMock.mockReturnValueOnce(oldRequest.promise);
+    const oldLoad = loadOpenRouterCatalog("key-in-flight-a");
+
+    invokeMock.mockResolvedValueOnce(responseFor("provider-b/model", 96_000));
+    await loadOpenRouterCatalog("key-in-flight-b");
+
+    oldRequest.resolve(responseFor("provider-a/model", 16_000));
+    await oldLoad;
+
+    expect(getOpenRouterModelContextLimit("provider-b/model")).toBe(96_000);
+    expect(getOpenRouterModelContextLimit("provider-a/model")).toBeUndefined();
   });
 });

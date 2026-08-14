@@ -5,6 +5,7 @@ import type { ModelCapabilities, ModelInfo } from "../config";
 const OPENROUTER_MODELS_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=text";
 const CATALOG_TTL_MS = 5 * 60_000;
+export const OPENROUTER_MODEL_ID_PREFIX = "openrouter:";
 
 type HttpResponse = {
   status: number;
@@ -67,9 +68,15 @@ const EMPTY_SNAPSHOT: OpenRouterCatalogSnapshot = {
 };
 
 let snapshot = EMPTY_SNAPSHOT;
-let request: Promise<void> | null = null;
-const knownBatchOnlyIds = new Set<string>();
+let activeApiKey = "";
+type CatalogRequest = { apiKey: string; promise: Promise<void> };
+let request: CatalogRequest | null = null;
+const knownBatchOnlyIdsByKey = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
+
+export function openRouterInternalModelId(openrouterModelId: string): string {
+  return `${OPENROUTER_MODEL_ID_PREFIX}${openrouterModelId}`;
+}
 
 function notify(): void {
   for (const listener of listeners) listener();
@@ -99,6 +106,114 @@ function pricePerMillion(value: string | null | undefined): number | null {
   if (!value) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed * 1_000_000 : null;
+}
+
+const INVALID_FIELD = Symbol("invalid-field");
+type InvalidField = typeof INVALID_FIELD;
+type RemoteRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is RemoteRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function optionalString(
+  record: RemoteRecord,
+  key: string,
+): string | null | undefined | InvalidField {
+  if (!(key in record)) return undefined;
+  const value = record[key];
+  if (value === null) return null;
+  if (typeof value !== "string") return INVALID_FIELD;
+  const normalized = value.trim();
+  return normalized || null;
+}
+
+function optionalStringArray(
+  record: RemoteRecord,
+  key: string,
+): string[] | null | undefined | InvalidField {
+  if (!(key in record)) return undefined;
+  const value = record[key];
+  if (value === null) return null;
+  if (
+    !Array.isArray(value) ||
+    !value.every((item) => typeof item === "string")
+  ) {
+    return INVALID_FIELD;
+  }
+  return value.map((item) => item.trim()).filter(Boolean);
+}
+
+function optionalContextLength(
+  record: RemoteRecord,
+): number | null | undefined | InvalidField {
+  if (!("context_length" in record)) return undefined;
+  const value = record.context_length;
+  if (value === null) return null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : INVALID_FIELD;
+}
+
+function optionalRecord(
+  record: RemoteRecord,
+  key: string,
+): RemoteRecord | null | undefined | InvalidField {
+  if (!(key in record)) return undefined;
+  const value = record[key];
+  if (value === null) return null;
+  return isRecord(value) ? value : INVALID_FIELD;
+}
+
+function normalizeOpenRouterModel(value: unknown): OpenRouterModel | null {
+  if (!isRecord(value)) return null;
+
+  const id = optionalString(value, "id");
+  if (typeof id !== "string") return null;
+
+  const name = optionalString(value, "name");
+  const description = optionalString(value, "description");
+  const contextLength = optionalContextLength(value);
+  const supportedParameters = optionalStringArray(
+    value,
+    "supported_parameters",
+  );
+  const architecture = optionalRecord(value, "architecture");
+  const pricing = optionalRecord(value, "pricing");
+  if (
+    name === INVALID_FIELD ||
+    description === INVALID_FIELD ||
+    contextLength === INVALID_FIELD ||
+    supportedParameters === INVALID_FIELD ||
+    architecture === INVALID_FIELD ||
+    pricing === INVALID_FIELD
+  ) {
+    return null;
+  }
+
+  const inputModalities =
+    architecture && optionalStringArray(architecture, "input_modalities");
+  if (inputModalities === INVALID_FIELD) return null;
+
+  const prompt = pricing && optionalString(pricing, "prompt");
+  const completion = pricing && optionalString(pricing, "completion");
+  if (prompt === INVALID_FIELD || completion === INVALID_FIELD) return null;
+
+  return {
+    id,
+    name,
+    description,
+    context_length: contextLength,
+    architecture:
+      inputModalities === undefined || inputModalities === null
+        ? null
+        : { input_modalities: inputModalities },
+    pricing:
+      prompt === undefined && completion === undefined
+        ? null
+        : { prompt: prompt ?? null, completion: completion ?? null },
+    supported_parameters: supportedParameters,
+  };
 }
 
 function capabilitiesForModel(model: OpenRouterModel): ModelCapabilities {
@@ -134,15 +249,25 @@ function isBatchOnlyModel(model: OpenRouterModel): boolean {
   return parameters.some((parameter) => parameter.toLowerCase() === "batch");
 }
 
+function knownBatchOnlyIds(): Set<string> {
+  let ids = knownBatchOnlyIdsByKey.get(activeApiKey);
+  if (!ids) {
+    ids = new Set<string>();
+    knownBatchOnlyIdsByKey.set(activeApiKey, ids);
+  }
+  return ids;
+}
+
 export function toOpenRouterModelInfo(
-  model: OpenRouterModel,
+  model: unknown,
 ): OpenRouterModelInfo | null {
-  const id = model.id.trim();
-  if (!id) return null;
-  const parameters = new Set(model.supported_parameters ?? []);
+  const normalized = normalizeOpenRouterModel(model);
+  if (!normalized) return null;
+  const id = normalized.id;
+  const parameters = new Set(normalized.supported_parameters ?? []);
   const batchOnly =
-    isBatchOnlyModel(model) || knownBatchOnlyIds.has(model.id.trim());
-  const inputs = model.architecture?.input_modalities ?? [];
+    isBatchOnlyModel(normalized) || knownBatchOnlyIds().has(normalized.id);
+  const inputs = normalized.architecture?.input_modalities ?? [];
   const tags = [
     ...(inputs.includes("image") ? (["vision"] as const) : []),
     ...(parameters.has("reasoning") ? (["reasoning"] as const) : []),
@@ -150,38 +275,38 @@ export function toOpenRouterModelInfo(
   ];
 
   return {
-    id,
+    id: openRouterInternalModelId(id),
     provider: "openrouter",
-    label: model.name?.trim() || id,
+    label: normalized.name || id,
     hint: batchOnly
       ? "Batch only"
       : parameters.has("tools")
         ? "Tools"
         : "OpenRouter",
-    description: model.description?.trim() || id,
-    capabilities: capabilitiesForModel(model),
+    description: normalized.description || id,
+    capabilities: capabilitiesForModel(normalized),
     tags,
     supportsTemperature: parameters.has("temperature"),
     openrouterModelId: id,
-    contextLength: model.context_length ?? 128_000,
-    inputPricePerMillion: pricePerMillion(model.pricing?.prompt),
-    outputPricePerMillion: pricePerMillion(model.pricing?.completion),
+    contextLength: normalized.context_length ?? 128_000,
+    inputPricePerMillion: pricePerMillion(normalized.pricing?.prompt),
+    outputPricePerMillion: pricePerMillion(normalized.pricing?.completion),
     supportsTools: parameters.has("tools"),
     batchOnly,
   };
 }
 
 export function parseOpenRouterModels(body: string): OpenRouterModelInfo[] {
-  const parsed = JSON.parse(body) as { data?: unknown };
-  if (!Array.isArray(parsed.data)) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw new Error("OpenRouter returned an invalid model catalog.");
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.data)) {
     throw new Error("OpenRouter returned an invalid model catalog.");
   }
   return parsed.data
-    .filter((model): model is OpenRouterModel => {
-      if (!model || typeof model !== "object") return false;
-      const id = (model as { id?: unknown }).id;
-      return typeof id === "string";
-    })
     .map(toOpenRouterModelInfo)
     .filter((model): model is OpenRouterModelInfo => model !== null);
 }
@@ -219,9 +344,7 @@ export function useOpenRouterCatalog(
 
   useEffect(() => {
     if (!apiKey) {
-      if (snapshot.status !== "idle" || snapshot.models.length > 0) {
-        setSnapshot(EMPTY_SNAPSHOT);
-      }
+      activateApiKey("");
       return;
     }
     void loadOpenRouterCatalog(apiKey);
@@ -234,7 +357,9 @@ export async function loadOpenRouterCatalog(
   apiKey: string,
   force = false,
 ): Promise<void> {
-  if (!apiKey.trim()) return;
+  const normalizedApiKey = apiKey.trim();
+  if (!normalizedApiKey) return;
+  activateApiKey(normalizedApiKey);
   if (
     !force &&
     snapshot.status === "ready" &&
@@ -243,11 +368,12 @@ export async function loadOpenRouterCatalog(
   ) {
     return;
   }
-  if (request) return request;
+  if (request?.apiKey === normalizedApiKey) return request.promise;
 
   setSnapshot({ ...snapshot, status: "loading", error: null });
-  request = fetchOpenRouterModels(apiKey)
+  const promise = fetchOpenRouterModels(normalizedApiKey)
     .then((models) => {
+      if (activeApiKey !== normalizedApiKey) return;
       setSnapshot({
         models,
         status: "ready",
@@ -256,6 +382,7 @@ export async function loadOpenRouterCatalog(
       });
     })
     .catch((error) => {
+      if (activeApiKey !== normalizedApiKey) return;
       setSnapshot({
         ...snapshot,
         status: "error",
@@ -263,14 +390,22 @@ export async function loadOpenRouterCatalog(
       });
     })
     .finally(() => {
-      request = null;
+      if (request?.apiKey === normalizedApiKey) request = null;
     });
-  return request;
+  request = { apiKey: normalizedApiKey, promise };
+  return promise;
+}
+
+function activateApiKey(apiKey: string): void {
+  if (activeApiKey === apiKey) return;
+  activeApiKey = apiKey;
+  request = null;
+  setSnapshot(EMPTY_SNAPSHOT);
 }
 
 export function markOpenRouterModelBatchOnly(modelId: string): void {
   if (!modelId.trim()) return;
-  knownBatchOnlyIds.add(modelId);
+  knownBatchOnlyIds().add(modelId);
   const models = snapshot.models.map((model) =>
     model.openrouterModelId === modelId
       ? { ...model, batchOnly: true, hint: "Batch only" }
@@ -287,4 +422,12 @@ export function getOpenRouterModelContextLimit(
   if (!modelId) return undefined;
   return snapshot.models.find((model) => model.openrouterModelId === modelId)
     ?.contextLength;
+}
+
+export function getOpenRouterModelSupportsTools(
+  modelId: string | undefined,
+): boolean | undefined {
+  if (!modelId) return undefined;
+  return snapshot.models.find((model) => model.openrouterModelId === modelId)
+    ?.supportsTools;
 }

@@ -27,7 +27,10 @@ import { compactModelMessagesDetailed } from "./compact";
 import type { ProviderKeys, CustomEndpointKeys } from "./keyring";
 import { prepareAgentPrompt } from "./prompt";
 import { createProxyFetch } from "./proxyFetch";
-import { getOpenRouterModelContextLimit } from "./openrouterModels";
+import {
+  getOpenRouterModelContextLimit,
+  getOpenRouterModelSupportsTools,
+} from "./openrouterModels";
 
 const localProxyFetch = createProxyFetch({ allowPrivateNetwork: true });
 
@@ -364,6 +367,8 @@ export type RunAgentOptions = {
   openaiCompatibleModelId?: string;
   openaiCompatibleContextLimit?: number;
   openrouterModelId?: string;
+  openrouterModelContextLimit?: number | null;
+  openrouterModelSupportsTools?: boolean | null;
   customEndpoints?: readonly CustomEndpoint[];
   customEndpointKeys?: CustomEndpointKeys;
   planMode?: boolean;
@@ -409,7 +414,9 @@ export async function runAgentStream(opts: RunAgentOptions) {
     ? endpoints.find((e) => e.id === endpointIdFromCompatModel(modelId))
         ?.contextLimit
     : modelId === "openrouter-custom"
-      ? getOpenRouterModelContextLimit(opts.openrouterModelId)
+      ? (getOpenRouterModelContextLimit(opts.openrouterModelId) ??
+        opts.openrouterModelContextLimit ??
+        undefined)
       : opts.openaiCompatibleContextLimit;
   const compact = compactModelMessagesDetailed(
     prunedHistory,
@@ -428,12 +435,22 @@ export async function runAgentStream(opts: RunAgentOptions) {
   );
 
   let stepsSeen = 0;
+  const openrouterSupportsTools =
+    modelId === "openrouter-custom"
+      ? (getOpenRouterModelSupportsTools(opts.openrouterModelId) ??
+        opts.openrouterModelSupportsTools ??
+        true)
+      : true;
+  const tools = openrouterSupportsTools
+    ? buildTools(opts.toolContext)
+    : undefined;
+
   return streamText({
     model,
     system: prompt.system,
     messages: prompt.messages,
     allowSystemInMessages: false,
-    tools: buildTools(opts.toolContext),
+    tools,
     stopWhen: stepCountIs(MAX_AGENT_STEPS),
     abortSignal: opts.abortSignal,
     onStepFinish: (step) => {

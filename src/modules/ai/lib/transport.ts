@@ -63,6 +63,8 @@ type Deps = {
   getOpenaiCompatibleModelId?: () => string | undefined;
   getOpenaiCompatibleContextLimit?: () => number | undefined;
   getOpenrouterModelId?: () => string | undefined;
+  getOpenrouterModelContextLimit?: () => number | null | undefined;
+  getOpenrouterModelSupportsTools?: () => boolean | null | undefined;
   getCustomEndpoints?: () => readonly CustomEndpoint[];
   getCustomEndpointKeys?: () => CustomEndpointKeys;
   onStep?: (step: string | null) => void;
@@ -106,6 +108,8 @@ export function createContextAwareTransport(deps: Deps) {
       openaiCompatibleModelId: deps.getOpenaiCompatibleModelId?.(),
       openaiCompatibleContextLimit: deps.getOpenaiCompatibleContextLimit?.(),
       openrouterModelId: deps.getOpenrouterModelId?.(),
+      openrouterModelContextLimit: deps.getOpenrouterModelContextLimit?.(),
+      openrouterModelSupportsTools: deps.getOpenrouterModelSupportsTools?.(),
       customEndpoints: deps.getCustomEndpoints?.(),
       customEndpointKeys: deps.getCustomEndpointKeys?.(),
       planMode: deps.getPlanMode?.(),
@@ -118,6 +122,7 @@ export function createContextAwareTransport(deps: Deps) {
       onError: (error) => {
         const message = formatAiError(error);
         if (
+          deps.getModelId() === "openrouter-custom" &&
           /batch-only model|only available through the batch api/i.test(message)
         ) {
           const modelId = deps.getOpenrouterModelId?.();

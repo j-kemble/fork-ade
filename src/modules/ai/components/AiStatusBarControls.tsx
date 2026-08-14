@@ -64,7 +64,11 @@ import {
 } from "../lib/openrouterModels";
 import { useChatStore } from "../store/chatStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
-import { setOpenrouterModelId } from "@/modules/settings/store";
+import {
+  setOpenrouterModelContextLimit,
+  setOpenrouterModelId,
+  setOpenrouterModelSupportsTools,
+} from "@/modules/settings/store";
 
 const PROVIDER_ICON = {
   openai: ChatGptIcon,
@@ -464,7 +468,9 @@ function ModelDropdown() {
                     }
                     if (isOpenRouterModelInfo(m)) {
                       void setOpenrouterModelId(m.openrouterModelId);
-                      setSelected("openrouter-custom", m.openrouterModelId);
+                      void setOpenrouterModelContextLimit(m.contextLength);
+                      void setOpenrouterModelSupportsTools(m.supportsTools);
+                      setSelected("openrouter-custom", m.id);
                     } else {
                       setSelected(m.id);
                     }

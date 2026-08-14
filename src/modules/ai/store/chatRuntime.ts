@@ -73,6 +73,10 @@ function makeChat(sessionId: string): Chat<UIMessage> {
       usePreferencesStore.getState().openaiCompatibleContextLimit,
     getOpenrouterModelId: () =>
       usePreferencesStore.getState().openrouterModelId,
+    getOpenrouterModelContextLimit: () =>
+      usePreferencesStore.getState().openrouterModelContextLimit,
+    getOpenrouterModelSupportsTools: () =>
+      usePreferencesStore.getState().openrouterModelSupportsTools,
     getCustomEndpoints: () => usePreferencesStore.getState().customEndpoints,
     getCustomEndpointKeys: () => useChatStore.getState().customEndpointKeys,
     onStep: (step) => {
