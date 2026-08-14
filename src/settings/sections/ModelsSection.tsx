@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { VirtualizedList } from "@/components/VirtualizedList";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,6 +49,7 @@ import {
 } from "@/modules/ai/lib/keyring";
 import { useChatStore } from "@/modules/ai/store/chatStore";
 import {
+  findOpenRouterModel,
   loadOpenRouterCatalog,
   type OpenRouterModelInfo,
   useOpenRouterCatalog,
@@ -92,7 +94,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { ProviderKeyCard } from "../components/ProviderKeyCard";
 import { SectionHeader } from "../components/SectionHeader";
@@ -579,13 +581,18 @@ function DefaultModelPicker({
   const openrouterModelId = usePreferencesStore((s) => s.openrouterModelId);
   const m =
     defaultModel === "openrouter-custom"
-      ? (openrouterCatalog.models.find(
-          (model) => model.openrouterModelId === openrouterModelId,
-        ) ?? getModel(defaultModel))
+      ? (findOpenRouterModel(openrouterCatalog.models, openrouterModelId) ??
+        getModel(defaultModel))
       : getModel(defaultModel);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open && openrouterApiKey) {
+          void loadOpenRouterCatalog(openrouterApiKey);
+        }
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
@@ -625,52 +632,72 @@ function DefaultModelPicker({
                   <ProviderIcon provider={p.id} size={11} />
                   <span>{p.label}</span>
                 </div>
-                {models.map((mod) => (
-                  <DropdownMenuItem
-                    key={mod.id}
-                    onSelect={() => {
-                      if (p.id === "openrouter") {
-                        const openrouterModel = mod as OpenRouterModelInfo;
-                        void setOpenrouterModelId(
-                          openrouterModel.openrouterModelId,
-                        );
-                        void setOpenrouterModelContextLimit(
-                          openrouterModel.contextLength,
-                        );
-                        void setOpenrouterModelSupportsTools(
-                          openrouterModel.supportsTools,
-                        );
-                        void setDefaultModel("openrouter-custom");
-                      } else {
-                        void setDefaultModel(mod.id as ModelId);
-                      }
-                    }}
-                    className={cn(
-                      "flex items-start gap-2 text-[12px]",
-                      ((p.id === "openrouter" &&
-                        (mod as OpenRouterModelInfo).openrouterModelId ===
-                          openrouterModelId &&
-                        defaultModel === "openrouter-custom") ||
-                        (p.id !== "openrouter" && mod.id === defaultModel)) &&
-                        "bg-accent/50",
-                    )}
-                  >
-                    <span className="flex flex-1 flex-col">
-                      <span className="flex items-center gap-1.5">
-                        <span>{mod.label}</span>
-                        {p.id === "openrouter" &&
-                        (mod as OpenRouterModelInfo).batchOnly ? (
-                          <span className="text-[9px] text-amber-600 dark:text-amber-400">
-                            Batch only
+                {p.id === "openrouter" ? (
+                  <VirtualizedList
+                    items={openrouterCatalog.models}
+                    getItemKey={(mod) => mod.id}
+                    estimateSize={49}
+                    className="max-h-72"
+                    renderItem={(mod) => {
+                      const openrouterModel = mod as OpenRouterModelInfo;
+                      return (
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            void setOpenrouterModelId(
+                              openrouterModel.openrouterModelId,
+                            );
+                            void setOpenrouterModelContextLimit(
+                              openrouterModel.contextLength,
+                            );
+                            void setOpenrouterModelSupportsTools(
+                              openrouterModel.supportsTools,
+                            );
+                            void setDefaultModel("openrouter-custom");
+                          }}
+                          className={cn(
+                            "flex items-start gap-2 text-[12px]",
+                            openrouterModel.openrouterModelId ===
+                              openrouterModelId &&
+                              defaultModel === "openrouter-custom" &&
+                              "bg-accent/50",
+                          )}
+                        >
+                          <span className="flex flex-1 flex-col">
+                            <span className="flex items-center gap-1.5">
+                              <span>{mod.label}</span>
+                              {openrouterModel.batchOnly ? (
+                                <span className="text-[9px] text-amber-600 dark:text-amber-400">
+                                  Batch only
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {mod.description}
+                            </span>
                           </span>
-                        ) : null}
+                        </DropdownMenuItem>
+                      );
+                    }}
+                  />
+                ) : (
+                  models.map((mod) => (
+                    <DropdownMenuItem
+                      key={mod.id}
+                      onSelect={() => void setDefaultModel(mod.id as ModelId)}
+                      className={cn(
+                        "flex items-start gap-2 text-[12px]",
+                        mod.id === defaultModel && "bg-accent/50",
+                      )}
+                    >
+                      <span className="flex flex-1 flex-col">
+                        <span>{mod.label}</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {mod.description}
+                        </span>
                       </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {mod.description}
-                      </span>
-                    </span>
-                  </DropdownMenuItem>
-                ))}
+                    </DropdownMenuItem>
+                  ))
+                )}
               </div>
             );
           })}
@@ -1113,9 +1140,22 @@ function OpenRouterModelField({
   onCommit: (value: string) => void;
 }) {
   const catalog = useOpenRouterCatalog(apiKey);
+  const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+  const searchRef = useRef<HTMLInputElement>(null);
   const selected = catalog.models.find(
     (model) => model.openrouterModelId === value.trim(),
   );
+  const filteredModels = useMemo(() => {
+    const query = deferredSearch.trim().toLowerCase();
+    if (!query) return catalog.models;
+    return catalog.models.filter(
+      (model) =>
+        model.label.toLowerCase().includes(query) ||
+        model.openrouterModelId.toLowerCase().includes(query) ||
+        model.description.toLowerCase().includes(query),
+    );
+  }, [catalog.models, deferredSearch]);
   const commit = (nextValue: string, model = selected) => {
     onCommit(nextValue);
     void setOpenrouterModelContextLimit(model?.contextLength ?? null);
@@ -1133,7 +1173,14 @@ function OpenRouterModelField({
           spellCheck={false}
           className="h-8 flex-1 font-mono text-[11.5px]"
         />
-        <DropdownMenu>
+        <DropdownMenu
+          onOpenChange={(open) => {
+            if (open) {
+              setSearch("");
+              void loadOpenRouterCatalog(apiKey ?? "");
+            }
+          }}
+        >
           <DropdownMenuTrigger asChild>
             <Button
               size="sm"
@@ -1151,34 +1198,56 @@ function OpenRouterModelField({
           <DropdownMenuContent
             align="end"
             collisionPadding={12}
-            className="max-h-80 min-w-80 overflow-y-auto"
+            className="flex h-80 min-h-0 min-w-80 flex-col overflow-hidden"
           >
-            {catalog.models.map((model) => (
-              <DropdownMenuItem
-                key={model.openrouterModelId}
-                onSelect={() => {
-                  onChange(model.openrouterModelId);
-                  commit(model.openrouterModelId, model);
-                }}
-                className="flex items-start gap-2 text-[11.5px]"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate">{model.label}</span>
-                    {model.batchOnly ? (
-                      <span className="shrink-0 text-[9px] text-amber-600 dark:text-amber-400">
-                        Batch only
+            <div className="shrink-0 border-b border-border/60 p-2">
+              <Input
+                ref={searchRef}
+                autoFocus
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => event.stopPropagation()}
+                placeholder="Search OpenRouter models"
+                className="h-7 rounded-md text-[11px]"
+              />
+            </div>
+            {filteredModels.length > 0 ? (
+              <VirtualizedList
+                items={filteredModels}
+                getItemKey={(model) => model.openrouterModelId}
+                estimateSize={44}
+                className="min-h-0 flex-1"
+                renderItem={(model) => (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      onChange(model.openrouterModelId);
+                      commit(model.openrouterModelId, model);
+                    }}
+                    className="flex items-start gap-2 text-[11.5px]"
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate">{model.label}</span>
+                        {model.batchOnly ? (
+                          <span className="shrink-0 text-[9px] text-amber-600 dark:text-amber-400">
+                            Batch only
+                          </span>
+                        ) : null}
                       </span>
-                    ) : null}
-                  </span>
-                  <span className="truncate font-mono text-[10px] text-muted-foreground">
-                    {model.openrouterModelId}
-                  </span>
-                </span>
-              </DropdownMenuItem>
-            ))}
+                      <span className="truncate font-mono text-[10px] text-muted-foreground">
+                        {model.openrouterModelId}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                )}
+              />
+            ) : (
+              <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
+                No models match.
+              </div>
+            )}
             {catalog.status === "error" ? (
-              <div className="flex items-center gap-2 px-2 py-2 text-[10.5px] text-destructive">
+              <div className="flex shrink-0 items-center gap-2 px-2 py-2 text-[10.5px] text-destructive">
                 <span className="min-w-0 flex-1">{catalog.error}</span>
                 <Button
                   size="sm"

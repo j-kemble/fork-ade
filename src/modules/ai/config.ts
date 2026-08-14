@@ -829,9 +829,11 @@ export function estimateCost(
     outputTokens: number;
     cachedInputTokens: number;
   },
+  pricingOverride?: ModelPricing | null,
 ): number | null {
   if (!modelId) return null;
-  const p = MODEL_PRICING[modelId];
+  const p =
+    pricingOverride === undefined ? MODEL_PRICING[modelId] : pricingOverride;
   if (!p) return null;
   const fresh = Math.max(0, usage.inputTokens - usage.cachedInputTokens);
   const cached = usage.cachedInputTokens;

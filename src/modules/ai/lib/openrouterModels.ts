@@ -424,6 +424,14 @@ export function getOpenRouterModelContextLimit(
     ?.contextLength;
 }
 
+export function findOpenRouterModel(
+  models: readonly OpenRouterModelInfo[],
+  modelId: string | undefined,
+): OpenRouterModelInfo | undefined {
+  if (!modelId) return undefined;
+  return models.find((model) => model.openrouterModelId === modelId);
+}
+
 export function getOpenRouterModelSupportsTools(
   modelId: string | undefined,
 ): boolean | undefined {

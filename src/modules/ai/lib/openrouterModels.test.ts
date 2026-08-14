@@ -5,6 +5,7 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import {
+  findOpenRouterModel,
   getOpenRouterModelContextLimit,
   loadOpenRouterCatalog,
   parseOpenRouterModels,
@@ -35,6 +36,21 @@ beforeEach(() => {
 });
 
 describe("OpenRouter model catalog", () => {
+  it("resolves the selected provider model without the internal id prefix", () => {
+    const [model] = parseOpenRouterModels(
+      JSON.stringify({
+        data: [{ id: "anthropic/claude-sonnet-4.5", name: "Claude" }],
+      }),
+    );
+
+    expect(findOpenRouterModel([model], "anthropic/claude-sonnet-4.5")).toBe(
+      model,
+    );
+    expect(
+      findOpenRouterModel([model], "openrouter:anthropic/claude-sonnet-4.5"),
+    ).toBeUndefined();
+  });
+
   it("maps catalog metadata into selectable model info", () => {
     const [model] = parseOpenRouterModels(
       JSON.stringify({

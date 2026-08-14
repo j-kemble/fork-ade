@@ -114,7 +114,9 @@ type StoreState = {
   setCustomEndpointKeys: (keys: CustomEndpointKeys) => void;
 
   selectedModelId: string;
+  selectedOpenrouterModelId: string | null;
   setSelectedModelId: (id: string, recentId?: string) => void;
+  setSelectedOpenrouterModelId: (id: string | null) => void;
 
   mini: MiniState;
   openMini: () => void;
@@ -230,10 +232,17 @@ export const useChatStore = create<StoreState>((set, get) => ({
   setCustomEndpointKeys: (keys) => set({ customEndpointKeys: keys }),
 
   selectedModelId: DEFAULT_MODEL_ID,
+  selectedOpenrouterModelId: null,
   setSelectedModelId: (id, recentId = id) => {
-    set({ selectedModelId: id });
+    set({
+      selectedModelId: id,
+      ...(id === "openrouter-custom"
+        ? {}
+        : { selectedOpenrouterModelId: null }),
+    });
     void pushRecentModel(recentId);
   },
+  setSelectedOpenrouterModelId: (id) => set({ selectedOpenrouterModelId: id }),
 
   mini: { open: false },
   openMini: () => set({ mini: { open: true } }),

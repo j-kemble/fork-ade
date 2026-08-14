@@ -9,6 +9,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { fmtShortcut, MOD_KEY } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { VirtualizedList } from "@/components/VirtualizedList";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import {
   Add01Icon,
@@ -41,7 +42,14 @@ import {
   Tick01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   compatModelIdForEndpoint,
   getCompatModelInfo,
@@ -59,7 +67,9 @@ import {
 import { ACCEPTED_FILES, useComposer } from "../lib/composer";
 import { toggleFavoriteModel } from "../lib/modelPrefs";
 import {
+  findOpenRouterModel,
   isOpenRouterModelInfo,
+  loadOpenRouterCatalog,
   useOpenRouterCatalog,
 } from "../lib/openrouterModels";
 import { useChatStore } from "../store/chatStore";
@@ -218,6 +228,12 @@ type Tab = "all" | "favorites" | "recent";
 
 function ModelDropdown() {
   const selected = useChatStore((s) => s.selectedModelId);
+  const selectedOpenrouterModelId = useChatStore(
+    (s) => s.selectedOpenrouterModelId,
+  );
+  const setSelectedOpenrouterModelId = useChatStore(
+    (s) => s.setSelectedOpenrouterModelId,
+  );
   const apiKeys = useChatStore((s) => s.apiKeys);
   const setSelected = useChatStore((s) => s.setSelectedModelId);
   const favoriteIds = usePreferencesStore((s) => s.favoriteModelIds);
@@ -227,8 +243,9 @@ function ModelDropdown() {
   const openrouterCatalog = useOpenRouterCatalog(apiKeys.openrouter);
   const current =
     selected === "openrouter-custom"
-      ? (openrouterCatalog.models.find(
-          (model) => model.openrouterModelId === openrouterModelId,
+      ? (findOpenRouterModel(
+          openrouterCatalog.models,
+          selectedOpenrouterModelId ?? openrouterModelId,
         ) ?? getModel(selected as ModelId))
       : isCompatModelId(selected)
         ? getCompatModelInfo(selected, customEndpoints)
@@ -237,6 +254,8 @@ function ModelDropdown() {
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const inputRef = useRef<HTMLInputElement>(null);
+  const deferredSearch = useDeferredValue(search);
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const currentProviderHasKey = isCompatModelId(selected)
     ? true
     : providerNeedsKey(current.provider)
@@ -279,10 +298,10 @@ function ModelDropdown() {
   const COMPAT_PROVIDER_ID = "__compat__";
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     let pool: readonly ModelInfo[] = allModels;
     if (tab === "favorites") {
-      pool = pool.filter((m) => favoriteIds.includes(m.id));
+      pool = pool.filter((m) => favoriteSet.has(m.id));
     } else if (tab === "recent") {
       const order = new Map(recentIds.map((id, i) => [id, i]));
       pool = pool
@@ -308,10 +327,42 @@ function ModelDropdown() {
       );
     }
     return pool;
-  }, [activeProvider, allModels, favoriteIds, recentIds, search, tab]);
+  }, [activeProvider, allModels, deferredSearch, favoriteSet, recentIds, tab]);
+
+  const pickModel = useCallback(
+    (m: ModelInfo) => {
+      const hasKey = providerNeedsKey(m.provider)
+        ? !!apiKeys[m.provider]
+        : true;
+      if (!isCompatModelId(m.id) && !hasKey) {
+        void openSettingsWindow("models");
+        return;
+      }
+      if (isOpenRouterModelInfo(m)) {
+        setSelectedOpenrouterModelId(m.openrouterModelId);
+        void setOpenrouterModelId(m.openrouterModelId);
+        void setOpenrouterModelContextLimit(m.contextLength);
+        void setOpenrouterModelSupportsTools(m.supportsTools);
+        setSelected("openrouter-custom", m.id);
+      } else {
+        setSelected(m.id);
+      }
+    },
+    [apiKeys, setSelected, setSelectedOpenrouterModelId],
+  );
+
+  const toggleFavorite = useCallback((id: string) => {
+    void toggleFavoriteModel(id);
+  }, []);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open && apiKeys.openrouter) {
+          void loadOpenRouterCatalog(apiKeys.openrouter);
+        }
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
@@ -423,7 +474,7 @@ function ModelDropdown() {
           </div>
 
           {/* Models list */}
-          <div className="min-h-0 flex-1 overflow-y-auto py-1">
+          <div className="flex min-h-0 flex-1 flex-col">
             {activeProvider === COMPAT_PROVIDER_ID && (
               <div className="flex items-center gap-1.5 px-3 pt-1 pb-1.5 text-[11px] font-medium tracking-tight text-muted-foreground/90">
                 <HugeiconsIcon icon={PlugIcon} size={13} strokeWidth={1.75} />
@@ -448,36 +499,29 @@ function ModelDropdown() {
                     : "No models match."}
               </div>
             ) : (
-              filtered.map((m) => (
-                <ModelRow
-                  key={m.id}
-                  model={m}
-                  selected={
-                    isOpenRouterModelInfo(m)
-                      ? selected === "openrouter-custom" &&
-                        openrouterModelId === m.openrouterModelId
-                      : m.id === selected
-                  }
-                  hasKey={isCompatModelId(m.id) || hasKeyFor(m.provider)}
-                  favorite={favoriteIds.includes(m.id)}
-                  showProviderIcon={activeProvider === null}
-                  onPick={() => {
-                    if (!isCompatModelId(m.id) && !hasKeyFor(m.provider)) {
-                      void openSettingsWindow("models");
-                      return;
+              <VirtualizedList
+                items={filtered}
+                getItemKey={(model) => model.id}
+                estimateSize={42}
+                className="min-h-0 flex-1 py-1"
+                renderItem={(m) => (
+                  <ModelRow
+                    model={m}
+                    selected={
+                      isOpenRouterModelInfo(m)
+                        ? selected === "openrouter-custom" &&
+                          (selectedOpenrouterModelId ?? openrouterModelId) ===
+                            m.openrouterModelId
+                        : m.id === selected
                     }
-                    if (isOpenRouterModelInfo(m)) {
-                      void setOpenrouterModelId(m.openrouterModelId);
-                      void setOpenrouterModelContextLimit(m.contextLength);
-                      void setOpenrouterModelSupportsTools(m.supportsTools);
-                      setSelected("openrouter-custom", m.id);
-                    } else {
-                      setSelected(m.id);
-                    }
-                  }}
-                  onToggleFavorite={() => void toggleFavoriteModel(m.id)}
-                />
-              ))
+                    hasKey={isCompatModelId(m.id) || hasKeyFor(m.provider)}
+                    favorite={favoriteSet.has(m.id)}
+                    showProviderIcon={activeProvider === null}
+                    onPick={pickModel}
+                    onToggleFavorite={toggleFavorite}
+                  />
+                )}
+              />
             )}
           </div>
         </div>
@@ -584,7 +628,7 @@ function ProviderConfigureCTA({ providerId }: { providerId: ProviderId }) {
   );
 }
 
-function ModelRow({
+const ModelRow = memo(function ModelRow({
   model,
   selected,
   hasKey,
@@ -598,14 +642,14 @@ function ModelRow({
   hasKey: boolean;
   favorite: boolean;
   showProviderIcon: boolean;
-  onPick: () => void;
-  onToggleFavorite: () => void;
+  onPick: (model: ModelInfo) => void;
+  onToggleFavorite: (modelId: string) => void;
 }) {
   return (
     <DropdownMenuItem
       onSelect={(e) => {
         e.preventDefault();
-        onPick();
+        onPick(model);
       }}
       className={cn(
         "group mx-1 my-0.5 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5",
@@ -618,7 +662,7 @@ function ModelRow({
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          onToggleFavorite();
+          onToggleFavorite(model.id);
         }}
         title={favorite ? "Unfavorite" : "Favorite"}
         className={cn(
@@ -673,7 +717,7 @@ function ModelRow({
       ) : null}
     </DropdownMenuItem>
   );
-}
+});
 
 function CapabilityBars({ caps }: { caps: ModelCapabilities }) {
   return (

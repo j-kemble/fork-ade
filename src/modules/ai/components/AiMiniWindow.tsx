@@ -29,7 +29,12 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { PresenceState } from "@/lib/usePresence";
 import { useEffect, useMemo } from "react";
-import { estimateCost, getModel, getModelContextLimit, type ModelId } from "../config";
+import {
+  estimateCost,
+  getModel,
+  getModelContextLimit,
+  type ModelId,
+} from "../config";
 import type { ResizeDir } from "../lib/miniWindowGeometry";
 import type { SessionMeta } from "../lib/sessions";
 import { useMiniWindowGeometry } from "../lib/useMiniWindowGeometry";
@@ -37,6 +42,10 @@ import { useAgentsStore } from "../store/agentsStore";
 import { useChatStore } from "../store/chatStore";
 import { getOrCreateChat } from "../store/chatRuntime";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import {
+  findOpenRouterModel,
+  useOpenRouterCatalog,
+} from "../lib/openrouterModels";
 import { usePlanStore } from "../store/planStore";
 import { AgentSwitcher } from "./AgentSwitcher";
 import { AiChatView } from "./AiChat";
@@ -339,24 +348,57 @@ function formatTokens(n: number): string {
 
 function ContextIndicator({ messages }: { messages: UIMessage[] }) {
   const modelId = useChatStore((s) => s.selectedModelId);
+  const selectedOpenrouterModelId = useChatStore(
+    (s) => s.selectedOpenrouterModelId,
+  );
+  const openrouterApiKey = useChatStore((s) => s.apiKeys.openrouter);
   const tokens = useChatStore((s) => s.agentMeta.tokens);
   const lastInput = useChatStore((s) => s.agentMeta.lastInputTokens);
   const lastCached = useChatStore((s) => s.agentMeta.lastCachedTokens);
   const estimated = useMemo(() => estimateTokens(messages), [messages]);
   const used = lastInput > 0 ? lastInput : estimated;
   const reported = tokens.inputTokens + tokens.outputTokens;
+  const openrouterCatalog = useOpenRouterCatalog(openrouterApiKey);
+  const openrouterModelId = usePreferencesStore((s) => s.openrouterModelId);
+  const openrouterContextLimit = usePreferencesStore(
+    (s) => s.openrouterModelContextLimit,
+  );
   const openaiCompatibleContextLimit = usePreferencesStore(
     (s) => s.openaiCompatibleContextLimit,
   );
-  const max = getModelContextLimit(modelId, openaiCompatibleContextLimit);
+  const openrouterModel =
+    modelId === "openrouter-custom"
+      ? findOpenRouterModel(
+          openrouterCatalog.models,
+          selectedOpenrouterModelId ?? openrouterModelId,
+        )
+      : undefined;
+  const contextOverride =
+    modelId === "openrouter-custom"
+      ? (openrouterModel?.contextLength ?? openrouterContextLimit ?? undefined)
+      : openaiCompatibleContextLimit;
+  const max = getModelContextLimit(modelId, contextOverride);
   const modelLabel = useMemo(() => {
+    if (openrouterModel) return openrouterModel.label;
     try {
       return getModel(modelId as ModelId).label;
     } catch {
       return modelId;
     }
-  }, [modelId]);
-  const cost = estimateCost(modelId, tokens);
+  }, [modelId, openrouterModel]);
+  const cost = estimateCost(
+    modelId,
+    tokens,
+    openrouterModel
+      ? openrouterModel.inputPricePerMillion != null &&
+        openrouterModel.outputPricePerMillion != null
+        ? {
+            input: openrouterModel.inputPricePerMillion,
+            output: openrouterModel.outputPricePerMillion,
+          }
+        : null
+      : undefined,
+  );
   const cacheRate =
     tokens.inputTokens > 0
       ? Math.round((tokens.cachedInputTokens / tokens.inputTokens) * 100)

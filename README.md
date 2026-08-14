@@ -1,4 +1,12 @@
 <div align="center">
+  <h1>PERSONAL USE FORK</h1>
+  <h2>NOT FOR DISTRIBUTION</h2>
+  <p><strong>This fork is maintained for personal use and experimentation only. It is not intended for redistribution or public release.</strong></p>
+</div>
+
+---
+
+<div align="center">
   <img src="public/logo.png" width="144" height="144" alt="Terax" />
   <h1>Terax</h1>
 

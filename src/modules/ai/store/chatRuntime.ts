@@ -72,6 +72,7 @@ function makeChat(sessionId: string): Chat<UIMessage> {
     getOpenaiCompatibleContextLimit: () =>
       usePreferencesStore.getState().openaiCompatibleContextLimit,
     getOpenrouterModelId: () =>
+      useChatStore.getState().selectedOpenrouterModelId ??
       usePreferencesStore.getState().openrouterModelId,
     getOpenrouterModelContextLimit: () =>
       usePreferencesStore.getState().openrouterModelContextLimit,

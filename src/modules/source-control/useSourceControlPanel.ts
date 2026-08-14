@@ -388,6 +388,9 @@ export function useSourceControlPanel(
   const openrouterModelId = usePreferencesStore(
     (state) => state.openrouterModelId,
   );
+  const selectedOpenrouterModelId = useChatStore(
+    (state) => state.selectedOpenrouterModelId,
+  );
   const [panelState, setPanelState] = useState<PanelState>("closed");
   const [repo, setRepo] = useState<GitRepoInfo | null>(null);
   const [status, setStatus] = useState<GitStatusSnapshot | null>(null);
@@ -890,7 +893,7 @@ export function useSourceControlPanel(
           ollamaModelId,
           openaiCompatibleBaseURL,
           openaiCompatibleModelId,
-          openrouterModelId,
+          openrouterModelId: selectedOpenrouterModelId ?? openrouterModelId,
         },
       );
       const result = await generateText({
@@ -932,6 +935,7 @@ export function useSourceControlPanel(
     openaiCompatibleBaseURL,
     openaiCompatibleModelId,
     openrouterModelId,
+    selectedOpenrouterModelId,
     repo,
     selectedModelId,
     selectedModelSupportsTemperature,
