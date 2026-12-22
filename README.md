@@ -1,10 +1,8 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
-# RunJunction
-
-<p>
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="public/brand/wordmark-dark.svg" />
-    <img src="public/brand/wordmark-light.svg" width="360" alt="RunJunction" />
+    <img src="public/brand/wordmark-light.svg" width="520" alt="RunJunction" />
   </picture>
 </p>
 
