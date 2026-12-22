@@ -6,7 +6,7 @@ const LABELS: Record<string, string> = {
   pi: "Pi",
   opencode: "OpenCode",
   grok: "Grok",
-  "one-terminal": "One Terminal",
+  "runjunction": "RunJunction",
 };
 
 export function displayAgent(agent: string): string {

@@ -8,9 +8,9 @@ const OSC_MAX: usize = 2048;
 
 const DEFAULT_AGENTS: &[&str] = &["claude", "codex", "gemini", "pi", "opencode", "grok"];
 
-// OSC 777 marker our agent hooks emit. Legacy 3-field `notify;One Terminal;<event>`
-// (Claude) or 4-field `notify;One Terminal;<agent>;<event>` (Codex/Gemini/Pi).
-const ONE_TERMINAL_MARKER: &[u8] = b"notify;One Terminal;";
+// OSC 777 marker our agent hooks emit. Legacy 3-field `notify;RunJunction;<event>`
+// (Claude) or 4-field `notify;RunJunction;<agent>;<event>` (Codex/Gemini/Pi).
+const RUNJUNCTION_MARKER: &[u8] = b"notify;RunJunction;";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
@@ -180,7 +180,7 @@ impl AgentDetector {
     }
 
     fn handle_osc777<F: FnMut(Transition)>(&mut self, pt: &[u8], emit: &mut F) {
-        if let Some(tail) = pt.strip_prefix(ONE_TERMINAL_MARKER) {
+        if let Some(tail) = pt.strip_prefix(RUNJUNCTION_MARKER) {
             // PTY output is untrusted: only self-arm for known agents.
             let (agent, event) = match tail.iter().position(|&c| c == b';') {
                 Some(i) => {
@@ -369,29 +369,29 @@ mod tests {
     }
 
     #[test]
-    fn one_terminal_marker_drives_status() {
+    fn runjunction_marker_drives_status() {
         let mut d = AgentDetector::new();
         run(&mut d, &osc("133;C;claude"));
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;attention")),
+            run(&mut d, &osc("777;notify;RunJunction;attention")),
             vec![Transition::Attention]
         );
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;working")),
+            run(&mut d, &osc("777;notify;RunJunction;working")),
             vec![Transition::Working]
         );
-        assert!(run(&mut d, &osc("777;notify;One Terminal;working")).is_empty());
+        assert!(run(&mut d, &osc("777;notify;RunJunction;working")).is_empty());
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;finished")),
+            run(&mut d, &osc("777;notify;RunJunction;finished")),
             vec![Transition::Finished]
         );
     }
 
     #[test]
-    fn one_terminal_marker_auto_arms_without_preexec() {
+    fn runjunction_marker_auto_arms_without_preexec() {
         let mut d = AgentDetector::new();
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;attention")),
+            run(&mut d, &osc("777;notify;RunJunction;attention")),
             vec![started("claude"), Transition::Attention]
         );
     }
@@ -401,12 +401,12 @@ mod tests {
         // Fresh arm already implies Working, so `working` emits only Started.
         let mut d = AgentDetector::new();
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;codex;working")),
+            run(&mut d, &osc("777;notify;RunJunction;codex;working")),
             vec![started("codex")]
         );
         let mut g = AgentDetector::new();
         assert_eq!(
-            run(&mut g, &osc("777;notify;One Terminal;gemini;finished")),
+            run(&mut g, &osc("777;notify;RunJunction;gemini;finished")),
             vec![started("gemini"), Transition::Finished]
         );
     }
@@ -415,11 +415,11 @@ mod tests {
     fn pi_marker_self_arms_and_drives_status() {
         let mut d = AgentDetector::new();
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;pi;working")),
+            run(&mut d, &osc("777;notify;RunJunction;pi;working")),
             vec![started("pi")]
         );
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;pi;finished")),
+            run(&mut d, &osc("777;notify;RunJunction;pi;finished")),
             vec![Transition::Finished]
         );
     }
@@ -427,10 +427,10 @@ mod tests {
     #[test]
     fn four_field_marker_ignores_unknown_agent() {
         let mut d = AgentDetector::new();
-        assert!(run(&mut d, &osc("777;notify;One Terminal;evil;attention")).is_empty());
+        assert!(run(&mut d, &osc("777;notify;RunJunction;evil;attention")).is_empty());
         // A known agent in the same chunk still works.
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;codex;attention")),
+            run(&mut d, &osc("777;notify;RunJunction;codex;attention")),
             vec![started("codex"), Transition::Attention]
         );
     }
@@ -440,15 +440,15 @@ mod tests {
         let mut d = AgentDetector::new();
         run(&mut d, &osc("133;C;gemini"));
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;gemini;attention")),
+            run(&mut d, &osc("777;notify;RunJunction;gemini;attention")),
             vec![Transition::Attention]
         );
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;gemini;working")),
+            run(&mut d, &osc("777;notify;RunJunction;gemini;working")),
             vec![Transition::Working]
         );
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;gemini;finished")),
+            run(&mut d, &osc("777;notify;RunJunction;gemini;finished")),
             vec![Transition::Finished]
         );
     }
@@ -518,7 +518,7 @@ mod tests {
         seq.extend_from_slice(&[ESC, ST_FINAL]);
         assert!(run(&mut d, &seq).is_empty());
         assert_eq!(
-            run(&mut d, &osc("777;notify;One Terminal;attention")),
+            run(&mut d, &osc("777;notify;RunJunction;attention")),
             vec![Transition::Attention]
         );
     }

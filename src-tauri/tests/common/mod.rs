@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use one_terminal_lib::modules::fs::to_canon;
-use one_terminal_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
+use runjunction_lib::modules::fs::to_canon;
+use runjunction_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 use tempfile::TempDir;
 
 pub struct GitRepoFixture {
@@ -26,9 +26,9 @@ impl GitRepoFixture {
         run_git_in(&canonical, &["symbolic-ref", "HEAD", "refs/heads/main"]);
         run_git_in(
             &canonical,
-            &["config", "user.email", "test@one-terminal.local"],
+            &["config", "user.email", "test@runjunction.local"],
         );
-        run_git_in(&canonical, &["config", "user.name", "One Terminal Test"]);
+        run_git_in(&canonical, &["config", "user.name", "RunJunction Test"]);
         run_git_in(&canonical, &["config", "commit.gpgsign", "false"]);
         run_git_in(&canonical, &["config", "core.autocrlf", "false"]);
 

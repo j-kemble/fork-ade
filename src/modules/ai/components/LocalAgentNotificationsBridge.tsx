@@ -6,7 +6,7 @@ import type { AgentStatus } from "@/modules/agents/lib/types";
 import { useEffect, useRef } from "react";
 import { useChatStore } from "../store/chatStore";
 
-const AGENT = "One Terminal";
+const AGENT = "RunJunction";
 
 type RunStatus =
   | "idle"
@@ -64,11 +64,11 @@ export function LocalAgentNotificationsBridge() {
       });
 
     if (status === "awaiting-approval") {
-      fire("attention", "One Terminal needs your approval", "Approve a tool to continue");
+      fire("attention", "RunJunction needs your approval", "Approve a tool to continue");
     } else if (status === "error") {
-      fire("error", "One Terminal run failed", error ?? undefined);
+      fire("error", "RunJunction run failed", error ?? undefined);
     } else if (status === "idle" && isBusy(was)) {
-      fire("finished", "One Terminal finished", "Your task is ready");
+      fire("finished", "RunJunction finished", "Your task is ready");
     }
   }, [status, error]);
 

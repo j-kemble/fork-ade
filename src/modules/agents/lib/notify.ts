@@ -29,14 +29,14 @@ export async function osNotify(
     sendNotification({ title, body });
     return "requested";
   } catch (e) {
-    console.warn("[one-terminal] os notification failed:", e);
+    console.warn("[runjunction] os notification failed:", e);
     return "failed";
   }
 }
 
 export async function testAgentOsNotification(): Promise<OsNotificationResult> {
   const result = await osNotify(
-    "One Terminal notifications are working",
+    "RunJunction notifications are working",
     "You will be notified when an agent needs your attention.",
   );
   if (result === "requested") playAgentNotificationSound();

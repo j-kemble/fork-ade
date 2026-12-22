@@ -48,7 +48,7 @@ function requireArtifact(path, label) {
 }
 
 const target =
-  process.env.ONE_TERMINAL_CLI_TARGET?.trim() ||
+  process.env.RUNJUNCTION_CLI_TARGET?.trim() ||
   process.env.CARGO_BUILD_TARGET?.trim() ||
   hostTriple();
 const cargoArgs = [
@@ -57,9 +57,9 @@ const cargoArgs = [
   "--manifest-path",
   join(tauriDir, "Cargo.toml"),
   "--package",
-  "one-terminal-cli",
+  "runjunction-cli",
   "--bin",
-  "one-terminal-cli",
+  "runjunction-cli",
   "--target",
   target,
 ];
@@ -74,12 +74,12 @@ const source = join(
   "target",
   target,
   profile,
-  `one-terminal-cli${extension}`,
+  `runjunction-cli${extension}`,
 );
 const destination = join(
   tauriDir,
   "binaries",
-  `one-terminal-cli-${target}${extension}`,
+  `runjunction-cli-${target}${extension}`,
 );
 requireArtifact(source, "Built CLI artifact");
 mkdirSync(dirname(destination), { recursive: true });

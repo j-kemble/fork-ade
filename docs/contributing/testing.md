@@ -1,7 +1,7 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
 # Testing
 
-This guide elaborates on `ONE_TERMINAL.md`. If anything conflicts with that file, it wins.
+This guide elaborates on `RUNJUNCTION.md`. If anything conflicts with that file, it wins.
 
 ## Running checks locally
 
@@ -78,5 +78,5 @@ When testing `src/modules/ai/lib/security.ts` or the Rust equivalents, cover:
 
 ## See also
 
-- [`ONE_TERMINAL.md`](../../ONE_TERMINAL.md) - the architecture source of truth
+- [`RUNJUNCTION.md`](../../RUNJUNCTION.md) - the architecture source of truth
 - [`docs/README.md`](../README.md) - index of contributor guides

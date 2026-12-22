@@ -1,11 +1,18 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
-# One Terminal
+# RunJunction
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/wordmark-dark.svg" />
+    <img src="public/brand/wordmark-light.svg" width="360" alt="RunJunction" />
+  </picture>
+</p>
 
 An open-source, terminal-first, AI-native development environment built on Tauri 2, Rust and React 19: a native PTY backend with a WebGL renderer, a code editor, file explorer, source control, web preview, and an AI side-panel that runs against your own keys or local models.
 
 ## Origin and attribution
 
-One Terminal is a modified version of [Terax](https://github.com/crynta/terax-ai), Copyright 2026 Crynta, used under the Apache License 2.0. It is an independent fork: it is not affiliated with, endorsed by, or supported by Crynta or the Terax project. See [NOTICE](NOTICE) and [CHANGES.md](CHANGES.md).
+RunJunction is a modified version of [Terax](https://github.com/crynta/terax-ai), Copyright 2026 Crynta, used under the Apache License 2.0. It is an independent fork: it is not affiliated with, endorsed by, or supported by Crynta or the Terax project. See [NOTICE](NOTICE) and [CHANGES.md](CHANGES.md).
 
 ## Build from source
 

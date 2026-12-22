@@ -109,7 +109,7 @@ export function SettingsApp() {
       }
     };
     const unlistenPromise = getCurrentWebviewWindow().listen<string>(
-      "one-terminal:settings-tab",
+      "runjunction:settings-tab",
       (e) => apply(e.payload),
     );
     return () => {

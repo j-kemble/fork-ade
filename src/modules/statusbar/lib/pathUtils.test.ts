@@ -12,12 +12,12 @@ function shape(cwd: string, home: string | null) {
 
 describe("segmentsFromCwd", () => {
   it("renders a path under home with a ~ root and accumulated paths", () => {
-    expect(shape("/Users/me/projects/one-terminal", "/Users/me")).toEqual([
+    expect(shape("/Users/me/projects/runjunction", "/Users/me")).toEqual([
       { label: "~", fullPath: "/Users/me", isHome: true },
       { label: "projects", fullPath: "/Users/me/projects", isHome: false },
       {
-        label: "one-terminal",
-        fullPath: "/Users/me/projects/one-terminal",
+        label: "runjunction",
+        fullPath: "/Users/me/projects/runjunction",
         isHome: false,
       },
     ]);

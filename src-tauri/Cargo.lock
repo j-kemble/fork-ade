@@ -2974,70 +2974,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "one-terminal"
-version = "0.8.6"
-dependencies = [
- "bytes",
- "dirs 6.0.0",
- "futures-util",
- "getrandom 0.3.4",
- "globset",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "ignore",
- "keyring",
- "libc",
- "log",
- "notify",
- "nucleo-matcher",
- "objc2",
- "objc2-foundation",
- "one-terminal-control-protocol",
- "portable-pty",
- "proptest",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "shared_child",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-log",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-os",
- "tauri-plugin-process",
- "tauri-plugin-store",
- "tauri-plugin-window-state",
- "tempfile",
- "tokio",
- "which",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "one-terminal-cli"
-version = "0.8.6"
-dependencies = [
- "dirs 6.0.0",
- "libc",
- "one-terminal-control-protocol",
- "serde_json",
- "tempfile",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "one-terminal-control-protocol"
-version = "0.8.6"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "open"
 version = "5.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3978,6 +3914,70 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "runjunction"
+version = "0.8.6"
+dependencies = [
+ "bytes",
+ "dirs 6.0.0",
+ "futures-util",
+ "getrandom 0.3.4",
+ "globset",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
+ "keyring",
+ "libc",
+ "log",
+ "notify",
+ "nucleo-matcher",
+ "objc2",
+ "objc2-foundation",
+ "portable-pty",
+ "proptest",
+ "reqwest 0.12.28",
+ "runjunction-control-protocol",
+ "serde",
+ "serde_json",
+ "shared_child",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-log",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-os",
+ "tauri-plugin-process",
+ "tauri-plugin-store",
+ "tauri-plugin-window-state",
+ "tempfile",
+ "tokio",
+ "which",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "runjunction-cli"
+version = "0.8.6"
+dependencies = [
+ "dirs 6.0.0",
+ "libc",
+ "runjunction-control-protocol",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "runjunction-control-protocol"
+version = "0.8.6"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

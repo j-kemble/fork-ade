@@ -114,8 +114,8 @@ export function AiComposerProvider({ children }: ProviderProps) {
         void attachFileByPath(path);
       }
     };
-    window.addEventListener("one-terminal:ai-attach-file", onAttach);
-    return () => window.removeEventListener("one-terminal:ai-attach-file", onAttach);
+    window.addEventListener("runjunction:ai-attach-file", onAttach);
+    return () => window.removeEventListener("runjunction:ai-attach-file", onAttach);
     // attachFileByPath is stable for our purposes (closes over setFiles only)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -228,7 +228,7 @@ export function AiComposerProvider({ children }: ProviderProps) {
       return;
 
     // Slash-command interception. `/plan` toggles plan mode; `/init` rewrites
-    // the prompt to the ONE_TERMINAL.md scan template before sending.
+    // the prompt to the RUNJUNCTION.md scan template before sending.
     let effectiveText = trimmed;
     let commandMarker: string | null = null;
     let commandSource = trimmed;
@@ -245,7 +245,7 @@ export function AiComposerProvider({ children }: ProviderProps) {
       if (outcome.kind === "send-prompt") {
         effectiveText = outcome.prompt;
         if (outcome.commandName) {
-          commandMarker = `<one-terminal-command name="${outcome.commandName}" />`;
+          commandMarker = `<runjunction-command name="${outcome.commandName}" />`;
         }
       }
     }

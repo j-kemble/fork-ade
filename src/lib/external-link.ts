@@ -16,7 +16,7 @@ export function openExternalUrl(
 
   return openUrl(href)
     .catch((error) => {
-      console.error("[one-terminal] failed to open external link:", error);
+      console.error("[runjunction] failed to open external link:", error);
     })
     .finally(() => onSettled?.());
 }

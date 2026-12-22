@@ -29,7 +29,7 @@ const ShimmerComponent = ({
     Component,
     {
       className: cn(
-        "one-terminal-shimmer relative inline-block bg-clip-text text-transparent",
+        "runjunction-shimmer relative inline-block bg-clip-text text-transparent",
         className
       ),
       style: {

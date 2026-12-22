@@ -93,7 +93,7 @@ async function respond(
     response,
   });
   if (!delivered) {
-    console.warn(`[one-terminal] control response expired: ${requestId}`);
+    console.warn(`[runjunction] control response expired: ${requestId}`);
   }
 }
 
@@ -132,7 +132,7 @@ export function useControlBridge({
               focused = true;
             } catch (error) {
               console.warn(
-                "[one-terminal] could not focus control target:",
+                "[runjunction] could not focus control target:",
                 error,
               );
             }
@@ -141,7 +141,7 @@ export function useControlBridge({
           if (tabId === null) {
             throw new RequestError(
               "open_failed",
-              "One Terminal could not create an editor tab",
+              "RunJunction could not create an editor tab",
             );
           }
           await new Promise<void>((resolve) =>
@@ -172,7 +172,7 @@ export function useControlBridge({
         await respond(request.id, { ok: false, error: responseError }).catch(
           (responseError) => {
             console.error(
-              "[one-terminal] control response failed:",
+              "[runjunction] control response failed:",
               responseError,
             );
           },
@@ -180,7 +180,7 @@ export function useControlBridge({
       }
     };
 
-    void listen<ControlRequest>("one-terminal:control-request", (event) => {
+    void listen<ControlRequest>("runjunction:control-request", (event) => {
       void handleRequest(event.payload);
     })
       .then((stop) => {
@@ -192,14 +192,14 @@ export function useControlBridge({
         return setFrontendReady(true);
       })
       .catch((error) => {
-        console.error("[one-terminal] control bridge setup failed:", error);
+        console.error("[runjunction] control bridge setup failed:", error);
       });
 
     return () => {
       disposed = true;
       unlisten?.();
       void setFrontendReady(false).catch((error) => {
-        console.error("[one-terminal] control bridge cleanup failed:", error);
+        console.error("[runjunction] control bridge cleanup failed:", error);
       });
     };
   }, [ready, tabsRef, activeTabIdRef, activeSpaceIdRef, onOpen]);

@@ -12,9 +12,9 @@ import type { SidebarViewId } from "./types";
 export const SIDEBAR_DEFAULT_WIDTH = 260;
 export const SIDEBAR_MIN_WIDTH = 220;
 export const SIDEBAR_MAX_WIDTH = 480;
-const SIDEBAR_WIDTH_STORAGE_KEY = "one-terminal.sidebar.width";
-const SIDEBAR_VIEW_STORAGE_KEY = "one-terminal.sidebar.view";
-const SIDEBAR_COLLAPSED_STORAGE_KEY = "one-terminal.sidebar.collapsed";
+const SIDEBAR_WIDTH_STORAGE_KEY = "runjunction.sidebar.width";
+const SIDEBAR_VIEW_STORAGE_KEY = "runjunction.sidebar.view";
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "runjunction.sidebar.collapsed";
 
 export function shouldPersistSidebarWidth(
   width: number,

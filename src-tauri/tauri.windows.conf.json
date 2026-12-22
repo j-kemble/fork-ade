@@ -4,7 +4,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "One Terminal",
+        "title": "RunJunction",
         "decorations": false,
         "transparent": true,
         "visible": false,

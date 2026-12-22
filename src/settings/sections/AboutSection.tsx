@@ -1,4 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { GithubIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -8,7 +9,7 @@ import { arch, platform } from "@tauri-apps/plugin-os";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
-const REPO_URL = "https://github.com/j-kemble/one-terminal";
+const REPO_URL = "https://github.com/j-kemble/runjunction";
 
 const PLATFORM_LABEL: Record<string, string> = {
   macos: "macOS",
@@ -21,7 +22,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 
 export function AboutSection() {
   const [version, setVersion] = useState("");
-  const [name, setName] = useState("One Terminal");
+  const [name, setName] = useState("RunJunction");
   const [build, setBuild] = useState("");
   useEffect(() => {
     void getVersion().then(setVersion);
@@ -41,7 +42,7 @@ export function AboutSection() {
       <SectionHeader title="About" description="" />
 
       <div className="flex items-center gap-4 rounded-xl border border-border/60 bg-card/60 p-5">
-        <img src="/logo.png" alt="" className="size-12" draggable={false} />
+        <AppLogo className="size-12 shrink-0" />
         <div className="flex min-w-0 flex-col">
           <span className="text-[15px] font-semibold tracking-tight">
             {name}
@@ -63,7 +64,7 @@ export function AboutSection() {
 
         <dt className="text-muted-foreground">Bundle ID</dt>
         <dd className="font-mono text-[11.5px]">
-          io.github.j-kemble.one-terminal
+          io.github.j-kemble.runjunction
         </dd>
 
         <dt className="text-muted-foreground">License</dt>
@@ -77,7 +78,7 @@ export function AboutSection() {
             className="inline-flex items-center gap-1.5 rounded-md text-[12px] underline-offset-2 hover:text-foreground hover:underline"
           >
             <HugeiconsIcon icon={GithubIcon} size={12} strokeWidth={1.75} />
-            j-kemble/one-terminal
+            j-kemble/runjunction
           </button>
         </dd>
       </dl>

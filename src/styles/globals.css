@@ -167,7 +167,7 @@
   --editor-font-size: 13px;
 }
 
-html[data-chrome="borderless"] .one-terminal-bg-surface {
+html[data-chrome="borderless"] .runjunction-bg-surface {
   border-radius: 12px;
 }
 .zoom-content {
@@ -327,7 +327,7 @@ html *::-webkit-scrollbar {
   --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-@keyframes one-terminal-collapsible-down {
+@keyframes runjunction-collapsible-down {
   from {
     height: 0;
     opacity: 0;
@@ -338,7 +338,7 @@ html *::-webkit-scrollbar {
   }
 }
 
-@keyframes one-terminal-collapsible-up {
+@keyframes runjunction-collapsible-up {
   from {
     height: var(--radix-collapsible-content-height);
     opacity: 1;
@@ -349,20 +349,20 @@ html *::-webkit-scrollbar {
   }
 }
 
-.one-terminal-collapsible-content {
+.runjunction-collapsible-content {
   overflow: hidden;
 }
-.one-terminal-collapsible-content[data-state="open"] {
-  animation: one-terminal-collapsible-down var(--dur-base) var(--ease-soft);
+.runjunction-collapsible-content[data-state="open"] {
+  animation: runjunction-collapsible-down var(--dur-base) var(--ease-soft);
 }
-.one-terminal-collapsible-content[data-state="closed"] {
-  animation: one-terminal-collapsible-up var(--dur-base) var(--ease-soft);
+.runjunction-collapsible-content[data-state="closed"] {
+  animation: runjunction-collapsible-up var(--dur-base) var(--ease-soft);
 }
 
 /* Height auto<->0 reveal without JS measuring: animate the grid track from 0fr
  * to 1fr. The inner child must be the sole grid row with min-height:0. Used by
  * the docked AI input bar and the composer voice-status row. */
-.one-terminal-reveal {
+.runjunction-reveal {
   display: grid;
   grid-template-rows: 0fr;
   transition:
@@ -370,16 +370,16 @@ html *::-webkit-scrollbar {
     opacity var(--dur-base) var(--ease-premium);
   opacity: 0;
 }
-.one-terminal-reveal[data-state="open"] {
+.runjunction-reveal[data-state="open"] {
   grid-template-rows: 1fr;
   opacity: 1;
 }
-.one-terminal-reveal > * {
+.runjunction-reveal > * {
   min-height: 0;
   overflow: hidden;
 }
 
-@keyframes one-terminal-panel-in {
+@keyframes runjunction-panel-in {
   from {
     opacity: 0;
     transform: translateX(-40px);
@@ -389,11 +389,11 @@ html *::-webkit-scrollbar {
     transform: translateX(0);
   }
 }
-.one-terminal-panel-in {
-  animation: one-terminal-panel-in var(--dur-slow) var(--ease-premium);
+.runjunction-panel-in {
+  animation: runjunction-panel-in var(--dur-slow) var(--ease-premium);
 }
 
-@keyframes one-terminal-tab-in {
+@keyframes runjunction-tab-in {
   from {
     opacity: 0;
     transform: scale(0.86);
@@ -403,11 +403,11 @@ html *::-webkit-scrollbar {
     transform: scale(1);
   }
 }
-.one-terminal-tab-in {
-  animation: one-terminal-tab-in var(--dur-base) var(--ease-premium);
+.runjunction-tab-in {
+  animation: runjunction-tab-in var(--dur-base) var(--ease-premium);
 }
 
-@keyframes one-terminal-pill-in {
+@keyframes runjunction-pill-in {
   from {
     opacity: 0;
     transform: translateY(2px) scale(0.96);
@@ -417,13 +417,13 @@ html *::-webkit-scrollbar {
     transform: translateY(0) scale(1);
   }
 }
-.one-terminal-pill-in {
-  animation: one-terminal-pill-in var(--dur-base) var(--ease-premium);
+.runjunction-pill-in {
+  animation: runjunction-pill-in var(--dur-base) var(--ease-premium);
 }
 
 /* Text shimmer loop (replaces motion background-position animation). Driven by
  * --shimmer-duration / --shimmer-spread set inline per instance. */
-@keyframes one-terminal-shimmer {
+@keyframes runjunction-shimmer {
   from {
     background-position: 100% center;
   }
@@ -431,7 +431,7 @@ html *::-webkit-scrollbar {
     background-position: 0% center;
   }
 }
-.one-terminal-shimmer {
+.runjunction-shimmer {
   background-repeat: no-repeat, padding-box;
   background-size:
     250% 100%,
@@ -447,7 +447,7 @@ html *::-webkit-scrollbar {
       var(--color-muted-foreground),
       var(--color-muted-foreground)
     );
-  animation: one-terminal-shimmer var(--shimmer-duration, 2s) linear infinite;
+  animation: runjunction-shimmer var(--shimmer-duration, 2s) linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -456,10 +456,10 @@ html *::-webkit-scrollbar {
     --dur-base: 0.01ms;
     --dur-slow: 0.01ms;
   }
-  .one-terminal-reveal {
+  .runjunction-reveal {
     transition: none;
   }
-  .one-terminal-shimmer {
+  .runjunction-shimmer {
     animation: none;
     background-position: 0% center;
   }

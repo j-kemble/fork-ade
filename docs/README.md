@@ -1,13 +1,13 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
-# One Terminal contributor documentation
+# RunJunction contributor documentation
 
-This directory holds long-form contributor and maintainer guides. `ONE_TERMINAL.md` at the repo root is the living architecture doc and the source of truth; these guides elaborate on specific areas without duplicating it.
+This directory holds long-form contributor and maintainer guides. `RUNJUNCTION.md` at the repo root is the living architecture doc and the source of truth; these guides elaborate on specific areas without duplicating it.
 
-If a guide conflicts with `ONE_TERMINAL.md`, `ONE_TERMINAL.md` wins.
+If a guide conflicts with `RUNJUNCTION.md`, `RUNJUNCTION.md` wins.
 
 ## Getting started
 
-- [ONE_TERMINAL.md](../ONE_TERMINAL.md) - the architecture source of truth; read this first
+- [RUNJUNCTION.md](../RUNJUNCTION.md) - the architecture source of truth; read this first
 
 ## Architecture guides
 

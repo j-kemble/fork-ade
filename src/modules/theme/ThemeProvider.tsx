@@ -46,8 +46,8 @@ type ThemeProviderState = {
 
 const ThemeProviderContext = createContext<ThemeProviderState | null>(null);
 
-const FAST_PATH_KEY = "one-terminal-ui-theme-shadow";
-const FAST_PATH_THEME_ID = "one-terminal-ui-theme-id-shadow";
+const FAST_PATH_KEY = "runjunction-ui-theme-shadow";
+const FAST_PATH_THEME_ID = "runjunction-ui-theme-id-shadow";
 
 function readFastMode(fallback: ThemePref): ThemePref {
   if (typeof window === "undefined") return fallback;

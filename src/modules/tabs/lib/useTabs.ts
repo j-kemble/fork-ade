@@ -678,8 +678,8 @@ export function useTabs(initial?: Partial<TerminalTab>) {
   useEffect(() => {
     if (!import.meta.env?.DEV || typeof window === "undefined") return;
     (
-      window as unknown as { __oneTerminalNewBlockTab?: (cwd?: string) => number }
-    ).__oneTerminalNewBlockTab = newBlockTab;
+      window as unknown as { __runJunctionNewBlockTab?: (cwd?: string) => number }
+    ).__runJunctionNewBlockTab = newBlockTab;
   }, [newBlockTab]);
 
   const newAgentGroupTab = useCallback(

@@ -10,7 +10,7 @@ export type Todo = {
   status: TodoStatus;
 };
 
-const STORE_PATH = "one-terminal-ai-todos.json";
+const STORE_PATH = "runjunction-ai-todos.json";
 const todosKey = (sessionId: string) => `todos:${sessionId}`;
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });

@@ -59,7 +59,7 @@ export function AgentLauncherPanel({ onBack, onLaunch }: Props) {
     void setAgentLaunchCommands(next).catch((error) => {
       persistedRef.current = previous;
       console.error(
-        "[one-terminal] failed to save agent launch commands:",
+        "[runjunction] failed to save agent launch commands:",
         error,
       );
     });

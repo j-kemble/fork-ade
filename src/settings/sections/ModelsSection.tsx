@@ -367,7 +367,7 @@ export function ModelsSection() {
     <div className="flex flex-col gap-7">
       <SectionHeader
         title="Models"
-        description="Connect the providers you use. Keys live in your OS keychain and are used only by One Terminal."
+        description="Connect the providers you use. Keys live in your OS keychain and are used only by RunJunction."
       />
 
       <DefaultsBlock

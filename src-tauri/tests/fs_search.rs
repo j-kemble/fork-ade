@@ -2,9 +2,9 @@
 mod common;
 
 use common::{git_available, FsFixture, GitRepoFixture};
-use one_terminal_lib::modules::fs::grep::{fs_glob, fs_grep};
-use one_terminal_lib::modules::fs::search::{fs_list_files, fs_search};
-use one_terminal_lib::modules::fs::tree::{fs_read_dir, list_subdirs, EntryKind};
+use runjunction_lib::modules::fs::grep::{fs_glob, fs_grep};
+use runjunction_lib::modules::fs::search::{fs_list_files, fs_search};
+use runjunction_lib::modules::fs::tree::{fs_read_dir, list_subdirs, EntryKind};
 
 #[test]
 fn grep_finds_matches_and_returns_relative_paths() {

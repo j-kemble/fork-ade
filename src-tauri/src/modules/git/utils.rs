@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn resolve_within_repo_handles_deleted_directory() {
-        let base = std::env::temp_dir().join("one_terminal_git_deleted_dir_test");
+        let base = std::env::temp_dir().join("runjunction_git_deleted_dir_test");
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("envs/__pycache__")).unwrap();
         let repo_root = std::fs::canonicalize(&base).unwrap();

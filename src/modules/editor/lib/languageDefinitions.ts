@@ -465,8 +465,8 @@ export const LANGUAGES: LanguageDefinition[] = [
       ),
   },
   {
-    name: "One Terminal Theme",
-    extensions: ["one-terminal-theme"],
+    name: "RunJunction Theme",
+    extensions: ["runjunction-theme"],
     loader: async () => {
       const [{ json }, { colorSwatches }] = await Promise.all([
         import("@codemirror/lang-json"),

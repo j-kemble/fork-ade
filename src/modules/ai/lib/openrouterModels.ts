@@ -319,8 +319,8 @@ export async function fetchOpenRouterModels(
     method: "GET",
     headers: {
       Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://github.com/j-kemble/one-terminal",
-      "X-OpenRouter-Title": "One Terminal",
+      "HTTP-Referer": "https://github.com/j-kemble/runjunction",
+      "X-OpenRouter-Title": "RunJunction",
     },
   });
   const body = decodeBody(response.body);

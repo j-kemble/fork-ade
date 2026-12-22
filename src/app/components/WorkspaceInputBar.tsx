@@ -26,7 +26,7 @@ const AiComposerInput = lazy(() =>
   })),
 );
 
-export const TOGGLE_BLOCK_INPUT_EVENT = "one-terminal:toggle-block-input";
+export const TOGGLE_BLOCK_INPUT_EVENT = "runjunction:toggle-block-input";
 
 type Props = {
   isBlockTab: boolean;
@@ -184,7 +184,7 @@ export function WorkspaceInputBar({
     <div
       data-ai-input-bar
       data-state={open ? "open" : "closed"}
-      className="one-terminal-reveal"
+      className="runjunction-reveal"
       aria-hidden={!open}
     >
       <div>{content}</div>

@@ -1,4 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { AppLogo } from "@/components/AppLogo";
 import {
   AiBrowserIcon,
   ChatGptIcon,
@@ -52,17 +53,8 @@ export function AgentIcon({
   if (agent.toLowerCase() === "pi") {
     return <PiIcon size={size} className={className} />;
   }
-  if (agent.toLowerCase().includes("one-terminal")) {
-    return (
-      <img
-        src="/logo.png"
-        alt=""
-        width={size}
-        height={size}
-        className={className}
-        style={{ width: size, height: size }}
-      />
-    );
+  if (agent.toLowerCase().includes("runjunction")) {
+    return <AppLogo size={size} className={className} />;
   }
   return (
     <HugeiconsIcon

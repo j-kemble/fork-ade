@@ -123,7 +123,7 @@ reviews:
         or cross-platform coverage.
     - path: "**/*.{md,mdx}"
       instructions: >-
-        Only flag substance, not style. One Terminal is positioned terminal-first; flag
+        Only flag substance, not style. RunJunction is positioned terminal-first; flag
         README or marketing rewrites that reframe it as an IDE or generic developer
         environment.
 
@@ -148,7 +148,7 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
-      - "**/ONE_TERMINAL.md"
+      - "**/RUNJUNCTION.md"
       - "**/CLAUDE.md"
       - "**/AGENTS.md"
   learnings:

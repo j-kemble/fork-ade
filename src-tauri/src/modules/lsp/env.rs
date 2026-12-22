@@ -63,7 +63,7 @@ fn capture_login_env() -> Option<HashMap<String, String>> {
     let mut stdout = child.take_stdout()?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
-        .name("one-terminal-lsp-env-capture".into())
+        .name("runjunction-lsp-env-capture".into())
         .spawn(move || {
             let mut buf = Vec::with_capacity(8 * 1024);
             let _ = stdout.read_to_end(&mut buf);
@@ -116,6 +116,6 @@ mod tests {
     fn resolve_binary_rejects_empty_and_missing() {
         assert!(resolve_binary("").is_none());
         assert!(resolve_binary("   ").is_none());
-        assert!(resolve_binary("one-terminal-definitely-not-a-real-binary").is_none());
+        assert!(resolve_binary("runjunction-definitely-not-a-real-binary").is_none());
     }
 }

@@ -172,13 +172,13 @@ export function ThemesSection() {
               className="h-7 px-2 text-[11px]"
               onClick={onPickThemeFile}
             >
-              Import .one-terminal-theme
+              Import .runjunction-theme
             </Button>
           </div>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".one-terminal-theme,.json,application/json"
+            accept=".runjunction-theme,.json,application/json"
             className="hidden"
             onChange={(e) => {
               void handleThemeFiles(e.target.files);

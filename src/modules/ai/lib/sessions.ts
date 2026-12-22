@@ -9,7 +9,7 @@ export type SessionMeta = {
   updatedAt: number;
 };
 
-const STORE_PATH = "one-terminal-ai-sessions.json";
+const STORE_PATH = "runjunction-ai-sessions.json";
 const KEY_SESSIONS = "sessions";
 const KEY_ACTIVE = "activeId";
 const messagesKey = (id: string) => `messages:${id}`;

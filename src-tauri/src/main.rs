@@ -15,5 +15,5 @@ fn main() {
         }
     }
 
-    one_terminal_lib::run()
+    runjunction_lib::run()
 }

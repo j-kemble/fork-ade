@@ -163,8 +163,8 @@ export async function buildLanguageModel(
         baseURL: "https://openrouter.ai/api/v1",
         apiKey: key,
         headers: {
-          "HTTP-Referer": "https://github.com/j-kemble/one-terminal",
-          "X-Title": "One Terminal",
+          "HTTP-Referer": "https://github.com/j-kemble/runjunction",
+          "X-Title": "RunJunction",
         },
       })(resolvedModelId);
       break;
@@ -326,7 +326,7 @@ function buildStableSystem(
     : "";
   const memoryBlock =
     projectMemory && projectMemory.trim().length > 0
-      ? `\n\n## PROJECT — ONE_TERMINAL.md\n${projectMemory.trim()}`
+      ? `\n\n## PROJECT — RUNJUNCTION.md\n${projectMemory.trim()}`
       : "";
   return `${base}${memoryBlock}${personaBlock}${customBlock}`;
 }

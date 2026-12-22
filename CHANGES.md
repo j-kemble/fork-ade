@@ -10,7 +10,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 ## Summary
 
 - Fixed OpenRouter model selection and improved model picker performance.
-- Renamed the product to One Terminal, with a new bundle identifier, CLI name, internal identifiers and icon.
+- Renamed the product to RunJunction, with a new bundle identifier, CLI name, internal identifiers, logo and icons.
 - Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
   release workflows and the auto-updater, all of which pointed at the upstream project.
 
@@ -80,10 +80,38 @@ symlinks), so this list is their notice:
 - `CHANGES.md`
 - `NOTICE`
 - `icon.svg`
+- `public/brand/dark/favicon-16x16.png`
+- `public/brand/dark/favicon-180x180.png`
+- `public/brand/dark/favicon-192x192.png`
+- `public/brand/dark/favicon-32x32.png`
+- `public/brand/dark/favicon-48x48.png`
+- `public/brand/dark/favicon-512x512.png`
+- `public/brand/light/favicon-16x16.png`
+- `public/brand/light/favicon-180x180.png`
+- `public/brand/light/favicon-192x192.png`
+- `public/brand/light/favicon-32x32.png`
+- `public/brand/light/favicon-48x48.png`
+- `public/brand/light/favicon-512x512.png`
+- `public/brand/mark-dark.svg`
+- `public/brand/mark-light.svg`
+- `public/brand/wordmark-dark.svg`
+- `public/brand/wordmark-light.svg`
+- `public/favicon-dark.ico`
+- `public/favicon-dark.svg`
+- `public/favicon-light.ico`
+- `public/favicon-light.svg`
+- `public/favicon.ico`
+- `public/favicon.svg`
+- `public/logo-dark.png`
+- `public/logo-dark.svg`
+- `public/logo-light.png`
+- `public/logo-light.svg`
+- `public/logo-system.svg`
+- `src/components/AppLogo.tsx`
 - `src/components/VirtualizedList.tsx`
 - `src/modules/ai/lib/openrouterModels.test.ts`
 - `src/modules/ai/lib/openrouterModels.ts`
-- `src/modules/theme/themes/one-terminal-default.ts`
+- `src/modules/theme/themes/runjunction-default.ts`
 
 ## Modified
 
@@ -126,6 +154,7 @@ symlinks), so this list is their notice:
 - `src-tauri/icons/Square71x71Logo.png`
 - `src-tauri/icons/Square89x89Logo.png`
 - `src-tauri/icons/StoreLogo.png`
+- `src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml`
 - `src-tauri/icons/android/mipmap-hdpi/ic_launcher.png`
 - `src-tauri/icons/android/mipmap-hdpi/ic_launcher_foreground.png`
 - `src-tauri/icons/android/mipmap-hdpi/ic_launcher_round.png`
@@ -141,6 +170,7 @@ symlinks), so this list is their notice:
 - `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png`
 - `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png`
 - `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/values/ic_launcher_background.xml`
 - `src-tauri/icons/icon.icns`
 - `src-tauri/icons/icon.ico`
 - `src-tauri/icons/icon.png`
@@ -264,6 +294,7 @@ symlinks), so this list is their notice:
 - `src/modules/tabs/lib/tabLabel.test.ts`
 - `src/modules/tabs/lib/useTabs.ts`
 - `src/modules/tabs/lib/useWindowTitle.ts`
+- `src/modules/terminal/block/BlockWatermark.tsx`
 - `src/modules/terminal/lib/agentActivity.ts`
 - `src/modules/terminal/lib/dormantRing.ts`
 - `src/modules/terminal/lib/rendererPool.ts`
@@ -288,11 +319,11 @@ symlinks), so this list is their notice:
 
 ## Renamed
 
-- `TERAX.md` to `ONE_TERMINAL.md` (also modified)
-- `src-tauri/crates/terax-cli/Cargo.toml` to `src-tauri/crates/one-terminal-cli/Cargo.toml` (also modified)
-- `src-tauri/crates/terax-cli/src/main.rs` to `src-tauri/crates/one-terminal-cli/src/main.rs` (also modified)
-- `src-tauri/crates/terax-control-protocol/Cargo.toml` to `src-tauri/crates/one-terminal-control-protocol/Cargo.toml` (also modified)
-- `src-tauri/crates/terax-control-protocol/src/lib.rs` to `src-tauri/crates/one-terminal-control-protocol/src/lib.rs`
+- `TERAX.md` to `RUNJUNCTION.md` (also modified)
+- `src-tauri/crates/terax-cli/Cargo.toml` to `src-tauri/crates/runjunction-cli/Cargo.toml` (also modified)
+- `src-tauri/crates/terax-cli/src/main.rs` to `src-tauri/crates/runjunction-cli/src/main.rs` (also modified)
+- `src-tauri/crates/terax-control-protocol/Cargo.toml` to `src-tauri/crates/runjunction-control-protocol/Cargo.toml` (also modified)
+- `src-tauri/crates/terax-control-protocol/src/lib.rs` to `src-tauri/crates/runjunction-control-protocol/src/lib.rs`
 
 ## Removed
 

@@ -119,7 +119,7 @@ export function CommandPalette({
     setQuery(initialMode === "content" ? "#" : "");
     setPage("root");
     const handle = window.setTimeout(() => {
-      document.getElementById("one-terminal-command-palette-input")?.focus();
+      document.getElementById("runjunction-command-palette-input")?.focus();
     }, 0);
     return () => window.clearTimeout(handle);
   }, [open, initialMode]);
@@ -227,7 +227,7 @@ export function CommandPalette({
         onKeyDown={onKeyDown}
       >
         <CommandInput
-          id="one-terminal-command-palette-input"
+          id="runjunction-command-palette-input"
           value={query}
           onValueChange={setQuery}
           placeholder={placeholder}

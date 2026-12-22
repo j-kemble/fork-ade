@@ -8,7 +8,7 @@ import {
   type Snippet,
 } from "../lib/snippets";
 
-const CHANGED_EVENT = "one-terminal://ai-snippets-changed";
+const CHANGED_EVENT = "runjunction://ai-snippets-changed";
 
 type State = {
   hydrated: boolean;

@@ -1,26 +1,26 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
 # CLI control plane
 
-This guide elaborates on `ONE_TERMINAL.md`. If anything here conflicts with `ONE_TERMINAL.md`, `ONE_TERMINAL.md` wins.
+This guide elaborates on `RUNJUNCTION.md`. If anything here conflicts with `RUNJUNCTION.md`, `RUNJUNCTION.md` wins.
 
 ## Current surface
 
-One Terminal bundles a small Rust client internally named `one-terminal-cli`. Native terminal panes expose it as the public `one-terminal` command:
+RunJunction bundles a small Rust client internally named `runjunction-cli`. Native terminal panes expose it as the public `runjunction` command:
 
 ```text
-one-terminal <file> [--line <n>] [--no-focus] [--json]
-one-terminal open <file> [--line <n>] [--no-focus] [--json]
-one-terminal ping [--json]
-one-terminal capabilities [--json]
-one-terminal identify [--json]
+runjunction <file> [--line <n>] [--no-focus] [--json]
+runjunction open <file> [--line <n>] [--no-focus] [--json]
+runjunction ping [--json]
+runjunction capabilities [--json]
+runjunction identify [--json]
 ```
 
-The app must already be running. A command launched inside a One Terminal pane targets that pane's space, even if another space or tab has UI focus. An external client without pane context falls back to the active UI context.
+The app must already be running. A command launched inside a RunJunction pane targets that pane's space, even if another space or tab has UI focus. An external client without pane context falls back to the active UI context.
 
 ## Components
 
-- `src-tauri/crates/one-terminal-control-protocol` contains dependency-light request, response, error, descriptor, and method types shared by the app and CLI.
-- `src-tauri/crates/one-terminal-cli` contains the standalone console client. It intentionally avoids Clap, Tokio, reqwest, and Tauri.
+- `src-tauri/crates/runjunction-control-protocol` contains dependency-light request, response, error, descriptor, and method types shared by the app and CLI.
+- `src-tauri/crates/runjunction-cli` contains the standalone console client. It intentionally avoids Clap, Tokio, reqwest, and Tauri.
 - `src-tauri/src/modules/control.rs` owns endpoint discovery, authentication, message limits, concurrency limits, timeouts, path canonicalization, and request routing.
 - `src/modules/control/` maps a caller pane to its tab and space, then performs the small set of UI-only actions.
 - `scripts/build-cli.mjs` builds the target-specific helper expected by Tauri's `externalBin` bundler.
@@ -29,7 +29,7 @@ Rust handles `ping`, `capabilities`, authentication, and file validation directl
 
 ## Transport and authentication
 
-The app binds an ephemeral loopback TCP port and writes a discovery descriptor to the user cache directory under `one-terminal/control.json`. The descriptor contains the protocol version, address, process id, app version, and a random 256-bit token.
+The app binds an ephemeral loopback TCP port and writes a discovery descriptor to the user cache directory under `runjunction/control.json`. The descriptor contains the protocol version, address, process id, app version, and a random 256-bit token.
 
 Security properties:
 
@@ -39,38 +39,38 @@ Security properties:
 - Messages are newline-delimited JSON and capped at 64 KiB.
 - Request ids are bounded and restricted to log-safe ASCII.
 - Connections and pending UI requests are capped at 32, with bounded read, write, and UI response timeouts.
-- The CLI verifies that a cache descriptor still names a live One Terminal process before sending its token.
+- The CLI verifies that a cache descriptor still names a live RunJunction process before sending its token.
 - File paths are canonicalized and required to reference a regular file inside an authorized workspace before the editor is opened.
 - The descriptor is removed only when it still belongs to the exiting process, so an older instance cannot delete a newer instance's endpoint.
 
-The token is injected into One Terminal-spawned native shells together with `ONE_TERMINAL_PANE_ID`. Child coding agents inherit the caller context intentionally, which gives them the same local UI-control capability as the terminal that launched them. Tokens must never be logged or added to command output.
+The token is injected into RunJunction-spawned native shells together with `RUNJUNCTION_PANE_ID`. Child coding agents inherit the caller context intentionally, which gives them the same local UI-control capability as the terminal that launched them. Tokens must never be logged or added to command output.
 
 ## Command discovery inside a PTY
 
-The packaged helper is named `one-terminal-cli` because a macOS app bundle places sidecars beside the GUI executable, which is already named `one-terminal`. At app startup One Terminal creates a user-private, per-process `bin/one-terminal` hard link to the packaged helper, falling back to a symlink on Unix or a copy on Windows. That directory is prepended to the PTY `PATH`.
+The packaged helper is named `runjunction-cli` because a macOS app bundle places sidecars beside the GUI executable, which is already named `runjunction`. At app startup RunJunction creates a user-private, per-process `bin/runjunction` hard link to the packaged helper, falling back to a symlink on Unix or a copy on Windows. That directory is prepended to the PTY `PATH`.
 
-Existing Bash, Zsh, Fish, and PowerShell integration also defines an interactive `one-terminal` function that executes `$ONE_TERMINAL_CLI`. The real PATH entry is still required because non-interactive child shells do not reliably inherit shell functions.
+Existing Bash, Zsh, Fish, and PowerShell integration also defines an interactive `runjunction` function that executes `$RUNJUNCTION_CLI`. The real PATH entry is still required because non-interactive child shells do not reliably inherit shell functions.
 
 Launcher directories for exited processes are removed at the next control-server startup. Live process ids are preserved regardless of directory age.
 
 ## Packaging and size
 
-`tauri.conf.json` declares `binaries/one-terminal-cli` as an external binary. Tauri selects the file with the current target-triple suffix and signs or packages it with the app. The release workflow passes its explicit Rust target to `scripts/build-cli.mjs`, which prevents an x86_64 macOS release from accidentally bundling an arm64 helper from the host.
+`tauri.conf.json` declares `binaries/runjunction-cli` as an external binary. Tauri selects the file with the current target-triple suffix and signs or packages it with the app. The release workflow passes its explicit Rust target to `scripts/build-cli.mjs`, which prevents an x86_64 macOS release from accidentally bundling an arm64 helper from the host.
 
 The release profile uses one codegen unit, fat LTO, size optimization, abort-on-panic, and stripping. Always measure the actual target artifacts after changing dependencies.
 
 ## Current limits
 
 - WSL panes do not receive the control credentials or CLI launcher yet. Windows path translation and WSL networking must be implemented and tested together.
-- One Terminal does not yet install a global command for external Terminal.app, PowerShell, or other terminals. The bundled helper and cache descriptor already support that future installer step.
-- The CLI does not launch a stopped One Terminal app yet.
+- RunJunction does not yet install a global command for external Terminal.app, PowerShell, or other terminals. The bundled helper and cache descriptor already support that future installer step.
+- The CLI does not launch a stopped RunJunction app yet.
 - Split, tab, agent, screen-read, and input commands are not part of protocol version 1 yet.
 
 These limits are explicit so unsupported paths fail as unavailable instead of silently targeting the wrong pane or exposing a credential for a command that cannot connect.
 
 ## Extending the protocol
 
-1. Add the method constant and typed parameters to `one-terminal-control-protocol`.
+1. Add the method constant and typed parameters to `runjunction-control-protocol`.
 2. Validate authentication, protocol version, bounds, and OS-facing inputs in Rust.
 3. Handle the method in Rust when it does not require React state. Route only UI-bound work to the frontend.
 4. Resolve the explicit caller pane before falling back to active UI state.
@@ -79,7 +79,7 @@ These limits are explicit so unsupported paths fail as unavailable instead of si
 
 ## See also
 
-- [`ONE_TERMINAL.md`](../../ONE_TERMINAL.md) - architecture source of truth
+- [`RUNJUNCTION.md`](../../RUNJUNCTION.md) - architecture source of truth
 - [Two-process model](two-process-model.md) - Tauri IPC boundary
 - [PTY shell integration](pty-shell-integration.md) - environment injection and shell startup
 - [Security model](security-model.md) - workspace and secret boundaries
