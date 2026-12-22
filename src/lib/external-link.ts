@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 export function isExternalUrl(href: string): boolean {
@@ -15,7 +16,7 @@ export function openExternalUrl(
 
   return openUrl(href)
     .catch((error) => {
-      console.error("[terax] failed to open external link:", error);
+      console.error("[one-terminal] failed to open external link:", error);
     })
     .finally(() => onSettled?.());
 }

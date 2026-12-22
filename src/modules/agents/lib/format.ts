@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 const LABELS: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -5,7 +6,7 @@ const LABELS: Record<string, string> = {
   pi: "Pi",
   opencode: "OpenCode",
   grok: "Grok",
-  terax: "Terax",
+  "one-terminal": "One Terminal",
 };
 
 export function displayAgent(agent: string): string {

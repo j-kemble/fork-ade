@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { emit, listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import {
@@ -9,7 +10,7 @@ import {
   type Agent,
 } from "../lib/agents";
 
-const CHANGED_EVENT = "terax://ai-agents-changed";
+const CHANGED_EVENT = "one-terminal://ai-agents-changed";
 
 type AgentsState = {
   hydrated: boolean;

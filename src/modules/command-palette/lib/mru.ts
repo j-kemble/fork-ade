@@ -1,7 +1,8 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 // Non-critical, single-window usage ranking. localStorage keeps it off the
 // preferences store and its IPC change-broadcast path.
 
-const KEY = "terax-palette-mru";
+const KEY = "one-terminal-palette-mru";
 const MAX_ENTRIES = 120;
 
 type MruMap = Record<string, number>;

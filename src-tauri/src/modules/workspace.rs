@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -404,7 +405,7 @@ pub fn wsl_path_to_unc(distro: &str, path: &str) -> PathBuf {
     // and is normally trustworthy, but a locally-registered malicious distro
     // can name itself with traversal characters; this filter blocks that.
     if !is_safe_distro_name(distro) {
-        return PathBuf::from(r"\\wsl.localhost\__terax_invalid_distro__");
+        return PathBuf::from(r"\\wsl.localhost\__one_terminal_invalid_distro__");
     }
     let normalized = path.replace('\\', "/");
     let trimmed = normalized.trim_start_matches('/');
@@ -682,7 +683,7 @@ mod tests {
         // never escape the WSL share root.
         let p = wsl_path_to_unc("..\\..\\..\\Windows", "/etc/passwd");
         let s = p.to_string_lossy();
-        assert!(s.contains("__terax_invalid_distro__"), "got: {s}");
+        assert!(s.contains("__one_terminal_invalid_distro__"), "got: {s}");
         assert!(!s.contains("\\..\\"), "got: {s}");
     }
 
@@ -690,7 +691,7 @@ mod tests {
     fn wsl_path_to_unc_accepts_valid_distro() {
         let p = wsl_path_to_unc("Ubuntu", "/etc/hosts");
         let s = p.to_string_lossy();
-        assert!(!s.contains("__terax_invalid_distro__"), "got: {s}");
+        assert!(!s.contains("__one_terminal_invalid_distro__"), "got: {s}");
     }
 
     #[test]
@@ -758,7 +759,10 @@ mod auth_tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        p.push(format!("terax-auth-{label}-{nanos}-{}", std::process::id()));
+        p.push(format!(
+            "one-terminal-auth-{label}-{nanos}-{}",
+            std::process::id()
+        ));
         fs::create_dir_all(&p).expect("create tempdir");
         fs::canonicalize(&p).expect("canonicalize tempdir")
     }
@@ -822,7 +826,7 @@ mod auth_tests {
     fn authorize_spawn_cwd_rejects_missing_path() {
         let mut missing = env::temp_dir();
         missing.push(format!(
-            "terax-missing-{}-{}",
+            "one-terminal-missing-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -852,7 +856,7 @@ mod auth_tests {
     #[test]
     fn authorize_user_spawn_cwd_rejects_missing_path() {
         let mut missing = env::temp_dir();
-        missing.push(format!("terax-user-missing-{}", std::process::id()));
+        missing.push(format!("one-terminal-user-missing-{}", std::process::id()));
         let reg = WorkspaceRegistry::default();
         let s = missing.to_string_lossy().into_owned();
         let err = authorize_user_spawn_cwd(&reg, Some(&s), &WorkspaceEnv::Local)
@@ -875,7 +879,10 @@ mod auth_tests {
     #[test]
     fn user_spawn_cwd_or_home_falls_back_when_inaccessible() {
         let mut missing = env::temp_dir();
-        missing.push(format!("terax-orhome-missing-{}", std::process::id()));
+        missing.push(format!(
+            "one-terminal-orhome-missing-{}",
+            std::process::id()
+        ));
         let reg = WorkspaceRegistry::default();
         let s = missing.to_string_lossy().into_owned();
         assert_eq!(
@@ -932,7 +939,7 @@ mod auth_tests {
     #[test]
     fn resolve_launch_cwd_ignores_nonexistent_cli_dir() {
         let env = tempdir("envfb");
-        let resolved = resolve_launch_cwd(Some("/no/such/terax/dir"), Some(env.clone()));
+        let resolved = resolve_launch_cwd(Some("/no/such/one-terminal/dir"), Some(env.clone()));
         assert_eq!(resolved, Some(env));
     }
 }
@@ -959,17 +966,29 @@ mod appimage_tests {
 
     #[test]
     fn strips_appdir_from_path_lists_and_unsets_when_empty() {
-        let appdir = Path::new("/tmp/.mount_Terax_X");
+        let appdir = Path::new("/tmp/.mount_One Terminal_X");
         let env = reader(&[
-            ("LD_LIBRARY_PATH", "/tmp/.mount_Terax_X/usr/lib:/usr/lib"),
-            ("PATH", "/tmp/.mount_Terax_X/usr/bin:/usr/bin:/bin"),
-            ("GST_PLUGIN_SYSTEM_PATH", "/tmp/.mount_Terax_X/usr/lib/gstreamer-1.0"),
-            ("APPDIR", "/tmp/.mount_Terax_X"),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_One Terminal_X/usr/lib:/usr/lib",
+            ),
+            ("PATH", "/tmp/.mount_One Terminal_X/usr/bin:/usr/bin:/bin"),
+            (
+                "GST_PLUGIN_SYSTEM_PATH",
+                "/tmp/.mount_One Terminal_X/usr/lib/gstreamer-1.0",
+            ),
+            ("APPDIR", "/tmp/.mount_One Terminal_X"),
         ]);
         let out = compute_appimage_env_overrides(appdir, env);
 
-        assert_eq!(find(&out, "LD_LIBRARY_PATH"), Some(&Some(OsString::from("/usr/lib"))));
-        assert_eq!(find(&out, "PATH"), Some(&Some(OsString::from("/usr/bin:/bin"))));
+        assert_eq!(
+            find(&out, "LD_LIBRARY_PATH"),
+            Some(&Some(OsString::from("/usr/lib")))
+        );
+        assert_eq!(
+            find(&out, "PATH"),
+            Some(&Some(OsString::from("/usr/bin:/bin")))
+        );
         // Only an APPDIR entry, so the var is removed entirely.
         assert_eq!(find(&out, "GST_PLUGIN_SYSTEM_PATH"), Some(&None));
         assert_eq!(find(&out, "APPDIR"), Some(&None));
@@ -977,7 +996,7 @@ mod appimage_tests {
 
     #[test]
     fn leaves_untouched_vars_alone() {
-        let appdir = Path::new("/tmp/.mount_Terax_X");
+        let appdir = Path::new("/tmp/.mount_One Terminal_X");
         let env = reader(&[
             ("LD_LIBRARY_PATH", "/usr/lib:/usr/local/lib"),
             ("LD_PRELOAD", "/home/u/my.so"),
@@ -991,11 +1010,18 @@ mod appimage_tests {
 
     #[test]
     fn unsets_value_vars_only_when_pointing_into_appdir() {
-        let appdir = Path::new("/tmp/.mount_Terax_X");
-        let into = reader(&[("LD_PRELOAD", "/tmp/.mount_Terax_X/usr/lib/x.so")]);
-        assert_eq!(find(&compute_appimage_env_overrides(appdir, into), "LD_PRELOAD"), Some(&None));
+        let appdir = Path::new("/tmp/.mount_One Terminal_X");
+        let into = reader(&[("LD_PRELOAD", "/tmp/.mount_One Terminal_X/usr/lib/x.so")]);
+        assert_eq!(
+            find(&compute_appimage_env_overrides(appdir, into), "LD_PRELOAD"),
+            Some(&None)
+        );
 
         let outside = reader(&[("FONTCONFIG_FILE", "/etc/fonts/fonts.conf")]);
-        assert!(find(&compute_appimage_env_overrides(appdir, outside), "FONTCONFIG_FILE").is_none());
+        assert!(find(
+            &compute_appimage_env_overrides(appdir, outside),
+            "FONTCONFIG_FILE"
+        )
+        .is_none());
     }
 }

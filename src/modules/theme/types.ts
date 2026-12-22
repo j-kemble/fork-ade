@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 export type ThemeMode = "light" | "dark";
 
 export type ThemeColors = Partial<{
@@ -65,4 +66,4 @@ export type Theme = {
   };
 };
 
-export const DEFAULT_THEME_ID = "terax-default";
+export const DEFAULT_THEME_ID = "one-terminal-default";

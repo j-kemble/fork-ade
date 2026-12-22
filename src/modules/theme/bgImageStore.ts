@@ -1,4 +1,5 @@
-const DB_NAME = "terax-bg-images";
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+const DB_NAME = "one-terminal-bg-images";
 const STORE = "images";
 const VERSION = 1;
 

@@ -1,11 +1,12 @@
 #![allow(dead_code)]
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use one_terminal_lib::modules::fs::to_canon;
+use one_terminal_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 use tempfile::TempDir;
-use terax_lib::modules::fs::to_canon;
-use terax_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 
 pub struct GitRepoFixture {
     pub registry: WorkspaceRegistry,
@@ -23,8 +24,11 @@ impl GitRepoFixture {
 
         run_git_in(&canonical, &["init", "-q"]);
         run_git_in(&canonical, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-        run_git_in(&canonical, &["config", "user.email", "test@terax.local"]);
-        run_git_in(&canonical, &["config", "user.name", "Terax Test"]);
+        run_git_in(
+            &canonical,
+            &["config", "user.email", "test@one-terminal.local"],
+        );
+        run_git_in(&canonical, &["config", "user.name", "One Terminal Test"]);
         run_git_in(&canonical, &["config", "commit.gpgsign", "false"]);
         run_git_in(&canonical, &["config", "core.autocrlf", "false"]);
 

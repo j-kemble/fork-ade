@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { describe, expect, it } from "vitest";
 import { resolveAgentNotificationDelivery } from "./delivery";
 
@@ -12,7 +13,7 @@ describe("resolveAgentNotificationDelivery", () => {
     ).toBe("none");
   });
 
-  it("uses a native alert while Terax is unfocused", () => {
+  it("uses a native alert while One Terminal is unfocused", () => {
     expect(
       resolveAgentNotificationDelivery({
         focused: false,

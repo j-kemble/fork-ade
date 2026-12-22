@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import {
   isPermissionGranted,
   requestPermission,
@@ -28,14 +29,14 @@ export async function osNotify(
     sendNotification({ title, body });
     return "requested";
   } catch (e) {
-    console.warn("[terax] os notification failed:", e);
+    console.warn("[one-terminal] os notification failed:", e);
     return "failed";
   }
 }
 
 export async function testAgentOsNotification(): Promise<OsNotificationResult> {
   const result = await osNotify(
-    "Terax notifications are working",
+    "One Terminal notifications are working",
     "You will be notified when an agent needs your attention.",
   );
   if (result === "requested") playAgentNotificationSound();

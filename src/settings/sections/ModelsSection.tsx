@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { VirtualizedList } from "@/components/VirtualizedList";
@@ -366,7 +367,7 @@ export function ModelsSection() {
     <div className="flex flex-col gap-7">
       <SectionHeader
         title="Models"
-        description="Connect the providers you use. Keys live in your OS keychain and are used only by Terax."
+        description="Connect the providers you use. Keys live in your OS keychain and are used only by One Terminal."
       />
 
       <DefaultsBlock

@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import {
   Language,
   LanguageDescription,
@@ -22,7 +23,7 @@ let mdCodeLanguages: LanguageDescription[] | null = null;
 export function markdownCodeLanguages(): LanguageDescription[] {
   if (mdCodeLanguages) return mdCodeLanguages;
   mdCodeLanguages = LANGUAGES.filter(
-    (l) => l.name !== "Markdown" && l.name !== "Terax Theme",
+    (l) => l.name !== "Markdown" && l.name !== "One Terminal Theme",
   ).map((l) =>
     LanguageDescription.of({
       name: l.name,

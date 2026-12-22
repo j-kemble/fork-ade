@@ -1,10 +1,11 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { currentWorkspaceEnv } from "@/modules/workspace";
 import type { Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import type { TeraxLspClient } from "./client";
+import type { OneTerminalLspClient } from "./client";
 import { detectBinary } from "./detect";
 import { getLspNavigator } from "./navigator";
 import { type LspPreset, serverForLanguage } from "./presets";
@@ -24,7 +25,7 @@ type Managed = {
   key: string;
   preset: LspPreset;
   root: string;
-  client: TeraxLspClient;
+  client: OneTerminalLspClient;
   transport: TauriLspTransport;
   refs: Map<string, number>;
   idleTimer: ReturnType<typeof setTimeout> | null;
@@ -181,13 +182,13 @@ async function createSession(
   const store = useLspRuntimeStore.getState();
   store.upsertSession({ key, presetId: preset.id, root, status: "starting" });
 
-  const [{ TauriLspTransport }, { TeraxLspClient }] = await Promise.all([
+  const [{ TauriLspTransport }, { OneTerminalLspClient }] = await Promise.all([
     import("./transport"),
     import("./client"),
   ]);
 
-  if (TeraxLspClient.hostPid === null) {
-    TeraxLspClient.hostPid = await invoke<number>("lsp_host_pid").catch(
+  if (OneTerminalLspClient.hostPid === null) {
+    OneTerminalLspClient.hostPid = await invoke<number>("lsp_host_pid").catch(
       () => null,
     );
   }
@@ -211,7 +212,7 @@ async function createSession(
   }
 
   const rootUri = pathToFileUri(root);
-  const client = new TeraxLspClient({
+  const client = new OneTerminalLspClient({
     transport,
     rootUri,
     workspaceFolders: [{ uri: rootUri, name: basename(root) }],

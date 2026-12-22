@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import {
   readBgFastPath,
   usePreferencesStore,
@@ -82,7 +83,7 @@ function BackgroundImage({ fastImageId }: { fastImageId: string | null }) {
   return createPortal(
     <div
       aria-hidden
-      className="terax-bg-surface"
+      className="one-terminal-bg-surface"
       style={{
         position: "fixed",
         inset: 0,

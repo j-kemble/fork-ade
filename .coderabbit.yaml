@@ -1,3 +1,4 @@
+# Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 language: en-US
 
@@ -118,12 +119,11 @@ reviews:
         thin coordinator.
     - path: ".github/workflows/**"
       instructions: >-
-        Release pipeline is high blast radius. Flag anything that could break the
-        auto-updater signature flow, latest.json, code signing, or cross-platform
-        artifact production. A broken release affects every user's auto-update.
+        CI is high blast radius. Flag anything that weakens lint, type-check, test
+        or cross-platform coverage.
     - path: "**/*.{md,mdx}"
       instructions: >-
-        Only flag substance, not style. Terax is positioned terminal-first; flag
+        Only flag substance, not style. One Terminal is positioned terminal-first; flag
         README or marketing rewrites that reframe it as an IDE or generic developer
         environment.
 
@@ -148,7 +148,7 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
-      - "**/TERAX.md"
+      - "**/ONE_TERMINAL.md"
       - "**/CLAUDE.md"
       - "**/AGENTS.md"
   learnings:

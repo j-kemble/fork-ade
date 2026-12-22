@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -65,7 +66,7 @@ export function LspInstallDialog({ server, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>Install {server.name} language server</DialogTitle>
           <DialogDescription>
-            Terax could not find{" "}
+            One Terminal could not find{" "}
             <code className="font-mono text-foreground">{server.command}</code>{" "}
             on your PATH. Install it, then check again to enable this language
             server.

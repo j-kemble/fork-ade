@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { describe, expect, it } from "vitest";
 import { segmentsFromCwd } from "./pathUtils";
 
@@ -11,10 +12,14 @@ function shape(cwd: string, home: string | null) {
 
 describe("segmentsFromCwd", () => {
   it("renders a path under home with a ~ root and accumulated paths", () => {
-    expect(shape("/Users/me/projects/terax", "/Users/me")).toEqual([
+    expect(shape("/Users/me/projects/one-terminal", "/Users/me")).toEqual([
       { label: "~", fullPath: "/Users/me", isHome: true },
       { label: "projects", fullPath: "/Users/me/projects", isHome: false },
-      { label: "terax", fullPath: "/Users/me/projects/terax", isHome: false },
+      {
+        label: "one-terminal",
+        fullPath: "/Users/me/projects/one-terminal",
+        isHome: false,
+      },
     ]);
   });
 

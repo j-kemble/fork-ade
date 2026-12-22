@@ -1,6 +1,7 @@
+<!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
 # Testing
 
-This guide elaborates on `TERAX.md` and `CONTRIBUTING.md`. If anything conflicts with those files, they win.
+This guide elaborates on `ONE_TERMINAL.md`. If anything conflicts with that file, it wins.
 
 ## Running checks locally
 
@@ -20,7 +21,7 @@ If you do not have `cargo-nextest` installed, `cargo test --locked` is the local
 
 ## What must have a test
 
-`CONTRIBUTING.md` requires a test for any change that touches behavior in these load-bearing paths:
+A test is required for any change that touches behavior in these load-bearing paths:
 
 - Shell / terminal spawn (what shell launches, with which cwd, env, and login flags)
 - Workspace authorization (both the allow and deny side)
@@ -77,6 +78,5 @@ When testing `src/modules/ai/lib/security.ts` or the Rust equivalents, cover:
 
 ## See also
 
-- [`TERAX.md`](../../TERAX.md) - the architecture source of truth
-- [`CONTRIBUTING.md`](../../CONTRIBUTING.md) - quality bar, project layout, how to contribute
+- [`ONE_TERMINAL.md`](../../ONE_TERMINAL.md) - the architecture source of truth
 - [`docs/README.md`](../README.md) - index of contributor guides

@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 
@@ -92,7 +93,7 @@ export function ensureAgentActivityListener(
   onExited = exited;
   if (bound || typeof window === "undefined") return;
   bound = true;
-  void listen<AgentSignal>("terax:agent-signal", (e) => {
+  void listen<AgentSignal>("one-terminal:agent-signal", (e) => {
     const { id, agent } = e.payload;
     const action = phaseForSignal(e.payload.kind);
     if (action === null) return;

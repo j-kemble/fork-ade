@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { Chat, type UIMessage } from "@ai-sdk/react";
 import {
   type ChatTransport,

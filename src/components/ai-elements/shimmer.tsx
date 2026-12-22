@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 "use client";
 
 import { cn } from "@/lib/utils";
@@ -28,7 +29,7 @@ const ShimmerComponent = ({
     Component,
     {
       className: cn(
-        "terax-shimmer relative inline-block bg-clip-text text-transparent",
+        "one-terminal-shimmer relative inline-block bg-clip-text text-transparent",
         className
       ),
       style: {

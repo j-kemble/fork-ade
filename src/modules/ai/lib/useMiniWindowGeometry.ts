@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { useCallback, useLayoutEffect, useRef } from "react";
 import {
   applyDrag,
@@ -9,7 +10,7 @@ import {
   type Viewport,
 } from "./miniWindowGeometry";
 
-const STORE_KEY = "terax-ui-mini-window-geom";
+const STORE_KEY = "one-terminal-ui-mini-window-geom";
 
 const viewport = (): Viewport => ({
   vw: window.innerWidth,

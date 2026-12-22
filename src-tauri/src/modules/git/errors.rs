@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::fmt::{Display, Formatter};
 use std::path::PathBuf;
 
@@ -48,7 +49,7 @@ impl Display for GitError {
             ),
             GitError::TooOld { found, required } => write!(
                 f,
-                "git {found} is too old; Terax needs git {required} or newer.",
+                "git {found} is too old; One Terminal needs git {required} or newer.",
             ),
             GitError::NotADirectory(p) => write!(f, "not a directory: {p}"),
             GitError::PathOutsideWorkspace(p) => write!(

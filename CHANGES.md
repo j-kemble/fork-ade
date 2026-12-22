@@ -1,0 +1,333 @@
+# Changes from the original work
+
+This project is a modified version of Terax (https://github.com/crynta/terax-ai),
+Copyright 2026 Crynta, licensed under the Apache License 2.0.
+
+- Original: upstream commit `bd577d84fbfe80171bd328e0375d71659df00b85`
+- Changed by: j-kemble, 2026
+- To compare: `git diff bd577d84`
+
+## Summary
+
+- Fixed OpenRouter model selection and improved model picker performance.
+- Renamed the product to One Terminal, with a new bundle identifier, CLI name, internal identifiers and icon.
+- Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
+  release workflows and the auto-updater, all of which pointed at the upstream project.
+
+Every file listed below as modified was changed by j-kemble. Files that support comments also
+carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
+symlinks), so this list is their notice:
+
+- `package.json`
+- `public/logo.png`
+- `src-tauri/Cargo.lock`
+- `src-tauri/capabilities/desktop.json`
+- `src-tauri/icons/128x128.png`
+- `src-tauri/icons/128x128@2x.png`
+- `src-tauri/icons/32x32.png`
+- `src-tauri/icons/64x64.png`
+- `src-tauri/icons/Square107x107Logo.png`
+- `src-tauri/icons/Square142x142Logo.png`
+- `src-tauri/icons/Square150x150Logo.png`
+- `src-tauri/icons/Square284x284Logo.png`
+- `src-tauri/icons/Square30x30Logo.png`
+- `src-tauri/icons/Square310x310Logo.png`
+- `src-tauri/icons/Square44x44Logo.png`
+- `src-tauri/icons/Square71x71Logo.png`
+- `src-tauri/icons/Square89x89Logo.png`
+- `src-tauri/icons/StoreLogo.png`
+- `src-tauri/icons/android/mipmap-hdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-hdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-hdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-mdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-mdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-mdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-xhdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-xhdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-xhdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_round.png`
+- `src-tauri/icons/icon.icns`
+- `src-tauri/icons/icon.ico`
+- `src-tauri/icons/icon.png`
+- `src-tauri/icons/ios/AppIcon-20x20@1x.png`
+- `src-tauri/icons/ios/AppIcon-20x20@2x-1.png`
+- `src-tauri/icons/ios/AppIcon-20x20@2x.png`
+- `src-tauri/icons/ios/AppIcon-20x20@3x.png`
+- `src-tauri/icons/ios/AppIcon-29x29@1x.png`
+- `src-tauri/icons/ios/AppIcon-29x29@2x-1.png`
+- `src-tauri/icons/ios/AppIcon-29x29@2x.png`
+- `src-tauri/icons/ios/AppIcon-29x29@3x.png`
+- `src-tauri/icons/ios/AppIcon-40x40@1x.png`
+- `src-tauri/icons/ios/AppIcon-40x40@2x-1.png`
+- `src-tauri/icons/ios/AppIcon-40x40@2x.png`
+- `src-tauri/icons/ios/AppIcon-40x40@3x.png`
+- `src-tauri/icons/ios/AppIcon-512@2x.png`
+- `src-tauri/icons/ios/AppIcon-60x60@2x.png`
+- `src-tauri/icons/ios/AppIcon-60x60@3x.png`
+- `src-tauri/icons/ios/AppIcon-76x76@1x.png`
+- `src-tauri/icons/ios/AppIcon-76x76@2x.png`
+- `src-tauri/icons/ios/AppIcon-83.5x83.5@2x.png`
+- `src-tauri/tauri.conf.json`
+- `src-tauri/tauri.windows.conf.json`
+
+## Added
+
+- `CHANGES.md`
+- `NOTICE`
+- `icon.svg`
+- `src/components/VirtualizedList.tsx`
+- `src/modules/ai/lib/openrouterModels.test.ts`
+- `src/modules/ai/lib/openrouterModels.ts`
+- `src/modules/theme/themes/one-terminal-default.ts`
+
+## Modified
+
+- `.coderabbit.yaml`
+- `.github/ISSUE_TEMPLATE/bug_report.yml`
+- `.github/ISSUE_TEMPLATE/feature_request.yml`
+- `AGENTS.md`
+- `CLAUDE.md`
+- `README.md`
+- `docs/README.md`
+- `docs/architecture/ai-subsystem.md`
+- `docs/architecture/cli-control.md`
+- `docs/architecture/pty-shell-integration.md`
+- `docs/architecture/security-model.md`
+- `docs/architecture/terminal-renderer-pool.md`
+- `docs/architecture/two-process-model.md`
+- `docs/contributing/testing.md`
+- `index.html`
+- `package.json`
+- `pnpm-lock.yaml`
+- `public/logo.png`
+- `scripts/build-cli.mjs`
+- `settings.html`
+- `src-tauri/Cargo.lock`
+- `src-tauri/Cargo.toml`
+- `src-tauri/Info.plist`
+- `src-tauri/build.rs`
+- `src-tauri/capabilities/desktop.json`
+- `src-tauri/icons/128x128.png`
+- `src-tauri/icons/128x128@2x.png`
+- `src-tauri/icons/32x32.png`
+- `src-tauri/icons/64x64.png`
+- `src-tauri/icons/Square107x107Logo.png`
+- `src-tauri/icons/Square142x142Logo.png`
+- `src-tauri/icons/Square150x150Logo.png`
+- `src-tauri/icons/Square284x284Logo.png`
+- `src-tauri/icons/Square30x30Logo.png`
+- `src-tauri/icons/Square310x310Logo.png`
+- `src-tauri/icons/Square44x44Logo.png`
+- `src-tauri/icons/Square71x71Logo.png`
+- `src-tauri/icons/Square89x89Logo.png`
+- `src-tauri/icons/StoreLogo.png`
+- `src-tauri/icons/android/mipmap-hdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-hdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-hdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-mdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-mdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-mdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-xhdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-xhdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-xhdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_round.png`
+- `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png`
+- `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png`
+- `src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_round.png`
+- `src-tauri/icons/icon.icns`
+- `src-tauri/icons/icon.ico`
+- `src-tauri/icons/icon.png`
+- `src-tauri/icons/ios/AppIcon-20x20@1x.png`
+- `src-tauri/icons/ios/AppIcon-20x20@2x-1.png`
+- `src-tauri/icons/ios/AppIcon-20x20@2x.png`
+- `src-tauri/icons/ios/AppIcon-20x20@3x.png`
+- `src-tauri/icons/ios/AppIcon-29x29@1x.png`
+- `src-tauri/icons/ios/AppIcon-29x29@2x-1.png`
+- `src-tauri/icons/ios/AppIcon-29x29@2x.png`
+- `src-tauri/icons/ios/AppIcon-29x29@3x.png`
+- `src-tauri/icons/ios/AppIcon-40x40@1x.png`
+- `src-tauri/icons/ios/AppIcon-40x40@2x-1.png`
+- `src-tauri/icons/ios/AppIcon-40x40@2x.png`
+- `src-tauri/icons/ios/AppIcon-40x40@3x.png`
+- `src-tauri/icons/ios/AppIcon-512@2x.png`
+- `src-tauri/icons/ios/AppIcon-60x60@2x.png`
+- `src-tauri/icons/ios/AppIcon-60x60@3x.png`
+- `src-tauri/icons/ios/AppIcon-76x76@1x.png`
+- `src-tauri/icons/ios/AppIcon-76x76@2x.png`
+- `src-tauri/icons/ios/AppIcon-83.5x83.5@2x.png`
+- `src-tauri/installer-hooks.nsh`
+- `src-tauri/src/lib.rs`
+- `src-tauri/src/main.rs`
+- `src-tauri/src/modules/agent.rs`
+- `src-tauri/src/modules/control.rs`
+- `src-tauri/src/modules/fs/file.rs`
+- `src-tauri/src/modules/fs/grep.rs`
+- `src-tauri/src/modules/fs/watch.rs`
+- `src-tauri/src/modules/git/commands.rs`
+- `src-tauri/src/modules/git/errors.rs`
+- `src-tauri/src/modules/git/operations.rs`
+- `src-tauri/src/modules/git/process.rs`
+- `src-tauri/src/modules/git/utils.rs`
+- `src-tauri/src/modules/history/parse.rs`
+- `src-tauri/src/modules/lsp/env.rs`
+- `src-tauri/src/modules/lsp/framing.rs`
+- `src-tauri/src/modules/lsp/mod.rs`
+- `src-tauri/src/modules/lsp/rss.rs`
+- `src-tauri/src/modules/lsp/session.rs`
+- `src-tauri/src/modules/net.rs`
+- `src-tauri/src/modules/pty/agent_detect.rs`
+- `src-tauri/src/modules/pty/da_filter.rs`
+- `src-tauri/src/modules/pty/mod.rs`
+- `src-tauri/src/modules/pty/scripts/bashrc.bash`
+- `src-tauri/src/modules/pty/scripts/init.fish`
+- `src-tauri/src/modules/pty/scripts/init.test.fish`
+- `src-tauri/src/modules/pty/scripts/profile.ps1`
+- `src-tauri/src/modules/pty/scripts/zlogin.zsh`
+- `src-tauri/src/modules/pty/scripts/zprofile.zsh`
+- `src-tauri/src/modules/pty/scripts/zshenv.zsh`
+- `src-tauri/src/modules/pty/scripts/zshrc.zsh`
+- `src-tauri/src/modules/pty/session.rs`
+- `src-tauri/src/modules/pty/shell_init.rs`
+- `src-tauri/src/modules/secrets.rs`
+- `src-tauri/src/modules/shell/mod.rs`
+- `src-tauri/src/modules/shell/session.rs`
+- `src-tauri/src/modules/workspace.rs`
+- `src-tauri/tauri.conf.json`
+- `src-tauri/tauri.windows.conf.json`
+- `src-tauri/tests/common/mod.rs`
+- `src-tauri/tests/fs_search.rs`
+- `src-tauri/tests/git_operations.rs`
+- `src-tauri/tests/shell_background.rs`
+- `src/app/App.tsx`
+- `src/app/components/CloseDialogs.tsx`
+- `src/app/components/WorkspaceInputBar.tsx`
+- `src/components/ai-elements/shimmer.tsx`
+- `src/components/ai-elements/tool.tsx`
+- `src/lib/external-link.ts`
+- `src/modules/agents/components/AgentLauncherPanel.tsx`
+- `src/modules/agents/components/AgentNotificationsBridge.tsx`
+- `src/modules/agents/components/NotificationBell.tsx`
+- `src/modules/agents/lib/agentIcon.tsx`
+- `src/modules/agents/lib/delivery.test.ts`
+- `src/modules/agents/lib/format.ts`
+- `src/modules/agents/lib/notify.ts`
+- `src/modules/ai/components/AiChat.tsx`
+- `src/modules/ai/components/AiComposerInput.tsx`
+- `src/modules/ai/components/AiMiniWindow.tsx`
+- `src/modules/ai/components/AiStatusBarControls.tsx`
+- `src/modules/ai/components/LocalAgentNotificationsBridge.tsx`
+- `src/modules/ai/components/SelectionAskAi.tsx`
+- `src/modules/ai/config.test.ts`
+- `src/modules/ai/config.ts`
+- `src/modules/ai/hooks/useAiBootstrap.ts`
+- `src/modules/ai/lib/agent.ts`
+- `src/modules/ai/lib/agents.ts`
+- `src/modules/ai/lib/composer.tsx`
+- `src/modules/ai/lib/errors.test.ts`
+- `src/modules/ai/lib/errors.ts`
+- `src/modules/ai/lib/sessions.ts`
+- `src/modules/ai/lib/slashCommands.ts`
+- `src/modules/ai/lib/snippets.ts`
+- `src/modules/ai/lib/todos.ts`
+- `src/modules/ai/lib/transport.ts`
+- `src/modules/ai/lib/useAiLiveBridge.ts`
+- `src/modules/ai/lib/useMiniWindowGeometry.ts`
+- `src/modules/ai/store/agentsStore.ts`
+- `src/modules/ai/store/chatRuntime.ts`
+- `src/modules/ai/store/chatStore.ts`
+- `src/modules/ai/store/snippetsStore.ts`
+- `src/modules/command-palette/CommandPalette.tsx`
+- `src/modules/command-palette/lib/mru.ts`
+- `src/modules/control/useControlBridge.ts`
+- `src/modules/editor/lib/languageDefinitions.ts`
+- `src/modules/editor/lib/markdownExtras.ts`
+- `src/modules/explorer/lib/useExplorerFileDrop.ts`
+- `src/modules/lsp/components/LspStatusPill.tsx`
+- `src/modules/lsp/lib/client.ts`
+- `src/modules/lsp/lib/sessionManager.ts`
+- `src/modules/settings/preferences.ts`
+- `src/modules/settings/store.ts`
+- `src/modules/sidebar/useSidebarPanel.ts`
+- `src/modules/source-control/useSourceControlPanel.ts`
+- `src/modules/spaces/lib/store.ts`
+- `src/modules/spaces/lib/useSpacesBoot.ts`
+- `src/modules/statusbar/DiagnosticsBadge.tsx`
+- `src/modules/statusbar/lib/pathUtils.test.ts`
+- `src/modules/tabs/TabBar.tsx`
+- `src/modules/tabs/lib/tabLabel.test.ts`
+- `src/modules/tabs/lib/useTabs.ts`
+- `src/modules/tabs/lib/useWindowTitle.ts`
+- `src/modules/terminal/lib/agentActivity.ts`
+- `src/modules/terminal/lib/dormantRing.ts`
+- `src/modules/terminal/lib/rendererPool.ts`
+- `src/modules/terminal/lib/useTerminalFileDrop.ts`
+- `src/modules/terminal/lib/useTerminalSession.ts`
+- `src/modules/theme/SurfaceLayer.tsx`
+- `src/modules/theme/ThemeProvider.tsx`
+- `src/modules/theme/bgImageStore.ts`
+- `src/modules/theme/customThemes.ts`
+- `src/modules/theme/themeFiles.ts`
+- `src/modules/theme/themes/index.ts`
+- `src/modules/theme/types.ts`
+- `src/modules/theme/useThemeFileEditing.ts`
+- `src/settings/SettingsApp.tsx`
+- `src/settings/components/LspInstallDialog.tsx`
+- `src/settings/sections/AboutSection.tsx`
+- `src/settings/sections/AgentsSection.tsx`
+- `src/settings/sections/GeneralSection.tsx`
+- `src/settings/sections/ModelsSection.tsx`
+- `src/settings/sections/ThemesSection.tsx`
+- `src/styles/globals.css`
+
+## Renamed
+
+- `TERAX.md` to `ONE_TERMINAL.md` (also modified)
+- `src-tauri/crates/terax-cli/Cargo.toml` to `src-tauri/crates/one-terminal-cli/Cargo.toml` (also modified)
+- `src-tauri/crates/terax-cli/src/main.rs` to `src-tauri/crates/one-terminal-cli/src/main.rs` (also modified)
+- `src-tauri/crates/terax-control-protocol/Cargo.toml` to `src-tauri/crates/one-terminal-control-protocol/Cargo.toml` (also modified)
+- `src-tauri/crates/terax-control-protocol/src/lib.rs` to `src-tauri/crates/one-terminal-control-protocol/src/lib.rs`
+
+## Removed
+
+- `.github/CODEOWNERS`
+- `.github/ISSUE_TEMPLATE/config.yml`
+- `.github/workflows/release.yml`
+- `.github/workflows/signpath-test.yml`
+- `.github/workflows/update-nix-sources.yml`
+- `CODE_OF_CONDUCT.md`
+- `CONTRIBUTING.md`
+- `ROADMAP.md`
+- `SECURITY.md`
+- `docs/ai-workflow.png`
+- `docs/editor.png`
+- `docs/readme/README.de.md`
+- `docs/readme/README.es.md`
+- `docs/readme/README.fr.md`
+- `docs/readme/README.hi.md`
+- `docs/readme/README.id.md`
+- `docs/readme/README.ja.md`
+- `docs/readme/README.ko.md`
+- `docs/readme/README.pl.md`
+- `docs/readme/README.pt-BR.md`
+- `docs/readme/README.ru.md`
+- `docs/readme/README.zh-CN.md`
+- `docs/source-control.png`
+- `docs/terminal.png`
+- `docs/themes.png`
+- `docs/web-preview.png`
+- `flake.lock`
+- `flake.nix`
+- `nix/package.nix`
+- `nix/sources.json`
+- `src/modules/theme/themes/terax-default.ts`
+- `src/modules/updater/UpdaterDialog.tsx`
+- `src/modules/updater/index.ts`
+- `src/modules/updater/useUpdater.ts`
+- `terax-icon.png`

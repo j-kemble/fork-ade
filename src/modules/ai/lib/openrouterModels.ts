@@ -319,8 +319,8 @@ export async function fetchOpenRouterModels(
     method: "GET",
     headers: {
       Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://terax.ai",
-      "X-OpenRouter-Title": "Terax",
+      "HTTP-Referer": "https://github.com/j-kemble/one-terminal",
+      "X-OpenRouter-Title": "One Terminal",
     },
   });
   const body = decodeBody(response.body);
