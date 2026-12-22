@@ -12,7 +12,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Fixed OpenRouter model selection and improved model picker performance.
 - Renamed the product to RunJunction, with a new bundle identifier, CLI name, internal identifiers, logo and icons.
 - Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
-  release workflows and the auto-updater, all of which pointed at the upstream project.
+  release workflows, the CodeRabbit review config and the auto-updater, all of which pointed at the upstream project.
 
 Every file listed below as modified was changed by j-kemble. Files that support comments also
 carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
@@ -115,7 +115,6 @@ symlinks), so this list is their notice:
 
 ## Modified
 
-- `.coderabbit.yaml`
 - `.github/ISSUE_TEMPLATE/bug_report.yml`
 - `.github/ISSUE_TEMPLATE/feature_request.yml`
 - `AGENTS.md`
@@ -327,6 +326,7 @@ symlinks), so this list is their notice:
 
 ## Removed
 
+- `.coderabbit.yaml`
 - `.github/CODEOWNERS`
 - `.github/ISSUE_TEMPLATE/config.yml`
 - `.github/workflows/release.yml`
