@@ -80,6 +80,7 @@ symlinks), so this list is their notice:
 - `CHANGES.md`
 - `NOTICE`
 - `icon.svg`
+- `mise.toml`
 - `public/brand/dark/favicon-16x16.png`
 - `public/brand/dark/favicon-180x180.png`
 - `public/brand/dark/favicon-192x192.png`
