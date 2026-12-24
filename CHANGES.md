@@ -21,6 +21,7 @@ Every file listed below as modified was changed by j-kemble. Files that support 
 carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
 symlinks), so this list is their notice:
 
+- `.size-limit.json`
 - `package.json`
 - `pnpm-lock.yaml`
 - `public/logo.png`
@@ -135,6 +136,7 @@ symlinks), so this list is their notice:
 - `.github/ISSUE_TEMPLATE/bug_report.yml`
 - `.github/ISSUE_TEMPLATE/feature_request.yml`
 - `.github/workflows/ci.yml`
+- `.size-limit.json`
 - `AGENTS.md`
 - `CLAUDE.md`
 - `README.md`

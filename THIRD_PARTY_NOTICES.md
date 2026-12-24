@@ -299,13 +299,11 @@ Tokyo Night theme colors. MIT. https://github.com/enkia/tokyo-night-vscode-theme
 These Rust crates are used unmodified. Their source code is available at the
 links below, and the license text is under "Other license texts".
 
-- cssparser 0.29.6: https://crates.io/crates/cssparser/0.29.6
-- cssparser 0.36.0: https://crates.io/crates/cssparser/0.36.0
+- cssparser 0.38.0: https://crates.io/crates/cssparser/0.38.0
 - dtoa-short 0.3.5: https://crates.io/crates/dtoa-short/0.3.5
 - nucleo-matcher 0.3.1: https://crates.io/crates/nucleo-matcher/0.3.1
 - option-ext 0.2.0: https://crates.io/crates/option-ext/0.2.0
-- selectors 0.24.0: https://crates.io/crates/selectors/0.24.0
-- selectors 0.36.1: https://crates.io/crates/selectors/0.36.1
+- selectors 0.41.0: https://crates.io/crates/selectors/0.41.0
 
 ### Microsoft Edge WebView2 loader (Windows builds)
 
@@ -368,208 +366,147 @@ listed in this file.
 - @ai-sdk/provider-utils 4.0.36, Apache-2.0 (package ships no license file)
 - @ai-sdk/react 3.0.209, Apache-2.0. Copyright 2023 Vercel, Inc.
 - @ai-sdk/xai 3.0.103, Apache-2.0. Copyright 2023 Vercel, Inc.
-- @antfu/install-pkg 1.1.0, MIT. Copyright (c) 2021 Anthony Fu <https://github.com/antfu>
-- @babel/runtime 7.29.2, MIT. Copyright (c) 2014-present Sebastian McKenzie and other contributors
-- @braintree/sanitize-url 7.1.2, MIT. Copyright (c) 2017 Braintree
-- @chevrotain/types 11.1.2, Apache-2.0. Authors: Shahar Soel
-- @codemirror/autocomplete 6.20.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/commands 6.10.4, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @babel/runtime 7.29.20, MIT. Copyright (c) 2014-present Sebastian McKenzie and other contributors
+- @codemirror/autocomplete 6.20.4, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/commands 6.11.2, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-css 6.3.1, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-go 6.0.1, MIT. Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-html 6.4.12, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-javascript 6.2.5, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-json 6.0.2, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/lang-markdown 6.5.2, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/lang-markdown 6.5.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-php 6.0.2, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-python 6.2.1, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-rust 6.0.2, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/lang-vue 0.1.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/language 6.12.4, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/legacy-modes 6.5.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/lint 6.9.7, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/merge 6.12.2, MIT. Copyright (C) 2018-2022 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/search 6.7.1, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/state 6.7.1, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/language 6.13.1, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/legacy-modes 6.5.5, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/lint 6.9.8, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/merge 6.13.0, MIT. Copyright (C) 2018-2022 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/search 6.7.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/state 6.7.6, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/streamparser 6.0.0, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/theme-one-dark 6.1.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/view 6.43.8, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @floating-ui/core 1.8.0, MIT. Copyright (c) 2021-present Floating UI contributors
-- @floating-ui/dom 1.8.0, MIT. Copyright (c) 2021-present Floating UI contributors
-- @floating-ui/react-dom 2.1.9, MIT. Copyright (c) 2021-present Floating UI contributors
-- @floating-ui/utils 0.2.12, MIT. Copyright (c) 2021-present Floating UI contributors
-- @fontsource-variable/inter 5.3.0, OFL-1.1. Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
-- @fontsource/jetbrains-mono 5.3.0, OFL-1.1. Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-- @hugeicons/core-free-icons 4.2.3, MIT (package ships no license file). Copyright (c) 2025 Hugeicons
-- @hugeicons/react 1.1.9, MIT. Copyright (c) 2025 Hugeicons
+- @codemirror/view 6.44.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @floating-ui/core 1.8.1, MIT. Copyright (c) 2021-present Floating UI contributors
+- @floating-ui/dom 1.8.1, MIT. Copyright (c) 2021-present Floating UI contributors
+- @floating-ui/react-dom 2.1.10, MIT. Copyright (c) 2021-present Floating UI contributors
+- @floating-ui/utils 0.2.13, MIT. Copyright (c) 2021-present Floating UI contributors
+- @fontsource-variable/inter 5.3.2, OFL-1.1. Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+- @fontsource/jetbrains-mono 5.3.1, OFL-1.1. Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+- @hugeicons/core-free-icons 4.5.1, MIT. Copyright (c) 2025 Hugeicons
+- @hugeicons/react 1.1.11, MIT. Copyright (c) 2025 Hugeicons
 - @iconify-json/catppuccin 1.2.17, MIT (package ships no license file). Copyright (c) 2023 Catppuccin; Copyright (c) 2023 thang-nm
 - @iconify/types 2.0.0, MIT. Copyright (c) 2021 - 2022 Vjacheslav Trushkin / Iconify OÜ
-- @iconify/utils 3.1.3, MIT. Copyright (c) 2021-PRESENT Vjacheslav Trushkin
-- @lezer/common 1.5.2, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @lezer/css 1.3.3, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @lezer/common 1.5.7, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/css 1.3.6, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/go 1.0.1, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @lezer/highlight 1.2.3, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @lezer/highlight 1.2.5, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/html 1.3.13, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/javascript 1.5.4, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/json 1.0.3, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>, Arun Srinivasan <rulfzid@gmail.com>, and others
-- @lezer/lr 1.4.10, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @lezer/markdown 1.7.2, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @lezer/lr 1.4.14, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @lezer/markdown 1.8.3, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/php 1.0.5, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/python 1.1.19, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @lezer/rust 1.0.2, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @marijn/find-cluster-break 1.0.3, MIT. Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
-- @mermaid-js/parser 1.1.1, MIT. Copyright (c) 2023 Yokozuna59
+- @marijn/find-cluster-break 1.0.4, MIT. Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - @opentelemetry/api 1.9.1, Apache-2.0. Authors: OpenTelemetry Authors
-- @radix-ui/number 1.1.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/primitive 1.1.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/primitive 1.1.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-accessible-icon 1.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-accordion 1.2.20, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-alert-dialog 1.1.23, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-arrow 1.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-aspect-ratio 1.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-avatar 1.2.6, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-checkbox 1.3.11, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-collapsible 1.1.20, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-collection 1.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-compose-refs 1.1.2, MIT (package ships no license file). Copyright (c) 2022 WorkOS
-- @radix-ui/react-compose-refs 1.1.5, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-context 1.1.2, MIT (package ships no license file). Copyright (c) 2022 WorkOS
-- @radix-ui/react-context 1.2.2, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-context-menu 2.3.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-dialog 1.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-dialog 1.1.23, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-direction 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-dismissable-layer 1.1.11, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-dismissable-layer 1.1.19, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-dropdown-menu 2.1.24, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-focus-guards 1.1.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-focus-guards 1.1.6, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-focus-scope 1.1.16, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-focus-scope 1.1.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-form 0.1.16, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-hover-card 1.1.23, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-id 1.1.1, MIT (package ships no license file). Copyright (c) 2022 WorkOS
-- @radix-ui/react-id 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-label 2.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-menu 2.1.24, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-menubar 1.1.24, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-navigation-menu 1.2.22, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-one-time-password-field 0.1.16, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-password-toggle-field 0.1.11, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-popover 1.1.23, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-popper 1.3.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-portal 1.1.17, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-portal 1.1.9, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-presence 1.1.10, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-presence 1.1.5, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-primitive 2.1.10, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-primitive 2.1.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-primitive 2.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-progress 1.1.16, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-radio-group 1.4.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-roving-focus 1.1.19, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-scroll-area 1.2.18, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-select 2.3.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-separator 1.1.15, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-slider 1.4.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-slot 1.2.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-slot 1.2.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-slot 1.3.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-switch 1.3.7, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-tabs 1.1.21, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-toast 1.2.23, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-toggle 1.1.18, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-toggle-group 1.1.19, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-toolbar 1.1.19, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-tooltip 1.2.16, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-callback-ref 1.1.1, MIT (package ships no license file). Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-callback-ref 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-controllable-state 1.2.2, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-controllable-state 1.2.6, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-effect-event 0.0.2, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-effect-event 0.0.5, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-escape-keydown 1.1.1, MIT (package ships no license file). Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-escape-keydown 1.1.5, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-is-hydrated 0.1.3, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-layout-effect 1.1.1, MIT (package ships no license file). Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-layout-effect 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-previous 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-rect 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-use-size 1.1.4, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/react-visually-hidden 1.2.11, MIT. Copyright (c) 2022 WorkOS
-- @radix-ui/rect 1.1.3, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-accessible-icon 1.2.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-accordion 1.3.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-alert-dialog 1.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-arrow 1.1.21, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-aspect-ratio 1.2.4, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-avatar 1.3.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-checkbox 1.4.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-collapsible 1.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-collection 1.2.4, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-compose-refs 1.1.7, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-context 1.3.2, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-context-menu 2.5.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-dialog 1.3.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-direction 1.2.2, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-dismissable-layer 1.2.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-dropdown-menu 2.3.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-focus-guards 1.2.2, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-focus-scope 1.3.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-form 0.3.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-hover-card 1.3.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-id 1.1.7, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-label 2.1.21, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-menu 2.3.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-menubar 1.3.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-navigation-menu 1.4.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-one-time-password-field 0.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-password-toggle-field 0.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-popover 1.4.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-popper 1.5.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-portal 1.3.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-presence 1.1.15, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-primitive 2.2.4, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-progress 1.2.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-radio-group 1.5.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-roving-focus 1.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-scroll-area 1.4.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-select 2.5.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-separator 1.2.4, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-slider 1.7.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-slot 1.5.4, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-switch 1.4.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-tabs 1.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-toast 1.3.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-toggle 1.2.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-toggle-group 1.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-toolbar 1.2.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-tooltip 1.5.1, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-callback-ref 1.1.7, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-controllable-state 1.3.4, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-effect-event 0.0.7, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-escape-keydown 1.1.8, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-is-hydrated 0.1.5, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-layout-effect 1.1.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-previous 1.1.6, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-use-size 1.1.8, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/react-visually-hidden 1.2.17, MIT. Copyright (c) 2022 WorkOS
+- @radix-ui/utils 0.0.6, MIT. Copyright (c) 2022 WorkOS
 - @replit/codemirror-lang-svelte 6.0.0, MIT. Copyright (c) 2021 Replit
 - @replit/codemirror-vim 6.4.0, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijnh@gmail.com> and others
 - @replit/codemirror-vim-core 0.1.0, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijnh@gmail.com> and others
 - @standard-schema/spec 1.1.0, MIT. Copyright (c) 2024 Colin McDonnell
-- @tanstack/react-virtual 3.14.9, MIT. Copyright (c) 2021-present Tanner Linsley
-- @tanstack/virtual-core 3.17.7, MIT. Copyright (c) 2021-present Tanner Linsley
-- @tauri-apps/api 2.11.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- @tauri-apps/plugin-autostart 2.5.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-clipboard-manager 2.3.2, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-log 2.9.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-notification 2.3.3, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-opener 2.5.4, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-os 2.3.2, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-process 2.3.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-store 2.4.4, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-window-state 2.4.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @types/d3 7.4.3, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-array 3.2.2, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-axis 3.0.6, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-brush 3.0.6, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-chord 3.0.6, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-color 3.1.3, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-contour 3.0.6, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-delaunay 6.0.4, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-dispatch 3.0.7, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-drag 3.0.7, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-dsv 3.0.7, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-ease 3.0.2, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-fetch 3.0.7, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-force 3.0.10, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-format 3.0.4, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-geo 3.1.0, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-hierarchy 3.1.7, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-interpolate 3.0.4, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-path 3.1.1, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-polygon 3.0.2, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-quadtree 3.0.6, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-random 3.0.3, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-scale 4.0.9, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-scale-chromatic 3.1.0, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-selection 3.0.11, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-shape 3.1.8, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-time 3.0.4, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-time-format 4.0.3, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-timer 3.0.2, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-transition 3.0.9, MIT. Copyright (c) Microsoft Corporation.
-- @types/d3-zoom 3.0.8, MIT. Copyright (c) Microsoft Corporation.
+- @tanstack/react-virtual 3.15.4, MIT. Copyright (c) 2021-present Tanner Linsley
+- @tanstack/virtual-core 3.22.2, MIT. Copyright (c) 2021-present Tanner Linsley
+- @tauri-apps/api 2.13.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- @tauri-apps/plugin-autostart 2.7.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-clipboard-manager 2.5.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-log 2.10.2, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-notification 2.8.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-opener 2.7.3, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-os 2.4.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-process 2.4.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-store 2.5.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- @tauri-apps/plugin-window-state 2.5.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - @types/debug 4.1.13, MIT. Copyright (c) Microsoft Corporation.
-- @types/estree 1.0.9, MIT. Copyright (c) Microsoft Corporation.
+- @types/estree 1.0.11, MIT. Copyright (c) Microsoft Corporation.
 - @types/estree-jsx 1.0.5, MIT. Copyright (c) Microsoft Corporation.
-- @types/geojson 7946.0.16, MIT. Copyright (c) Microsoft Corporation.
-- @types/hast 3.0.4, MIT. Copyright (c) Microsoft Corporation.
+- @types/hast 3.0.5, MIT. Copyright (c) Microsoft Corporation.
 - @types/mdast 4.0.4, MIT. Copyright (c) Microsoft Corporation.
 - @types/ms 2.1.0, MIT. Copyright (c) Microsoft Corporation.
-- @types/react 19.2.18, MIT. Copyright (c) Microsoft Corporation.
-- @types/react-dom 19.2.4, MIT. Copyright (c) Microsoft Corporation.
-- @types/trusted-types 2.0.7, MIT. Copyright (c) Microsoft Corporation.
+- @types/react 19.3.4, MIT. Copyright (c) Microsoft Corporation.
+- @types/react-dom 19.3.0, MIT. Copyright (c) Microsoft Corporation.
 - @types/unist 2.0.11, MIT. Copyright (c) Microsoft Corporation.
 - @types/unist 3.0.3, MIT. Copyright (c) Microsoft Corporation.
-- @uiw/codemirror-extensions-basic-setup 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-atomone 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-aura 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-copilot 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-github 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-gruvbox-dark 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-nord 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-tokyo-night 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-theme-xcode 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/codemirror-themes 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @uiw/react-codemirror 4.25.11, MIT (package ships no license file). Copyright (c) 2021 uiw
-- @ungap/structured-clone 1.3.1, ISC. Copyright (c) 2021, Andrea Giammarchi, @WebReflection
-- @upsetjs/venn.js 2.0.0, MIT. Copyright (c) 2013 Ben Frederickson; Copyright (c) 2021 Samuel Gratzl
+- @uiw/codemirror-extensions-basic-setup 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-atomone 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-aura 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-copilot 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-github 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-gruvbox-dark 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-nord 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-tokyo-night 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-theme-xcode 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/codemirror-themes 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @uiw/react-codemirror 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
+- @ungap/structured-clone 1.4.0, ISC. Copyright (c) 2021, Andrea Giammarchi, @WebReflection
 - @vercel/oidc 3.2.0, Apache-2.0. Copyright 2017 Vercel, Inc.
 - @xterm/addon-fit 0.11.0, MIT. Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 - @xterm/addon-search 0.16.0, MIT. Copyright (c) 2017, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -578,7 +515,6 @@ listed in this file.
 - @xterm/addon-webgl 0.19.0, MIT. Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 - @xterm/xterm 6.0.0, MIT. Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js); Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com); Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
 - ai 6.0.207, Apache-2.0. Copyright 2023 Vercel, Inc.
-- aria-hidden 1.2.6, MIT. Copyright (c) 2017 Anton Korzunov
 - bail 2.0.2, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - ccount 2.0.1, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - character-entities 2.0.2, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
@@ -589,128 +525,68 @@ listed in this file.
 - clsx 2.1.1, MIT. Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
 - cmdk 1.1.1, MIT. Copyright (c) 2022 Paco Coursey
 - codemirror 6.0.2, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- codemirror-languageserver 1.22.0, BSD-3-Clause. Copyright (c) 2021, Mahmud Ridwan
+- codemirror-languageserver 1.24.0, BSD-3-Clause. Copyright (c) 2021, Mahmud Ridwan
 - comma-separated-tokens 2.0.3, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- commander 7.2.0, MIT. Copyright (c) 2011 TJ Holowaychuk <tj@vision-media.ca>
-- commander 8.3.0, MIT. Copyright (c) 2011 TJ Holowaychuk <tj@vision-media.ca>
-- cose-base 1.0.3, MIT. Copyright (c) 2019 - present, iVis@Bilkent.
-- cose-base 2.2.0, MIT. Copyright (c) 2019 - present, iVis@Bilkent.
-- crelt 1.0.6, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - crelt 1.0.7, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>
-- csstype 3.2.3, MIT. Copyright (c) 2017-2018 Fredrik Nicol
-- cytoscape 3.34.0, MIT. Copyright (c) 2016-2026, The Cytoscape Consortium.
-- cytoscape-cose-bilkent 4.1.0, MIT. Copyright (c) 2016-2018, The Cytoscape Consortium.
-- cytoscape-fcose 2.2.0, MIT. Copyright (c) 2018 - present, iVis-at-Bilkent.
-- d3 7.9.0, ISC. Copyright 2010-2023 Mike Bostock
-- d3-array 2.12.1, BSD-3-Clause. Copyright 2010-2020 Mike Bostock
-- d3-array 3.2.4, ISC. Copyright 2010-2023 Mike Bostock
-- d3-axis 3.0.0, ISC. Copyright 2010-2021 Mike Bostock
-- d3-brush 3.0.0, ISC. Copyright 2010-2021 Mike Bostock
-- d3-chord 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-color 3.1.0, ISC. Copyright 2010-2022 Mike Bostock
-- d3-contour 4.0.2, ISC. Copyright 2012-2023 Mike Bostock
-- d3-delaunay 6.0.4, ISC. Copyright 2018-2021 Observable, Inc.; Copyright 2021 Mapbox
-- d3-dispatch 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-drag 3.0.0, ISC. Copyright 2010-2021 Mike Bostock
-- d3-dsv 3.0.1, ISC. Copyright 2013-2021 Mike Bostock
-- d3-ease 3.0.1, BSD-3-Clause. Copyright 2010-2021 Mike Bostock; Copyright 2001 Robert Penner
-- d3-fetch 3.0.1, ISC. Copyright 2016-2021 Mike Bostock
-- d3-force 3.0.0, ISC. Copyright 2010-2021 Mike Bostock
-- d3-format 3.1.2, ISC. Copyright 2010-2026 Mike Bostock
-- d3-geo 3.1.1, ISC. Copyright 2010-2024 Mike Bostock; Copyright 2008-2012 Charles Karney
-- d3-hierarchy 3.1.2, ISC. Copyright 2010-2021 Mike Bostock
-- d3-interpolate 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-path 1.0.9, BSD-3-Clause. Copyright 2015-2016 Mike Bostock
-- d3-path 3.1.0, ISC. Copyright 2015-2022 Mike Bostock
-- d3-polygon 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-quadtree 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-random 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-sankey 0.12.3, BSD-3-Clause. Copyright 2015, Mike Bostock
-- d3-scale 4.0.2, ISC. Copyright 2010-2021 Mike Bostock
-- d3-scale-chromatic 3.1.0, ISC. Copyright 2010-2024 Mike Bostock; Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University
-- d3-selection 3.0.0, ISC. Copyright 2010-2021 Mike Bostock
-- d3-shape 1.3.7, BSD-3-Clause. Copyright 2010-2015 Mike Bostock
-- d3-shape 3.2.0, ISC. Copyright 2010-2022 Mike Bostock
-- d3-time 3.1.0, ISC. Copyright 2010-2022 Mike Bostock
-- d3-time-format 4.1.0, ISC. Copyright 2010-2021 Mike Bostock
-- d3-timer 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-transition 3.0.1, ISC. Copyright 2010-2021 Mike Bostock
-- d3-zoom 3.0.0, ISC. Copyright 2010-2021 Mike Bostock
-- dagre-d3-es 7.0.14, MIT. Copyright (c) 2022-2024 Thibaut Lassalle, David Newell, Alois Klink, Sidharth Vinod and dagre-es contributors
-- dayjs 1.11.21, MIT. Copyright (c) 2018-present, iamkun
+- csstype 3.2.4, MIT. Copyright (c) 2017-2018 Fredrik Nicol
 - debug 4.4.3, MIT. Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca>; Copyright (c) 2018-2021 Josh Junon
 - decode-named-character-reference 1.3.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- delaunator 5.1.0, ISC. Copyright (c) 2026, Mapbox
 - dequal 2.0.3, MIT. Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
 - detect-node-es 1.1.0, MIT. Copyright (c) 2017 Ilya Kantor
 - devlop 1.1.0, MIT. Copyright (c) 2023 Titus Wormer <tituswormer@gmail.com>
-- dompurify 3.4.8, (MPL-2.0 OR Apache-2.0). Authors: Dr.-Ing. Mario Heiderich, Cure53
-- entities 6.0.1, BSD-2-Clause. Copyright (c) Felix Böhm
-- es-toolkit 1.47.0, MIT. Copyright (c) 2024 Viva Republica, Inc; Copyright OpenJS Foundation and other contributors
+- entities 9.0.0, BSD-2-Clause. Copyright (c) Felix Böhm
 - escape-string-regexp 5.0.0, MIT. Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 - estree-util-is-identifier-name 3.0.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
-- eventsource-parser 3.1.0, MIT. Copyright (c) 2026 Espen Hovlandsdal <espen@hovlandsdal.com>
+- eventsource-parser 3.1.1, MIT. Copyright (c) 2026 Espen Hovlandsdal <espen@hovlandsdal.com>
 - extend 3.0.2, MIT. Copyright (c) 2014 Stefan Thomas
 - get-nonce 1.0.1, MIT. Copyright (c) 2020 Anton Korzunov
-- hachure-fill 0.5.2, MIT. Copyright (c) 2023 Preet Shihn
-- hast-util-from-parse5 8.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- hast-util-from-parse5 8.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - hast-util-parse-selector 4.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- hast-util-raw 9.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- hast-util-raw 9.2.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - hast-util-sanitize 5.0.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- hast-util-to-jsx-runtime 2.3.6, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- hast-util-to-parse5 8.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- hast-util-to-jsx-runtime 2.3.7, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- hast-util-to-parse5 8.0.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - hast-util-whitespace 3.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- hastscript 9.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- hastscript 9.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - html-url-attributes 3.0.1, MIT. Copyright (c) Titus Wormer
 - html-void-elements 3.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- iconv-lite 0.6.3, MIT. Copyright (c) 2011 Alexander Shtuchkin
-- import-meta-resolve 4.2.0, MIT. Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>; Copyright Node.js contributors. All rights reserved.; Copyright Joyent, Inc. and other Node contributors. All rights reserved.
-- inline-style-parser 0.2.7, MIT. Copyright (c) 2012 TJ Holowaychuk <tj@vision-media.ca>
-- internmap 1.0.1, ISC. Copyright 2021 Mike Bostock
-- internmap 2.0.3, ISC. Copyright 2021 Mike Bostock
+- inline-style-parser 0.2.9, MIT. Copyright (c) 2012 TJ Holowaychuk <tj@vision-media.ca>
 - is-alphabetical 2.0.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - is-alphanumerical 2.0.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - is-decimal 2.0.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - is-hexadecimal 2.0.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - is-plain-obj 4.1.0, MIT. Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 - json-schema 0.4.0, (AFL-2.1 OR BSD-3-Clause). Copyright (c) 2005-2015, The Dojo Foundation
-- katex 0.16.47, MIT. Copyright (c) 2013-2020 Khan Academy and other contributors
-- khroma 2.1.0, MIT. Copyright (c) 2019-present Fabio Spampinato, Andrew Maney
-- layout-base 1.0.2, MIT. Copyright (c) 2019 iVis@Bilkent
-- layout-base 2.0.1, MIT. Copyright (c) 2019 iVis@Bilkent
-- lodash-es 4.18.1, MIT. Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
 - longest-streak 3.1.0, MIT. Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>
-- markdown-table 3.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- marked 16.4.2, MIT. Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/); Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/); Copyright © 2004, John Gruber
-- marked 17.0.6, MIT. Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/); Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/); Copyright © 2004, John Gruber
-- mdast-util-find-and-replace 3.0.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- mdast-util-from-markdown 2.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- markdown-table 3.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- marked 18.4.2, MIT. Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/); Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/); Copyright © 2004, John Gruber
+- mdast-util-find-and-replace 3.0.5, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- mdast-util-from-markdown 2.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - mdast-util-gfm 3.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- mdast-util-gfm-autolink-literal 2.0.1, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
+- mdast-util-gfm-autolink-literal 2.1.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - mdast-util-gfm-footnote 2.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- mdast-util-gfm-strikethrough 2.0.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
-- mdast-util-gfm-table 2.0.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
-- mdast-util-gfm-task-list-item 2.0.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
+- mdast-util-gfm-strikethrough 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- mdast-util-gfm-table 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- mdast-util-gfm-task-list-item 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - mdast-util-mdx-expression 2.0.1, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
-- mdast-util-mdx-jsx 3.2.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
+- mdast-util-mdx-jsx 3.2.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - mdast-util-mdxjs-esm 2.0.1, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
 - mdast-util-phrasing 4.1.0, MIT. Copyright (c) 2017 Titus Wormer <tituswormer@gmail.com>; Copyright (c) 2017 Victor Felder <victor@draft.li>
-- mdast-util-to-hast 13.2.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- mdast-util-to-markdown 2.1.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- mdast-util-to-hast 13.2.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- mdast-util-to-markdown 2.2.6, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - mdast-util-to-string 4.0.0, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
-- mermaid 11.15.0, MIT. Copyright (c) 2014 - 2022 Knut Sveidqvist
-- micromark 4.0.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- micromark-core-commonmark 2.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- micromark 4.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- micromark-core-commonmark 2.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-extension-gfm 3.0.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
 - micromark-extension-gfm-autolink-literal 2.1.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
 - micromark-extension-gfm-footnote 2.1.0, MIT. Copyright (c) 2021 Titus Wormer <tituswormer@gmail.com>
 - micromark-extension-gfm-strikethrough 2.1.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
-- micromark-extension-gfm-table 2.1.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- micromark-extension-gfm-table 2.1.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-extension-gfm-tagfilter 2.0.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
 - micromark-extension-gfm-task-list-item 2.1.0, MIT. Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
 - micromark-factory-destination 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-factory-label 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- micromark-factory-space 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- micromark-factory-space 2.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-factory-title 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-factory-whitespace 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-character 2.1.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
@@ -719,6 +595,7 @@ listed in this file.
 - micromark-util-combine-extensions 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-decode-numeric-character-reference 2.0.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-decode-string 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- micromark-util-edit-map 1.0.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-encode 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-html-tag-name 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-normalize-identifier 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
@@ -726,85 +603,72 @@ listed in this file.
 - micromark-util-sanitize-uri 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-subtokenize 2.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - micromark-util-symbol 2.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- micromark-util-types 2.0.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- micromark-util-types 2.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - ms 2.1.3, MIT. Copyright (c) 2020 Vercel, Inc.
-- package-manager-detector 1.8.0, MIT. Copyright (c) 2020-PRESENT Anthony Fu <https://github.com/antfu>
 - parse-entities 4.0.2, MIT. Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>
-- parse5 7.3.0, MIT. Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin)
-- path-data-parser 0.1.0, MIT. Copyright (c) 2020 Preet Shihn
-- points-on-curve 0.2.0, MIT. Copyright (c) 2020 Preet Shihn
-- points-on-path 0.2.1, MIT. Copyright (c) 2020 Preet
+- parse5 8.1.1, MIT. Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin)
 - property-information 7.2.0, MIT. Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>
-- radix-ui 1.6.7, MIT. Copyright (c) 2022 WorkOS
-- react 19.2.8, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
-- react-dom 19.2.8, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
+- radix-ui 1.9.1, MIT. Copyright (c) 2022 WorkOS
+- react 19.3.1, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
+- react-dom 19.3.1, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
 - react-remove-scroll 2.7.2, MIT. Copyright (c) 2017 Anton Korzunov
 - react-remove-scroll-bar 2.3.8, MIT (package ships no license file). Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>
-- react-resizable-panels 4.12.2, MIT. Copyright (c) 2018 Brian Vaughn
+- react-resizable-panels 4.27.7, MIT. Copyright (c) 2018 Brian Vaughn
 - react-style-singleton 2.2.3, MIT. Copyright (c) 2017 Anton Korzunov
-- rehype-harden 1.1.8, MIT. Copyright (c) 2025 Vercel Inc.
+- rehype-harden 1.1.12, MIT. Copyright (c) 2025 Vercel Inc.
 - rehype-raw 7.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - rehype-sanitize 6.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - remark-gfm 4.0.1, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - remark-parse 11.0.0, MIT. Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
 - remark-rehype 11.1.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - remark-stringify 11.0.0, MIT. Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
-- remend 1.3.0, Apache-2.0. Copyright 2023 Vercel, Inc.
-- robust-predicates 3.0.3, Unlicense. Authors: Vladimir Agafonkin
+- remend 1.5.2, Apache-2.0. Copyright 2023 Vercel, Inc.
 - rolldown 1.2.3, MIT. Copyright (c) 2024-present VoidZero Inc. & Contributors
-- roughjs 4.6.6, MIT. Copyright (c) 2019 Preet Shihn
-- rw 1.3.3, BSD-3-Clause. Copyright (c) 2014-2016, Michael Bostock
-- safer-buffer 2.1.2, MIT. Copyright (c) 2018 Nikita Skovoroda <chalkerx@gmail.com>
-- scheduler 0.27.0, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
+- scheduler 0.28.0, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
 - shadcn 4.16.1, MIT. Copyright (c) 2023 shadcn
-- sonner 2.0.7, MIT. Copyright (c) 2023 Emil Kowalski
+- sonner 2.0.8, MIT. Copyright (c) 2023 Emil Kowalski
 - space-separated-tokens 2.0.2, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- streamdown 2.5.0, Apache-2.0. Copyright 2023 Vercel, Inc.
-- stringify-entities 4.0.4, MIT. Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>
-- style-mod 4.1.3, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- style-to-js 1.1.21, MIT. Copyright (c) 2020 Menglin "Mark" Xu <mark@remarkablemark.org>
-- style-to-object 1.0.14, MIT. Copyright (c) 2017 Menglin "Mark" Xu <mark@remarkablemark.org>
-- stylis 4.4.0, MIT. Copyright (c) 2016-present Sultan Tarimo
+- streamdown 2.8.3, Apache-2.0. Copyright 2023 Vercel, Inc.
+- stringify-entities 4.0.5, MIT. Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>
+- style-mod 4.1.5, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- style-to-object 2.0.2, MIT. Copyright (c) 2017 Menglin "Mark" Xu <mark@remarkablemark.org>
 - swr 2.4.1, MIT. Copyright (c) 2023 Vercel, Inc.
-- tailwind-merge 3.6.0, MIT. Copyright (c) 2021 Dany Castillo
+- tailwind-merge 3.7.3, MIT. Copyright (c) 2021 Dany Castillo
 - tailwindcss 4.3.3, MIT. Copyright (c) Tailwind Labs, Inc.
 - throttleit 2.1.0, MIT. Copyright (c) TJ Holowaychuk <tj@tjholowaychuk.com>; Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
-- tinyexec 1.3.0, MIT. Copyright (c) 2024 Tinylibs
 - trim-lines 3.0.1, MIT. Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>
 - trough 2.2.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- ts-dedent 2.2.0, MIT. Copyright (c) 2018 Tamino Martinius
-- tslib 2.8.1, 0BSD. Copyright (c) Microsoft Corporation.
+- tslib 2.9.1, 0BSD. Copyright (c) Microsoft Corporation.
 - tw-animate-css 1.4.0, MIT. Copyright (c) 2025 Wombosvideo
 - unified 11.0.5, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - unist-util-is 6.0.1, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - unist-util-position 5.0.0, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - unist-util-stringify-position 4.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- unist-util-visit 5.1.0, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
-- unist-util-visit-parents 6.0.2, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
+- unist-util-visit 5.2.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- unist-util-visit-parents 6.1.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - use-callback-ref 1.3.3, MIT. Copyright (c) 2017 Anton Korzunov
 - use-sidecar 1.1.3, MIT. Copyright (c) 2017 Anton Korzunov
 - use-stick-to-bottom 1.1.6, MIT. Copyright (c) 2024 - present StackBlitz
 - use-sync-external-store 1.6.0, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
-- uuid 14.0.0, MIT. Copyright (c) 2010-2020 Robert Kieffer and other contributors
 - vfile 6.0.3, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
-- vfile-location 5.0.3, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- vfile-message 4.0.3, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- vfile-location 5.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
+- vfile-message 4.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - vite 8.2.0, MIT. Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
-- vscode-jsonrpc 8.2.0, MIT. Copyright (c) Microsoft Corporation
-- vscode-languageserver-protocol 3.17.5, MIT. Copyright (c) Microsoft Corporation
-- vscode-languageserver-types 3.17.5, MIT. Copyright (c) Microsoft Corporation
+- vscode-jsonrpc 10.0.2, MIT. Copyright (c) Microsoft Corporation
+- vscode-languageserver-protocol 3.18.7, MIT. Copyright (c) Microsoft Corporation
+- vscode-languageserver-types 3.18.6, MIT. Copyright (c) Microsoft Corporation
 - w3c-keyname 2.2.8, MIT. Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - web-namespaces 2.0.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
-- zod 4.4.3, MIT. Copyright (c) 2025 Colin McDonnell
-- zustand 5.0.14, MIT. Copyright (c) 2019 Paul Henschel
+- zod 4.6.7, MIT. Copyright (c) 2025 Colin McDonnell
+- zustand 5.1.0, MIT. Copyright (c) 2019 Paul Henschel
 - zwitch 2.0.4, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 
 ## Rust crates
 
 - adler2 2.0.1, 0BSD OR MIT OR Apache-2.0. Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 - aho-corasick 1.1.4, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
-- alloc-no-stdlib 2.0.4, BSD-3-Clause. Copyright (c) 2016 Dropbox, Inc.
-- alloc-stdlib 0.2.2, BSD-3-Clause (package ships no license file). Copyright (c) 2016 Dropbox, Inc.
+- alloc-no-stdlib 3.0.0, BSD-3-Clause. Copyright (c) 2016 Dropbox, Inc.
+- alloc-stdlib 0.3.0, BSD-3-Clause (package ships no license file). Copyright (c) 2016 Dropbox, Inc.
 - anyhow 1.0.102, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
 - arboard 3.6.1, MIT OR Apache-2.0. Copyright (c) 2022 The Arboard contributors
 - async-broadcast 0.7.2, MIT OR Apache-2.0. Copyright 2020 Yoshua Wuyts; Copyright (c) 2020 Yoshua Wuyts
@@ -815,62 +679,61 @@ listed in this file.
 - async-process 2.5.0, Apache-2.0 OR MIT. Authors: Stjepan Glavina <stjepang@gmail.com>
 - async-signal 0.2.14, Apache-2.0 OR MIT. Authors: John Nunley <dev@notgull.net>
 - async-task 4.7.1, Apache-2.0 OR MIT. Authors: Stjepan Glavina <stjepang@gmail.com>
-- atk 0.18.2, MIT. Authors: The gtk-rs Project Developers
-- atk-sys 0.18.2, MIT. Authors: The gtk-rs Project Developers
+- atk 0.19.0, MIT. Authors: The gtk-rs Project Developers
+- atk-sys 0.19.0, MIT. Authors: The gtk-rs Project Developers
 - atomic-waker 1.1.2, Apache-2.0 OR MIT. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- auto-launch 0.5.0, MIT. Copyright (c) 2022 zzzgydi
+- auto-launch 0.6.1, MIT. Copyright (c) 2022 zzzgydi
 - base64 0.21.7, MIT OR Apache-2.0. Copyright (c) 2015 Alice Maz
 - base64 0.22.1, MIT OR Apache-2.0. Copyright (c) 2015 Alice Maz
-- bit-set 0.8.0, Apache-2.0 OR MIT. Copyright (c) 2023 The Rust Project Developers
-- bit-vec 0.8.0, Apache-2.0 OR MIT. Copyright (c) 2023 The Rust Project Developers
+- bit-set 0.11.1, Apache-2.0 OR MIT. Copyright (c) 2023 The Rust Project Developers
+- bit-vec 0.10.2, Apache-2.0 OR MIT. Copyright (c) 2023 The Rust Project Developers
 - bitflags 1.3.2, MIT/Apache-2.0. Copyright (c) 2014 The Rust Project Developers
 - bitflags 2.11.1, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
 - block2 0.6.2, MIT (package ships no license file). Copyright 2026 Mads Marquart
 - blocking 1.6.2, Apache-2.0 OR MIT. Authors: Stjepan Glavina <stjepang@gmail.com>
-- brotli 8.0.2, BSD-3-Clause AND MIT. Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
-- brotli-decompressor 5.0.0, BSD-3-Clause/MIT. Copyright (c) 2016 Dropbox, Inc.
+- borsh 1.9.0, MIT OR Apache-2.0. Copyright 2019 Near
+- brotli 9.1.6, BSD-3-Clause AND MIT. Copyright (c) 2016 Dropbox, Inc.; Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
+- brotli-decompressor 6.4.2, BSD-3-Clause/MIT. Copyright (c) 2016 Dropbox, Inc.
 - bstr 1.12.1, MIT OR Apache-2.0. Copyright (c) 2018-2019 Andrew Gallant
 - bytemuck 1.25.0, Zlib OR Apache-2.0 OR MIT. Copyright (c) 2019 Daniel "Lokathor" Gee.
 - byteorder 1.5.0, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
 - byteorder-lite 0.1.0, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
-- bytes 1.12.1, MIT. Copyright (c) 2018 Carl Lerche
-- cairo-rs 0.18.5, MIT. Authors: The gtk-rs Project Developers
-- cairo-sys-rs 0.18.2, MIT. Authors: The gtk-rs Project Developers
+- bytes 1.12.2, MIT. Copyright (c) 2018 Carl Lerche
+- cairo-rs 0.22.11, MIT. Authors: The gtk-rs Project Developers
+- cairo-sys-rs 0.22.9, MIT. Authors: The gtk-rs Project Developers
 - camino 1.2.2, MIT OR Apache-2.0. Authors: Without Boats <saoirse@without.boats>, Ashley Williams <ashley666ashley@gmail.com>, Steve Klabnik <steve@steveklabnik.com>, Rain <rain@sunshowers.io>
-- cargo-platform 0.1.9, MIT OR Apache-2.0
-- cargo_metadata 0.19.2, MIT. Authors: Oliver Schneider <git-spam-no-reply9815368754983@oli-obk.de>
-- cfb 0.7.3, MIT. Copyright (c) 2017 Matthew D. Steele
+- cargo-platform 0.3.5, MIT OR Apache-2.0
+- cargo_metadata 0.23.1, MIT. Authors: Oliver Schneider <git-spam-no-reply9815368754983@oli-obk.de>
+- cfb 0.14.0, MIT. Copyright (c) 2017 Matthew D. Steele
 - cfg-if 1.0.4, MIT OR Apache-2.0. Copyright (c) 2014 Alex Crichton
-- chrono 0.4.44, MIT OR Apache-2.0. Copyright (c) 2014, Kang Seonghoon.
+- chacha20 0.10.2, MIT OR Apache-2.0. Copyright (c) 2019-2026 The RustCrypto Project Developers
 - concurrent-queue 2.5.0, Apache-2.0 OR MIT. Authors: Stjepan Glavina <stjepang@gmail.com>, Taiki Endo <te316e89@gmail.com>, John Nunley <dev@notgull.net>
 - cookie 0.18.1, MIT OR Apache-2.0. Copyright 2017 Sergio Benitez; Copyright 2014 Alex Chricton; Copyright (c) 2017 Sergio Benitez; Copyright (c) 2014 Alex Crichton
 - core-foundation 0.10.1, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
 - core-foundation-sys 0.8.7, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
 - core-graphics 0.25.0, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
 - core-graphics-types 0.2.0, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
+- cpufeatures 0.3.2, MIT OR Apache-2.0. Copyright (c) 2020-2026 The RustCrypto Project Developers
 - crc32fast 1.5.0, MIT OR Apache-2.0. Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - crossbeam-channel 0.5.15, MIT OR Apache-2.0. Copyright (c) 2019 The Crossbeam Project Developers; Copyright (c) 2009 The Go Authors. All rights reserved.
 - crossbeam-deque 0.8.6, MIT OR Apache-2.0. Copyright (c) 2019 The Crossbeam Project Developers
 - crossbeam-epoch 0.9.18, MIT OR Apache-2.0. Copyright (c) 2019 The Crossbeam Project Developers
 - crossbeam-utils 0.8.21, MIT OR Apache-2.0. Copyright (c) 2019 The Crossbeam Project Developers
-- cssparser 0.29.6, MPL-2.0. Authors: Simon Sapin <simon.sapin@exyr.org>
-- cssparser 0.36.0, MPL-2.0. Authors: Simon Sapin <simon.sapin@exyr.org>
-- ctor 0.8.0, Apache-2.0 OR MIT. Authors: Matt Mastracci <matthew@mastracci.com>
+- cssparser 0.38.0, MPL-2.0. Authors: Simon Sapin <simon.sapin@exyr.org>
+- ctor 1.0.15, Apache-2.0 OR MIT. Authors: Matt Mastracci <matthew@mastracci.com>
 - dbus 0.9.11, Apache-2.0/MIT. Copyright 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors; Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors
 - deranged 0.5.8, MIT OR Apache-2.0. Copyright 2024 Jacob Pratt et al.; Copyright (c) 2024 Jacob Pratt et al.
 - derive_more 2.1.1, MIT. Copyright (c) 2016 Jelte Fennema
-- dirs 4.0.0, MIT OR Apache-2.0. Copyright (c) 2018-2019 dirs-rs contributors
 - dirs 6.0.0, MIT OR Apache-2.0. Copyright (c) 2018-2019 dirs-rs contributors
-- dirs-sys 0.3.7, MIT OR Apache-2.0. Copyright (c) 2018-2019 dirs-rs contributors
+- dirs 7.0.0, MIT OR Apache-2.0. Copyright (c) 2018-2019 dirs-rs contributors
 - dirs-sys 0.5.0, MIT OR Apache-2.0. Copyright (c) 2018-2019 dirs-rs contributors
 - dispatch2 0.3.1, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - dlopen2 0.8.2, MIT (package ships no license file). Copyright (c) 2017 Szymon Wieloch; Copyright (C) 2019 Ahmed Masud <ahmed.masud@saf.ai>; Copyright (C) 2022 OpenByte <development.openbyte@gmail.com>
-- dom_query 0.27.0, MIT. Copyright (c) 2023 Mykola Humanov
+- dom_query 0.30.1, MIT. Copyright (c) 2023 Mykola Humanov
 - downcast-rs 1.2.1, MIT/Apache-2.0. Copyright (c) 2020 Ashish Myles and contributors
 - dpi 0.1.2, Apache-2.0 AND MIT. Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.; Copyright © 1993,2004 Sun Microsystems or; Copyright © 2003-2011 David Schultz or; Copyright © 2003-2009 Steven G. Kargl or; Copyright © 2003-2009 Bruce D. Evans or; Copyright © 2008 Stephen L. Moshier or; Copyright © 2017-2018 Arm Limited
 - dtoa 1.0.11, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
 - dtoa-short 0.3.5, MPL-2.0. Authors: Xidorn Quan <me@upsuper.org>
-- dtor 0.3.0, Apache-2.0 OR MIT. Authors: Matt Mastracci <matthew@mastracci.com>
 - dunce 1.0.5, CC0-1.0 OR MIT-0 OR Apache-2.0. Authors: Kornel <kornel@geekhood.net>
 - dyn-clone 1.0.20, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
 - embed_plist 1.2.2, MIT OR Apache-2.0. Copyright (c) 2020 Nikolai Vazquez
@@ -898,47 +761,44 @@ listed in this file.
 - foreign-types-shared 0.3.1, MIT/Apache-2.0. Copyright (c) 2017 The foreign-types Developers
 - form_urlencoded 1.2.2, MIT OR Apache-2.0. Copyright (c) 2013-2016 The rust-url developers
 - fsevent-sys 4.1.0, MIT. Copyright (c) 2015 Pierre Baillet
-- futf 0.1.5, MIT / Apache-2.0. Copyright (c) 2015 Keegan McAllister
 - futures-channel 0.3.32, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- futures-core 0.3.33, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-core 0.3.34, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - futures-executor 0.3.32, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- futures-io 0.3.33, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-io 0.3.34, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - futures-lite 2.6.1, Apache-2.0 OR MIT. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- futures-sink 0.3.33, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- futures-task 0.3.33, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- futures-util 0.3.33, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
-- fxhash 0.2.1, Apache-2.0/MIT (package ships no license file). Authors: cbreeden <github@u.breeden.cc>
-- gdk 0.18.2, MIT. Authors: The gtk-rs Project Developers
-- gdk-pixbuf 0.18.5, MIT. Authors: The gtk-rs Project Developers
-- gdk-pixbuf-sys 0.18.0, MIT. Authors: The gtk-rs Project Developers
-- gdk-sys 0.18.2, MIT. Authors: The gtk-rs Project Developers
-- gdkwayland-sys 0.18.2, MIT. Authors: The gtk-rs Project Developers
-- gdkx11 0.18.2, MIT. Authors: The gtk-rs Project Developers
-- gdkx11-sys 0.18.2, MIT. Authors: The gtk-rs Project Developers
+- futures-sink 0.3.34, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-task 0.3.34, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-util 0.3.34, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- gdk 0.19.0, MIT. Authors: The gtk-rs Project Developers
+- gdk-pixbuf 0.22.11, MIT. Authors: The gtk-rs Project Developers
+- gdk-pixbuf-sys 0.22.9, MIT. Authors: The gtk-rs Project Developers
+- gdk-sys 0.19.0, MIT. Authors: The gtk-rs Project Developers
+- gdkwayland-sys 0.19.0, MIT. Authors: The gtk-rs Project Developers
+- gdkx11 0.19.0, MIT. Authors: The gtk-rs Project Developers
+- gdkx11-sys 0.19.0, MIT. Authors: The gtk-rs Project Developers
 - gethostname 1.1.0, Apache-2.0. Authors: Sebastian Wiesner <sebastian@swsnr.de>
 - getrandom 0.2.17, MIT OR Apache-2.0. Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - getrandom 0.3.4, MIT OR Apache-2.0. Copyright (c) 2018-2025 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - getrandom 0.4.2, MIT OR Apache-2.0. Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
-- gio 0.18.4, MIT. Authors: The gtk-rs Project Developers
-- gio-sys 0.18.1, MIT. Authors: The gtk-rs Project Developers
-- glib 0.18.5, MIT. Authors: The gtk-rs Project Developers
-- glib-sys 0.18.1, MIT. Authors: The gtk-rs Project Developers
+- gio 0.22.11, MIT. Authors: The gtk-rs Project Developers
+- gio-sys 0.22.11, MIT. Authors: The gtk-rs Project Developers
+- glib 0.22.11, MIT. Authors: The gtk-rs Project Developers
+- glib-sys 0.22.11, MIT. Authors: The gtk-rs Project Developers
 - glob 0.3.3, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
-- globset 0.4.20, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
-- gobject-sys 0.18.0, MIT. Authors: The gtk-rs Project Developers
-- grep-matcher 0.1.9, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
-- grep-regex 0.1.14, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
-- grep-searcher 0.1.17, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
-- gtk 0.18.2, MIT. Authors: The gtk-rs Project Developers
-- gtk-sys 0.18.2, MIT. Authors: The gtk-rs Project Developers
+- globset 0.4.22, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
+- gobject-sys 0.22.9, MIT. Authors: The gtk-rs Project Developers
+- grep-matcher 0.1.10, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
+- grep-regex 0.1.15, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
+- grep-searcher 0.1.18, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
+- gtk 0.19.0, MIT. Authors: The gtk-rs Project Developers
+- gtk-sys 0.19.0, MIT. Authors: The gtk-rs Project Developers
 - half 2.7.1, MIT OR Apache-2.0. Authors: Kathryn Long <squeeself@gmail.com>
 - hashbrown 0.12.3, MIT OR Apache-2.0. Copyright (c) 2016 Amanieu d'Antras
 - hashbrown 0.15.5, MIT OR Apache-2.0. Copyright (c) 2016 Amanieu d'Antras
 - hashbrown 0.17.0, MIT OR Apache-2.0. Copyright (c) 2016 Amanieu d'Antras
 - heck 0.5.0, MIT OR Apache-2.0. Copyright (c) 2015 The Rust Project Developers
 - hex 0.4.3, MIT OR Apache-2.0. Copyright (c) 2013-2014 The Rust Project Developers.; Copyright (c) 2015-2020 The rust-hex Developers
-- html5ever 0.29.1, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
-- html5ever 0.38.0, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
+- html5ever 0.40.1, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
 - http 1.4.0, MIT OR Apache-2.0. Copyright 2017 http-rs authors; Copyright (c) 2017 http-rs authors
 - http-body 1.0.1, MIT. Copyright (c) 2019-2024 Sean McArthur & Hyper Contributors
 - http-body-util 0.1.3, MIT. Copyright (c) 2019-2025 Sean McArthur & Hyper Contributors
@@ -947,7 +807,6 @@ listed in this file.
 - hyper 1.9.0, MIT. Copyright (c) 2014-2026 Sean McArthur
 - hyper-rustls 0.27.9, Apache-2.0 OR ISC OR MIT. Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 - hyper-util 0.1.20, MIT. Copyright (c) 2023-2025 Sean McArthur
-- iana-time-zone 0.1.65, MIT OR Apache-2.0. Copyright 2020 Andrew Straw; Copyright (c) 2020 Andrew D. Straw
 - icu_collections 2.2.0, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
 - icu_locale_core 2.2.0, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
 - icu_normalizer 2.2.0, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
@@ -957,11 +816,11 @@ listed in this file.
 - icu_provider 2.2.0, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
 - idna 1.1.0, MIT OR Apache-2.0. Copyright (c) 2013-2025 The rust-url developers
 - idna_adapter 1.2.1, Apache-2.0 OR MIT. Copyright (c) The rust-url developers
-- ignore 0.4.33, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
+- ignore 0.4.35, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
 - image 0.25.10, MIT OR Apache-2.0. Authors: The image-rs Developers
 - indexmap 1.9.3, Apache-2.0 OR MIT. Copyright (c) 2016--2017
 - indexmap 2.14.0, Apache-2.0 OR MIT. Copyright (c) 2016--2017
-- infer 0.19.0, MIT. Copyright (c) 2019 Bojan
+- infer 0.22.0, MIT. Copyright (c) 2019 Bojan
 - inotify 0.11.1, ISC. Copyright (c) Hanno Braun and contributors
 - inotify-sys 0.1.5, ISC. Copyright (c) Hanno Braun and contributors
 - ipnet 2.12.0, MIT OR Apache-2.0. Copyright 2017 Juniper Networks, Inc.
@@ -969,50 +828,45 @@ listed in this file.
 - is-docker 0.2.0, MIT. Copyright (c) 2023 Sean Larkin
 - is-wsl 0.4.0, MIT. Copyright (c) 2023 Sean Larkin
 - itoa 1.0.18, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
-- javascriptcore-rs 1.1.2, MIT. Copyright (c) 2013-2021, The Gtk-rs Project Developers.; Copyright (c) 2021, Tauri Programme within The Commons Conservancy.
-- javascriptcore-rs-sys 1.1.1, MIT. Copyright (c) 2013-2017, The Gtk-rs Project Developers.
-- json-patch 3.0.1, MIT/Apache-2.0. Copyright (c) 2017 Ivan Dubrov
-- jsonptr 0.6.3, MIT OR Apache-2.0. Copyright 2024 Chance Dinkins; Copyright (c) 2022 Chance Dinkins
-- keyboard-types 0.7.0, MIT OR Apache-2.0. Copyright (c) 2017 Pyfisch
+- javascriptcore-rs 2.1.0, MIT. Copyright (c) 2013-2021, The Gtk-rs Project Developers.; Copyright (c) 2021, Tauri Programme within The Commons Conservancy.
+- javascriptcore-rs-sys 2.1.0, MIT. Copyright (c) 2013-2017, The Gtk-rs Project Developers.
+- json-patch 5.0.0, MIT/Apache-2.0. Copyright (c) 2017 Ivan Dubrov
+- jsonptr 0.8.2, MIT OR Apache-2.0. Copyright 2024 Chance Dinkins; Copyright (c) 2022 Chance Dinkins
+- keyboard-types 0.8.3, MIT OR Apache-2.0. Copyright (c) 2017 Pyfisch
 - keyring 3.6.3, MIT OR Apache-2.0. Copyright (c) 2016 keyring Developers
-- kuchikiki 0.8.8-speedreader, MIT. Authors: Brave Authors, Ralph Giles <rgiles@brave.com>, Simon Sapin <simon.sapin@exyr.org>
 - lazy_static 1.5.0, MIT OR Apache-2.0. Copyright (c) 2010 The Rust Project Developers
-- libappindicator 0.9.0, Apache-2.0 OR MIT. Copyright (c) 2017-2021 qDot; Copyright (c) 2021 Tauri Apps Contributors
-- libappindicator-sys 0.9.0, Apache-2.0 OR MIT (package ships no license file)
-- libc 0.2.189, MIT OR Apache-2.0. Copyright (c) The Rust Project Developers
+- libappindicator 0.10.0, Apache-2.0 OR MIT. Copyright (c) 2017-2021 qDot; Copyright (c) 2021 Tauri Apps Contributors
+- libappindicator-sys 0.10.0, Apache-2.0 OR MIT (package ships no license file)
+- libc 0.2.192, MIT OR Apache-2.0. Copyright (c) The Rust Project Developers
 - libdbus-sys 0.2.7, Apache-2.0/MIT. Copyright 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors; Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors
-- libloading 0.7.4, ISC. Copyright © 2015, Simonas Kazlauskas
+- libloading 0.9.1, ISC. Copyright © 2015, Simonas Kazlauskas
 - linux-raw-sys 0.12.1, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT. Authors: Dan Gohman <dev@sunfishcode.online>
 - litemap 0.8.2, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
 - lock_api 0.4.14, MIT OR Apache-2.0. Copyright (c) 2016 The Rust Project Developers
-- log 0.4.33, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
+- log 0.4.35, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
 - lru-slab 0.1.2, MIT OR Apache-2.0 OR Zlib. Copyright (c) 2024 The lru-slab Developers
-- mac 0.1.1, MIT/Apache-2.0 (package ships no license file). Authors: Jonathan Reem <jonathan.reem@gmail.com>
-- mac-notification-sys 0.6.12, MIT/Apache-2.0 (package ships no license file). Authors: Felix Döring <development@felixdoering.com>, Hendrik Sollich <hendrik@hoodie.de>
-- markup5ever 0.14.1, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
-- markup5ever 0.38.0, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
-- matches 0.1.10, MIT. Copyright (c) 2014-2016 Simon Sapin
+- mac-notification-sys 0.6.16, MIT/Apache-2.0 (package ships no license file). Authors: Felix Döring <development@felixdoering.com>, Hendrik Sollich <hendrik@hoodie.de>
+- markup5ever 0.40.0, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
 - memchr 2.8.0, Unlicense OR MIT. Copyright (c) 2015 Andrew Gallant
 - memmap2 0.9.10, MIT OR Apache-2.0. Copyright (c) 2020 Yevhenii Reizner; Copyright (c) 2015 Dan Burkert
 - memoffset 0.9.1, MIT. Copyright (c) 2017 Gilad Naaman
 - mime 0.3.17, MIT OR Apache-2.0. Copyright (c) 2014 Sean McArthur
 - miniz_oxide 0.8.9, MIT OR Zlib OR Apache-2.0. Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln; Copyright (c) 2020 Frommi
-- mio 1.2.0, MIT. Copyright (c) 2014 Carl Lerche and other MIO contributors
+- mio 1.2.6, MIT. Copyright (c) 2014 Carl Lerche and other MIO contributors
 - moxcms 0.8.1, BSD-3-Clause OR Apache-2.0. Copyright 2024 Radzivon Bartoshyk; Copyright (c) Radzivon Bartoshyk. All rights reserved.
-- muda 0.19.2, Apache-2.0 OR MIT. Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
+- muda 0.22.3, Apache-2.0 OR MIT. Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
 - new_debug_unreachable 1.0.6, MIT. Copyright (c) 2015 Jonathan Reem
 - nix 0.28.0, MIT. Copyright (c) 2015 Carl Lerche + nix-rust Authors
 - nix 0.30.1, MIT. Copyright (c) 2015 Carl Lerche + nix-rust Authors
-- nodrop 0.1.14, MIT/Apache-2.0. Copyright (c) Ulrik Sverdrup "bluss" 2015-2017
 - nom 8.0.0, MIT. Copyright (c) 2014-2019 Geoffroy Couprie
 - notify 8.2.0, CC0-1.0. Authors: Félix Saparelli <me@passcod.name>, Daniel Faust <hessijames@gmail.com>, Aron Heinecke <Ox0p54r36@t-online.de>
-- notify-rust 4.17.0, MIT/Apache-2.0. Copyright (c) 2017 Hendrik Sollich
+- notify-rust 4.18.2, MIT OR Apache-2.0. Copyright (c) 2017 Hendrik Sollich
 - notify-types 2.1.0, MIT OR Apache-2.0. Copyright 2023 Notify Contributors; Copyright (c) 2023 Notify Contributors
 - nucleo-matcher 0.3.1, MPL-2.0. Authors: Pascal Kuthe <pascalkuthe@pm.me>
 - num-conv 0.2.1, MIT OR Apache-2.0. Copyright (c) Jacob Pratt
 - num-traits 0.2.19, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
 - num_threads 0.1.7, MIT OR Apache-2.0. Copyright 2021 Jacob Pratt; Copyright (c) 2021 Jacob Pratt
-- objc2 0.6.4, MIT (package ships no license file). Copyright 2026 Mads Marquart
+- objc2 0.6.5, MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-app-kit 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-core-foundation 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-core-graphics 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
@@ -1020,6 +874,9 @@ listed in this file.
 - objc2-exception-helper 0.1.1, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-foundation 0.3.2, MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-io-surface 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
+- objc2-quartz-core 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
+- objc2-security 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
+- objc2-service-management 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-web-kit 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - once_cell 1.21.4, MIT OR Apache-2.0. Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
 - open 5.3.4, MIT. Copyright © `2015` `Sebastian Thiel`
@@ -1027,22 +884,16 @@ listed in this file.
 - ordered-stream 0.2.0, MIT OR Apache-2.0. Authors: Daniel De Graaf <code@danieldg.net>, Zeeshan Ali Khan <zeeshanak@gnome.org>
 - os_info 3.14.0, MIT. Copyright (c) 2017 Stanislav Tkach
 - os_pipe 1.2.3, MIT. Authors: Jack O'Connor
-- pango 0.18.3, MIT. Authors: The gtk-rs Project Developers
-- pango-sys 0.18.0, MIT. Authors: The gtk-rs Project Developers
+- pango 0.22.9, MIT. Authors: The gtk-rs Project Developers
+- pango-sys 0.22.11, MIT. Authors: The gtk-rs Project Developers
 - parking 2.2.1, Apache-2.0 OR MIT. Copyright 2014-2020 The Rust Project Developers
 - parking_lot 0.12.5, MIT OR Apache-2.0. Copyright (c) 2016 The Rust Project Developers
 - parking_lot_core 0.9.12, MIT OR Apache-2.0. Copyright (c) 2016 The Rust Project Developers
 - pathdiff 0.2.3, MIT/Apache-2.0. Copyright 2017 The Rust Project Developers
 - percent-encoding 2.3.2, MIT OR Apache-2.0. Copyright (c) 2013-2025 The rust-url developers
 - petgraph 0.8.3, MIT OR Apache-2.0. Copyright (c) 2015
-- phf 0.10.1, MIT (package ships no license file). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf 0.11.3, MIT. Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf 0.13.1, MIT. Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf 0.8.0, MIT (package ships no license file). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf_shared 0.10.0, MIT (package ships no license file). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf_shared 0.11.3, MIT. Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf_shared 0.13.1, MIT. Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-- phf_shared 0.8.0, MIT (package ships no license file). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+- phf 0.14.0, MIT. Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+- phf_shared 0.14.0, MIT. Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 - pin-project-lite 0.2.17, Apache-2.0 OR MIT
 - piper 0.2.5, MIT OR Apache-2.0. Authors: Stjepan Glavina <stjepang@gmail.com>, John Nunley <dev@notgull.net>
 - plist 1.8.0, MIT. Copyright (c) 2015 Edward Barnard
@@ -1056,17 +907,17 @@ listed in this file.
 - proc-macro2 1.0.106, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>
 - pxfm 0.1.29, BSD-3-Clause OR Apache-2.0. Copyright 2024 Radzivon Bartoshyk; Copyright (c) Radzivon Bartoshyk. All rights reserved.
 - quick-error 2.0.1, MIT/Apache-2.0. Copyright (c) 2015 The quick-error Developers
-- quick-xml 0.37.5, MIT. Copyright (c) 2016 Johann Tuffe
 - quick-xml 0.38.4, MIT. Copyright (c) 2016 Johann Tuffe
 - quinn 0.11.9, MIT OR Apache-2.0. Copyright (c) 2018 The quinn Developers
 - quinn-proto 0.11.14, MIT OR Apache-2.0. Copyright (c) 2018 The quinn Developers
 - quinn-udp 0.5.14, MIT OR Apache-2.0. Copyright (c) 2018 The quinn Developers
 - quote 1.0.45, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
+- rand 0.10.5, MIT OR Apache-2.0. Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand 0.9.4, MIT OR Apache-2.0. Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - rand_chacha 0.9.0, MIT OR Apache-2.0. Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
+- rand_core 0.10.1, MIT OR Apache-2.0. Copyright (c) 2018-2026 The Rand Project Developers
 - rand_core 0.9.5, MIT OR Apache-2.0. Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers
 - raw-window-handle 0.6.2, MIT OR Apache-2.0 OR Zlib. Copyright (c) 2019 Osspial; Copyright (c) 2020 Osspial
-- ref-cast 1.0.25, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
 - regex 1.12.3, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
 - regex-automata 0.4.18, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
 - regex-syntax 0.8.10, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
@@ -1080,65 +931,58 @@ listed in this file.
 - ryu 1.0.23, Apache-2.0 OR BSL-1.0. Authors: David Tolnay <dtolnay@gmail.com>
 - same-file 1.0.6, Unlicense/MIT. Copyright (c) 2017 Andrew Gallant
 - schemars 0.8.22, MIT. Copyright (c) 2019 Graham Esau
-- schemars 0.9.0, MIT. Copyright (c) 2019 Graham Esau
-- schemars 1.2.1, MIT. Copyright (c) 2019 Graham Esau
 - scopeguard 1.2.0, MIT OR Apache-2.0. Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 - security-framework 3.7.0, MIT OR Apache-2.0. Copyright (c) 2015 Steven Fackler
 - security-framework-sys 2.17.0, MIT OR Apache-2.0. Copyright (c) 2015 Steven Fackler
-- selectors 0.24.0, MPL-2.0 (package ships no license file). Authors: The Servo Project Developers
-- selectors 0.36.1, MPL-2.0 (package ships no license file). Authors: The Servo Project Developers
+- selectors 0.41.0, MPL-2.0 (package ships no license file). Authors: The Servo Project Developers
 - semver 1.0.28, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
-- serde 1.0.229, MIT OR Apache-2.0. Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
+- serde 1.0.230, MIT OR Apache-2.0. Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
 - serde-untagged 0.1.9, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
-- serde_core 1.0.229, MIT OR Apache-2.0. Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
-- serde_json 1.0.151, MIT OR Apache-2.0. Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
-- serde_spanned 1.1.1, MIT OR Apache-2.0. Copyright (c) Individual contributors
+- serde_core 1.0.230, MIT OR Apache-2.0. Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
+- serde_json 1.0.157, MIT OR Apache-2.0
+- serde_spanned 1.1.3, MIT OR Apache-2.0. Copyright Individual contributors; Copyright (c) Individual contributors
 - serde_urlencoded 0.7.1, MIT/Apache-2.0. Copyright (c) 2016 Anthony Ramine
 - serde_with 3.18.0, MIT OR Apache-2.0. Copyright (c) 2015
 - serial2 0.2.36, BSD-2-Clause OR Apache-2.0. Copyright 2021, Maarten de Vries <maarten@de-vri.es>; Copyright (c) 2021, Maarten de Vries <maarten@de-vri.es>
 - serialize-to-javascript 0.1.2, MIT OR Apache-2.0. Copyright (c) 2021 Chip Reed
-- servo_arc 0.2.0, MIT OR Apache-2.0. Authors: The Servo Project Developers
-- servo_arc 0.4.3, MIT OR Apache-2.0. Authors: The Servo Project Developers
-- shared_child 1.1.1, MIT. Authors: jacko
+- servo_arc 0.5.0, MIT OR Apache-2.0. Authors: The Servo Project Developers
+- shared_child 1.1.2, MIT
 - shared_library 0.1.9, Apache-2.0/MIT. Copyright (c) 2017 Pierre Krieger
 - shell-words 1.1.1, MIT/Apache-2.0. Copyright (c) 2016 Tomasz Miąsko
 - sigchld 0.2.4, MIT (package ships no license file). Authors: Jack O'Connor
 - signal-hook 0.3.18, Apache-2.0/MIT. Copyright (c) 2017 tokio-jsonrpc developers
 - signal-hook-registry 1.4.8, MIT OR Apache-2.0. Copyright (c) 2017 tokio-jsonrpc developers
 - simd-adler32 0.3.9, MIT. Copyright (c) [2021] [Marvin Countryman]
-- siphasher 0.3.11, MIT/Apache-2.0. Copyright 2012-2016 The Rust Project Developers.; Copyright 2016-2023 Frank Denis.
 - siphasher 1.0.2, MIT/Apache-2.0. Copyright 2012-2016 The Rust Project Developers.; Copyright 2016-2026 Frank Denis.
 - slab 0.4.12, MIT. Copyright (c) 2019 Carl Lerche
 - smallvec 1.15.1, MIT OR Apache-2.0. Copyright (c) 2018 The Servo Project Developers
+- smappservice-rs 0.1.3, MIT. Copyright (c) 2025 iparaskev
 - socket2 0.6.3, MIT OR Apache-2.0. Copyright (c) 2014 Alex Crichton
-- softbuffer 0.4.8, MIT OR Apache-2.0. Copyright 2022 Kirill Chibisov
-- soup3 0.5.0, MIT. Copyright (c) 2013-2017, The Gtk-rs Project Developers.
-- soup3-sys 0.5.0, MIT. Copyright (c) 2013-2017, The Gtk-rs Project Developers.
+- soup3 0.9.0, MIT. Copyright (c) 2013-2017, The Gtk-rs Project Developers.
+- soup3-sys 0.9.0, MIT. Copyright (c) 2013-2017, The Gtk-rs Project Developers.
 - stable_deref_trait 1.2.1, MIT OR Apache-2.0. Copyright (c) 2017 Robert Grosse
-- string_cache 0.8.9, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
-- string_cache 0.9.0, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
+- string_cache 0.11.0, MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation
 - subtle 2.6.1, BSD-3-Clause. Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
-- swift-rs 1.0.7, MIT OR Apache-2.0. Copyright 2023 The swift-rs developers; Copyright (c) 2023 The swift-rs Developers
+- swift-rs 1.0.9, MIT OR Apache-2.0. Copyright 2023 The swift-rs developers; Copyright (c) 2023 The swift-rs Developers
 - syn 2.0.117, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
 - sync_wrapper 1.0.2, Apache-2.0. Authors: Actyx AG <developer@actyx.io>
 - sys-locale 0.3.2, MIT OR Apache-2.0. Copyright (c) 2021 1Password
-- tao 0.35.3, Apache-2.0. Authors: Tauri Programme within The Commons Conservancy, The winit contributors
-- tauri 2.11.5, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-autostart 2.5.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-clipboard-manager 2.3.2, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-log 2.9.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-notification 2.3.3, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-opener 2.5.4, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-os 2.3.2, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-process 2.3.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-store 2.4.4, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-window-state 2.4.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-runtime 2.11.3, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-runtime-wry 2.11.4, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-utils 2.9.3, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-winrt-notification 0.7.2, MIT OR Apache-2.0. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tao 0.38.0, Apache-2.0. Authors: Tauri Programme within The Commons Conservancy, The winit contributors
+- tauri 2.13.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-autostart 2.7.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-clipboard-manager 2.5.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-log 2.10.2, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-notification 2.8.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-opener 2.7.3, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-os 2.4.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-process 2.4.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-store 2.5.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-plugin-window-state 2.5.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-runtime 2.13.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-runtime-wry 2.14.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-utils 2.11.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
+- tauri-winrt-notification 0.8.1, MIT OR Apache-2.0. Copyright (c) 2017 - Present Tauri Apps Contributors
 - tempfile 3.27.0, MIT OR Apache-2.0. Copyright (c) 2015 Steven Allen
-- tendril 0.4.3, MIT/Apache-2.0. Copyright (c) 2015 Keegan McAllister
 - tendril 0.5.0, MIT OR Apache-2.0. Copyright (c) 2015 Keegan McAllister
 - thiserror 1.0.69, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
 - thiserror 2.0.18, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
@@ -1148,33 +992,28 @@ listed in this file.
 - tinystr 0.8.3, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
 - tinyvec 1.11.0, Zlib OR Apache-2.0 OR MIT. Copyright (c) 2019 Daniel "Lokathor" Gee.
 - tinyvec_macros 0.1.1, MIT OR Apache-2.0 OR Zlib. Copyright 2020 Tomasz "Soveu" Marx; Copyright (c) 2020 Soveu; (C) 2020 Tomasz "Soveu" Marx
-- tokio 1.53.1, MIT. Copyright (c) Tokio Contributors
+- tokio 1.55.0, MIT. Copyright (c) Tokio Contributors
 - tokio-rustls 0.26.4, MIT OR Apache-2.0. Copyright 2017 quininer kel; Copyright (c) 2017 quininer kel
 - tokio-util 0.7.18, MIT. Copyright (c) Tokio Contributors
-- toml 0.9.12+spec-1.1.0, MIT OR Apache-2.0. Copyright (c) Individual contributors
-- toml_datetime 0.7.5+spec-1.1.0, MIT OR Apache-2.0. Copyright (c) Individual contributors
-- toml_parser 1.1.2+spec-1.1.0, MIT OR Apache-2.0. Copyright (c) Individual contributors
-- toml_writer 1.1.1+spec-1.1.0, MIT OR Apache-2.0. Copyright (c) Individual contributors
+- toml 1.2.3+spec-1.1.0, MIT OR Apache-2.0. Copyright Individual contributors; Copyright (c) Individual contributors
+- toml_datetime 1.1.3+spec-1.1.0, MIT OR Apache-2.0. Copyright Individual contributors; Copyright (c) Individual contributors
+- toml_parser 1.1.7+spec-1.1.0, MIT OR Apache-2.0. Copyright Individual contributors; Copyright (c) Individual contributors
+- toml_writer 1.2.0+spec-1.1.0, MIT OR Apache-2.0. Copyright Individual contributors; Copyright (c) Individual contributors
 - tower 0.5.3, MIT. Copyright (c) 2019 Tower Contributors
 - tower-http 0.6.8, MIT. Copyright (c) 2019-2021 Tower Contributors
 - tower-layer 0.3.3, MIT. Copyright (c) 2019 Tower Contributors
 - tower-service 0.3.3, MIT. Copyright (c) 2019 Tower Contributors
 - tracing 0.1.44, MIT. Copyright (c) 2019 Tokio Contributors
 - tracing-core 0.1.36, MIT. Copyright (c) 2019 Tokio Contributors
-- tray-icon 0.24.1, MIT OR Apache-2.0. Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
+- tray-icon 0.27.0, MIT OR Apache-2.0. Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
 - tree_magic_mini 3.2.2, MIT. Copyright (c) 2017 Aaron Hancock
 - try-lock 0.2.5, MIT. Copyright (c) 2018-2023 Sean McArthur; Copyright (c) 2016 Alex Crichton
 - typeid 1.0.3, MIT OR Apache-2.0. Authors: David Tolnay <dtolnay@gmail.com>
-- unic-char-property 0.9.0, MIT/Apache-2.0 (package ships no license file). Authors: The UNIC Project Developers
-- unic-char-range 0.9.0, MIT/Apache-2.0 (package ships no license file). Authors: The UNIC Project Developers
-- unic-common 0.9.0, MIT/Apache-2.0 (package ships no license file). Authors: The UNIC Project Developers
-- unic-ucd-ident 0.9.0, MIT/Apache-2.0 (package ships no license file). Authors: The UNIC Project Developers
-- unic-ucd-version 0.9.0, MIT/Apache-2.0 (package ships no license file). Authors: The UNIC Project Developers
 - unicode-ident 1.0.24, (MIT OR Apache-2.0) AND Unicode-3.0. Copyright © 1991-2023 Unicode, Inc.
 - unicode-segmentation 1.13.2, MIT OR Apache-2.0. Copyright (c) 2015 The Rust Project Developers
 - untrusted 0.9.0, ISC. Authors: Brian Smith <brian@briansmith.org>
 - url 2.5.8, MIT OR Apache-2.0. Copyright (c) 2013-2025 The rust-url developers
-- urlpattern 0.3.0, MIT. Copyright (c) 2021 the Deno authors
+- urlpattern 0.6.0, MIT. Copyright (c) 2021 the Deno authors
 - utf-8 0.7.6, MIT OR Apache-2.0. Authors: Simon Sapin <simon.sapin@exyr.org>
 - utf8_iter 1.0.4, Apache-2.0 OR MIT. Copyright Mozilla Foundation
 - uuid 1.23.1, Apache-2.0 OR MIT. Copyright (c) 2014 The Rust Project Developers; Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
@@ -1185,44 +1024,44 @@ listed in this file.
 - wayland-protocols 0.32.13, MIT. Copyright (c) 2015 Elinor Berger
 - wayland-protocols-wlr 0.3.12, MIT. Copyright (c) 2015 Elinor Berger
 - wayland-sys 0.31.11, MIT. Copyright (c) 2015 Elinor Berger
-- web_atoms 0.2.4, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
-- webkit2gtk 2.0.2, MIT. Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>; Copyright (c) 2017-2021, The Gtk-rs Project Developers.; Copyright (c) 2021, Tauri Programme within The Commons Conservancy
-- webkit2gtk-sys 2.0.2, MIT. Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>
+- web-time 1.1.0, MIT OR Apache-2.0. Copyright 2023 dAxpeDDa; Copyright (c) 2023 dAxpeDDa
+- web_atoms 0.3.0, MIT OR Apache-2.0. Copyright (c) 2014 The html5ever Project Developers
+- webkit2gtk 3.1.0, MIT. Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>; Copyright (c) 2017-2021, The Gtk-rs Project Developers.; Copyright (c) 2021, Tauri Programme within The Commons Conservancy
+- webkit2gtk-sys 3.1.0, MIT. Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>
 - webpki-roots 1.0.7, CDLA-Permissive-2.0
-- webview2-com 0.38.2, MIT (package ships no license file). Copyright (c) 2021 Bill Avery
-- webview2-com-sys 0.38.2, MIT (package ships no license file). Copyright (c) 2021 Bill Avery
+- webview2-com 0.39.1, MIT (package ships no license file). Copyright (c) 2021 Bill Avery
+- webview2-com-sys 0.39.1, MIT (package ships no license file). Copyright (c) 2021 Bill Avery
 - weezl 0.1.12, MIT OR Apache-2.0. Copyright (c) HeroicKatora 2020
-- which 8.0.5, MIT. Copyright (c) 2015 fangyuanziti
+- which 8.0.7, MIT. Copyright (c) 2015 fangyuanziti
 - winapi 0.3.9, MIT/Apache-2.0. Copyright (c) 2015-2018 The winapi-rs Developers
 - winapi-util 0.1.11, Unlicense OR MIT. Copyright (c) 2017 Andrew Gallant
-- window-vibrancy 0.6.0, Apache-2.0 OR MIT. Copyright (c) 2020-2022 Tauri Programme within The Commons Conservancy
-- windows 0.61.3, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-collections 0.2.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-core 0.61.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-future 0.2.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-link 0.1.3, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- window-vibrancy 0.8.1, Apache-2.0 OR MIT. Copyright (c) 2020-2022 Tauri Programme within The Commons Conservancy
+- windows 0.62.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-collections 0.3.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-core 0.62.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-future 0.3.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-link 0.101.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-link 0.2.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-numerics 0.2.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-result 0.3.4, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-strings 0.4.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-numerics 0.3.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-registry 0.6.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-result 0.4.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-strings 0.5.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-sys 0.52.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-sys 0.59.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-sys 0.60.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-sys 0.61.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-targets 0.52.6, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-targets 0.53.5, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows-threading 0.1.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-threading 0.2.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-version 0.1.7, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows_aarch64_msvc 0.52.6, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows_aarch64_msvc 0.53.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
-- windows_x86_64_msvc 0.52.6, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows_x86_64_msvc 0.53.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - winnow 0.7.15, MIT
 - winnow 1.0.1, MIT
 - winreg 0.10.1, MIT. Copyright (c) 2015 Igor Shaula
 - wl-clipboard-rs 0.9.3, MIT/Apache-2.0. Copyright (c) 2019 Ivan Molodetskikh
 - writeable 0.6.3, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
-- wry 0.55.1, Apache-2.0 OR MIT. Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
+- wry 0.58.2, Apache-2.0 OR MIT. Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
 - x11 2.21.0, MIT. Authors: daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>
 - x11-dl 2.21.0, MIT. Authors: daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>
 - x11rb 0.13.2, MIT OR Apache-2.0. Copyright 2019 x11rb Contributers
@@ -1477,7 +1316,7 @@ Apache License
 
 Reproduced as shipped by the packages, including their NOTICE files.
 
-### Applies to: @ai-sdk/anthropic 3.0.94, @ai-sdk/cerebras 2.0.57, @ai-sdk/gateway 3.0.133, @ai-sdk/google 3.0.83, @ai-sdk/groq 3.0.42, @ai-sdk/openai 3.0.81, @ai-sdk/openai-compatible 2.0.51, @ai-sdk/openai-compatible 2.0.57, @ai-sdk/provider 3.0.10, @ai-sdk/provider 3.0.13, @ai-sdk/react 3.0.209, @ai-sdk/xai 3.0.103, ai 6.0.207, remend 1.3.0, streamdown 2.5.0
+### Applies to: @ai-sdk/anthropic 3.0.94, @ai-sdk/cerebras 2.0.57, @ai-sdk/gateway 3.0.133, @ai-sdk/google 3.0.83, @ai-sdk/groq 3.0.42, @ai-sdk/openai 3.0.81, @ai-sdk/openai-compatible 2.0.51, @ai-sdk/openai-compatible 2.0.57, @ai-sdk/provider 3.0.10, @ai-sdk/provider 3.0.13, @ai-sdk/react 3.0.209, @ai-sdk/xai 3.0.103, ai 6.0.207, remend 1.5.2, streamdown 2.8.3
 
 ````text
 Copyright 2023 Vercel, Inc.
@@ -1495,7 +1334,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-### Applies to: @fontsource-variable/inter 5.3.0
+### Applies to: @fontsource-variable/inter 5.3.2
 
 ````text
 Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
@@ -1593,7 +1432,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ````
 
-### Applies to: @fontsource/jetbrains-mono 5.3.0
+### Applies to: @fontsource/jetbrains-mono 5.3.1
 
 ````text
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -1691,7 +1530,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ````
 
-### Applies to: @types/d3 7.4.3, @types/d3-array 3.2.2, @types/d3-axis 3.0.6, @types/d3-brush 3.0.6, @types/d3-chord 3.0.6, @types/d3-color 3.1.3, @types/d3-contour 3.0.6, @types/d3-delaunay 6.0.4, @types/d3-dispatch 3.0.7, @types/d3-drag 3.0.7, @types/d3-dsv 3.0.7, @types/d3-ease 3.0.2, @types/d3-fetch 3.0.7, @types/d3-force 3.0.10, @types/d3-format 3.0.4, @types/d3-geo 3.1.0, @types/d3-hierarchy 3.1.7, @types/d3-interpolate 3.0.4, @types/d3-path 3.1.1, @types/d3-polygon 3.0.2, @types/d3-quadtree 3.0.6, @types/d3-random 3.0.3, @types/d3-scale 4.0.9, @types/d3-scale-chromatic 3.1.0, @types/d3-selection 3.0.11, @types/d3-shape 3.1.8, @types/d3-time 3.0.4, @types/d3-time-format 4.0.3, @types/d3-timer 3.0.2, @types/d3-transition 3.0.9, @types/d3-zoom 3.0.8, @types/debug 4.1.13, @types/estree 1.0.9, @types/estree-jsx 1.0.5, @types/geojson 7946.0.16, @types/hast 3.0.4, @types/mdast 4.0.4, @types/ms 2.1.0, @types/react 19.2.18, @types/react-dom 19.2.4, @types/trusted-types 2.0.7, @types/unist 2.0.11, @types/unist 3.0.3, windows 0.61.3, windows-collections 0.2.0, windows-core 0.61.2, windows-future 0.2.1, windows-link 0.1.3, windows-link 0.2.1, windows-numerics 0.2.0, windows-result 0.3.4, windows-strings 0.4.2, windows-sys 0.52.0, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.1.0, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
+### Applies to: @types/debug 4.1.13, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/react 19.3.4, @types/react-dom 19.3.0, @types/unist 2.0.11, @types/unist 3.0.3, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_x86_64_msvc 0.53.1
 
 ````text
 MIT License
@@ -1717,7 +1556,7 @@ MIT License
     SOFTWARE
 ````
 
-### Applies to: @ungap/structured-clone 1.3.1
+### Applies to: @ungap/structured-clone 1.4.0
 
 ````text
 ISC License
@@ -1754,7 +1593,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
-### Applies to: adler2 2.0.1, cargo-platform 0.1.9
+### Applies to: adler2 2.0.1, cargo-platform 0.3.5
 
 ````text
 Apache License
@@ -1960,7 +1799,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-### Applies to: aho-corasick 1.1.4, byteorder 1.5.0, byteorder-lite 0.1.0, globset 0.4.20, grep-matcher 0.1.9, grep-regex 0.1.14, grep-searcher 0.1.17, ignore 0.4.33, memchr 2.8.0, same-file 1.0.6, walkdir 2.5.0, winapi-util 0.1.11
+### Applies to: aho-corasick 1.1.4, byteorder 1.5.0, byteorder-lite 0.1.0, globset 0.4.22, grep-matcher 0.1.10, grep-regex 0.1.15, grep-searcher 0.1.18, ignore 0.4.35, memchr 2.8.0, same-file 1.0.6, walkdir 2.5.0, winapi-util 0.1.11
 
 ````text
 This is free and unencumbered software released into the public domain.
@@ -1989,7 +1828,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ````
 
-### Applies to: aho-corasick 1.1.4, byteorder 1.5.0, globset 0.4.20, ignore 0.4.33, memchr 2.8.0, same-file 1.0.6, walkdir 2.5.0, winapi-util 0.1.11
+### Applies to: aho-corasick 1.1.4, byteorder 1.5.0, globset 0.4.22, ignore 0.4.35, memchr 2.8.0, same-file 1.0.6, walkdir 2.5.0, winapi-util 0.1.11
 
 ````text
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -1997,7 +1836,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ````
 
-### Applies to: alloc-no-stdlib 2.0.4, alloc-stdlib 0.2.2, brotli-decompressor 5.0.0
+### Applies to: alloc-no-stdlib 3.0.0, alloc-stdlib 0.3.0, brotli 9.1.6, brotli-decompressor 6.4.2
 
 ````text
 Copyright (c) 2016 Dropbox, Inc.
@@ -2014,7 +1853,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### Applies to: atk 0.18.2, cairo-rs 0.18.5, gdk 0.18.2, gdk-pixbuf 0.18.5, gdkx11 0.18.2, gio 0.18.4, glib 0.18.5, gtk 0.18.2, pango 0.18.3
+### Applies to: atk 0.19.0, cairo-rs 0.22.11, gdk 0.19.0, gdk-pixbuf 0.22.11, gdkx11 0.19.0, gio 0.22.11, glib 0.22.11, gtk 0.19.0, pango 0.22.9
 
 ````text
 The gtk-rs Project is licensed under the MIT license, see the LICENSE file or
@@ -2126,251 +1965,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ````
 
-### Applies to: chrono 0.4.44
-
-````text
-Rust-chrono is dual-licensed under The MIT License [1] and
-Apache 2.0 License [2]. Copyright (c) 2014--2026, Kang Seonghoon and
-contributors.
-
-Nota Bene: This is same as the Rust Project's own license.
-
-
-[1]: <http://opensource.org/licenses/MIT>, which is reproduced below:
-
-~~~~
-The MIT License (MIT)
-
-Copyright (c) 2014, Kang Seonghoon.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-~~~~
-
-
-[2]: <http://www.apache.org/licenses/LICENSE-2.0>, which is reproduced below:
-
-~~~~
-                              Apache License
-                        Version 2.0, January 2004
-                     http://www.apache.org/licenses/
-
-TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-1. Definitions.
-
-   "License" shall mean the terms and conditions for use, reproduction,
-   and distribution as defined by Sections 1 through 9 of this document.
-
-   "Licensor" shall mean the copyright owner or entity authorized by
-   the copyright owner that is granting the License.
-
-   "Legal Entity" shall mean the union of the acting entity and all
-   other entities that control, are controlled by, or are under common
-   control with that entity. For the purposes of this definition,
-   "control" means (i) the power, direct or indirect, to cause the
-   direction or management of such entity, whether by contract or
-   otherwise, or (ii) ownership of fifty percent (50%) or more of the
-   outstanding shares, or (iii) beneficial ownership of such entity.
-
-   "You" (or "Your") shall mean an individual or Legal Entity
-   exercising permissions granted by this License.
-
-   "Source" form shall mean the preferred form for making modifications,
-   including but not limited to software source code, documentation
-   source, and configuration files.
-
-   "Object" form shall mean any form resulting from mechanical
-   transformation or translation of a Source form, including but
-   not limited to compiled object code, generated documentation,
-   and conversions to other media types.
-
-   "Work" shall mean the work of authorship, whether in Source or
-   Object form, made available under the License, as indicated by a
-   copyright notice that is included in or attached to the work
-   (an example is provided in the Appendix below).
-
-   "Derivative Works" shall mean any work, whether in Source or Object
-   form, that is based on (or derived from) the Work and for which the
-   editorial revisions, annotations, elaborations, or other modifications
-   represent, as a whole, an original work of authorship. For the purposes
-   of this License, Derivative Works shall not include works that remain
-   separable from, or merely link (or bind by name) to the interfaces of,
-   the Work and Derivative Works thereof.
-
-   "Contribution" shall mean any work of authorship, including
-   the original version of the Work and any modifications or additions
-   to that Work or Derivative Works thereof, that is intentionally
-   submitted to Licensor for inclusion in the Work by the copyright owner
-   or by an individual or Legal Entity authorized to submit on behalf of
-   the copyright owner. For the purposes of this definition, "submitted"
-   means any form of electronic, verbal, or written communication sent
-   to the Licensor or its representatives, including but not limited to
-   communication on electronic mailing lists, source code control systems,
-   and issue tracking systems that are managed by, or on behalf of, the
-   Licensor for the purpose of discussing and improving the Work, but
-   excluding communication that is conspicuously marked or otherwise
-   designated in writing by the copyright owner as "Not a Contribution."
-
-   "Contributor" shall mean Licensor and any individual or Legal Entity
-   on behalf of whom a Contribution has been received by Licensor and
-   subsequently incorporated within the Work.
-
-2. Grant of Copyright License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   copyright license to reproduce, prepare Derivative Works of,
-   publicly display, publicly perform, sublicense, and distribute the
-   Work and such Derivative Works in Source or Object form.
-
-3. Grant of Patent License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   (except as stated in this section) patent license to make, have made,
-   use, offer to sell, sell, import, and otherwise transfer the Work,
-   where such license applies only to those patent claims licensable
-   by such Contributor that are necessarily infringed by their
-   Contribution(s) alone or by combination of their Contribution(s)
-   with the Work to which such Contribution(s) was submitted. If You
-   institute patent litigation against any entity (including a
-   cross-claim or counterclaim in a lawsuit) alleging that the Work
-   or a Contribution incorporated within the Work constitutes direct
-   or contributory patent infringement, then any patent licenses
-   granted to You under this License for that Work shall terminate
-   as of the date such litigation is filed.
-
-4. Redistribution. You may reproduce and distribute copies of the
-   Work or Derivative Works thereof in any medium, with or without
-   modifications, and in Source or Object form, provided that You
-   meet the following conditions:
-
-   (a) You must give any other recipients of the Work or
-       Derivative Works a copy of this License; and
-
-   (b) You must cause any modified files to carry prominent notices
-       stating that You changed the files; and
-
-   (c) You must retain, in the Source form of any Derivative Works
-       that You distribute, all copyright, patent, trademark, and
-       attribution notices from the Source form of the Work,
-       excluding those notices that do not pertain to any part of
-       the Derivative Works; and
-
-   (d) If the Work includes a "NOTICE" text file as part of its
-       distribution, then any Derivative Works that You distribute must
-       include a readable copy of the attribution notices contained
-       within such NOTICE file, excluding those notices that do not
-       pertain to any part of the Derivative Works, in at least one
-       of the following places: within a NOTICE text file distributed
-       as part of the Derivative Works; within the Source form or
-       documentation, if provided along with the Derivative Works; or,
-       within a display generated by the Derivative Works, if and
-       wherever such third-party notices normally appear. The contents
-       of the NOTICE file are for informational purposes only and
-       do not modify the License. You may add Your own attribution
-       notices within Derivative Works that You distribute, alongside
-       or as an addendum to the NOTICE text from the Work, provided
-       that such additional attribution notices cannot be construed
-       as modifying the License.
-
-   You may add Your own copyright statement to Your modifications and
-   may provide additional or different license terms and conditions
-   for use, reproduction, or distribution of Your modifications, or
-   for any such Derivative Works as a whole, provided Your use,
-   reproduction, and distribution of the Work otherwise complies with
-   the conditions stated in this License.
-
-5. Submission of Contributions. Unless You explicitly state otherwise,
-   any Contribution intentionally submitted for inclusion in the Work
-   by You to the Licensor shall be under the terms and conditions of
-   this License, without any additional terms or conditions.
-   Notwithstanding the above, nothing herein shall supersede or modify
-   the terms of any separate license agreement you may have executed
-   with Licensor regarding such Contributions.
-
-6. Trademarks. This License does not grant permission to use the trade
-   names, trademarks, service marks, or product names of the Licensor,
-   except as required for reasonable and customary use in describing the
-   origin of the Work and reproducing the content of the NOTICE file.
-
-7. Disclaimer of Warranty. Unless required by applicable law or
-   agreed to in writing, Licensor provides the Work (and each
-   Contributor provides its Contributions) on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-   implied, including, without limitation, any warranties or conditions
-   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-   PARTICULAR PURPOSE. You are solely responsible for determining the
-   appropriateness of using or redistributing the Work and assume any
-   risks associated with Your exercise of permissions under this License.
-
-8. Limitation of Liability. In no event and under no legal theory,
-   whether in tort (including negligence), contract, or otherwise,
-   unless required by applicable law (such as deliberate and grossly
-   negligent acts) or agreed to in writing, shall any Contributor be
-   liable to You for damages, including any direct, indirect, special,
-   incidental, or consequential damages of any character arising as a
-   result of this License or out of the use or inability to use the
-   Work (including but not limited to damages for loss of goodwill,
-   work stoppage, computer failure or malfunction, or any and all
-   other commercial damages or losses), even if such Contributor
-   has been advised of the possibility of such damages.
-
-9. Accepting Warranty or Additional Liability. While redistributing
-   the Work or Derivative Works thereof, You may choose to offer,
-   and charge a fee for, acceptance of support, warranty, indemnity,
-   or other liability obligations and/or rights consistent with this
-   License. However, in accepting such obligations, You may act only
-   on Your own behalf and on Your sole responsibility, not on behalf
-   of any other Contributor, and only if You agree to indemnify,
-   defend, and hold each Contributor harmless for any liability
-   incurred by, or claims asserted against, such Contributor by reason
-   of your accepting any such warranty or additional liability.
-
-END OF TERMS AND CONDITIONS
-
-APPENDIX: How to apply the Apache License to your work.
-
-   To apply the Apache License to your work, attach the following
-   boilerplate notice, with the fields enclosed by brackets "[]"
-   replaced with your own identifying information. (Don't include
-   the brackets!)  The text should be enclosed in the appropriate
-   comment syntax for the file format. We also recommend that a
-   file or class name and description of purpose be included on the
-   same "printed page" as the copyright notice for easier
-   identification within third-party archives.
-
-Copyright [yyyy] [name of copyright owner]
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-~~~~
-````
-
-### Applies to: codemirror-languageserver 1.22.0
+### Applies to: codemirror-languageserver 1.24.0
 
 ````text
 Copyright (c) 2021, Mahmud Ridwan
@@ -2405,13 +2000,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ### Applies to: core-graphics 0.25.0, unicode-segmentation 1.13.2
 
 ````text
-Licensed under the Apache License, Version 2.0
-<LICENSE-APACHE or
-http://www.apache.org/licenses/LICENSE-2.0> or the MIT
-license <LICENSE-MIT or http://opensource.org/licenses/MIT>,
-at your option. All files in the project carrying such
-notice may not be copied, modified, or distributed except
-according to those terms.
+Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+option. All files in the project carrying such notice may not be
+copied, modified, or distributed except according to those terms.
 ````
 
 ### Applies to: crossbeam-channel 0.5.15
@@ -3012,7 +2605,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-### Applies to: cssparser 0.29.6, cssparser 0.36.0, dompurify 3.4.8, dtoa-short 0.3.5, nucleo-matcher 0.3.1
+### Applies to: cssparser 0.38.0, dtoa-short 0.3.5, nucleo-matcher 0.3.1
 
 ````text
 Mozilla Public License Version 2.0
@@ -3390,451 +2983,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ````
 
-### Applies to: d3 7.9.0, d3-array 3.2.4
-
-````text
-Copyright 2010-2023 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-array 2.12.1
-
-````text
-Copyright 2010-2020 Mike Bostock
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the author nor the names of contributors may be used to
-  endorse or promote products derived from this software without specific prior
-  written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-### Applies to: d3-axis 3.0.0, d3-brush 3.0.0, d3-chord 3.0.1, d3-dispatch 3.0.1, d3-drag 3.0.0, d3-force 3.0.0, d3-hierarchy 3.1.2, d3-interpolate 3.0.1, d3-polygon 3.0.1, d3-quadtree 3.0.1, d3-random 3.0.1, d3-scale 4.0.2, d3-selection 3.0.0, d3-time-format 4.1.0, d3-timer 3.0.1, d3-transition 3.0.1, d3-zoom 3.0.0
-
-````text
-Copyright 2010-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-color 3.1.0, d3-shape 3.2.0, d3-time 3.1.0
-
-````text
-Copyright 2010-2022 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-contour 4.0.2
-
-````text
-Copyright 2012-2023 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-delaunay 6.0.4
-
-````text
-Copyright 2018-2021 Observable, Inc.
-Copyright 2021 Mapbox
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-dsv 3.0.1
-
-````text
-Copyright 2013-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-ease 3.0.1
-
-````text
-Copyright 2010-2021 Mike Bostock
-Copyright 2001 Robert Penner
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the author nor the names of contributors may be used to
-  endorse or promote products derived from this software without specific prior
-  written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-### Applies to: d3-fetch 3.0.1
-
-````text
-Copyright 2016-2021 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-format 3.1.2
-
-````text
-Copyright 2010-2026 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-geo 3.1.1
-
-````text
-Copyright 2010-2024 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
-This license applies to GeographicLib, versions 1.12 and later.
-
-Copyright 2008-2012 Charles Karney
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-````
-
-### Applies to: d3-path 1.0.9
-
-````text
-Copyright 2015-2016 Mike Bostock
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the author nor the names of contributors may be used to
-  endorse or promote products derived from this software without specific prior
-  written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-### Applies to: d3-path 3.1.0
-
-````text
-Copyright 2015-2022 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: d3-sankey 0.12.3
-
-````text
-Copyright 2015, Mike Bostock
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the author nor the names of contributors may be used to
-  endorse or promote products derived from this software without specific prior
-  written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-### Applies to: d3-scale-chromatic 3.1.0
-
-````text
-Copyright 2010-2024 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
-Apache-Style Software License for ColorBrewer software and ColorBrewer Color Schemes
-
-Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University
-
-Licensed under the Apache License, Version 2.0 (the "License"); you may not use
-this file except in compliance with the License. You may obtain a copy of the
-License at
-
-http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software distributed
-under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-CONDITIONS OF ANY KIND, either express or implied. See the License for the
-specific language governing permissions and limitations under the License.
-````
-
-### Applies to: d3-shape 1.3.7
-
-````text
-Copyright 2010-2015 Mike Bostock
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the author nor the names of contributors may be used to
-  endorse or promote products derived from this software without specific prior
-  written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-### Applies to: dagre-d3-es 7.0.14
-
-````text
-Original dagre-d3 copyright: Copyright (c) 2013 Chris Pettitt
-Original dagre copyright: Copyright (c) 2012-2014 Chris Pettitt
-Original graphlib copyright: Copyright (c) 2012-2014 Chris Pettitt
-
-Copyright (c) 2022-2024 Thibaut Lassalle, David Newell, Alois Klink, Sidharth Vinod and dagre-es contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-````
-
-### Applies to: delaunator 5.1.0
-
-````text
-ISC License
-
-Copyright (c) 2026, Mapbox
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: dirs 4.0.0, dirs 6.0.0, dirs-sys 0.3.7, dirs-sys 0.5.0
+### Applies to: dirs 6.0.0, dirs 7.0.0, dirs-sys 0.5.0
 
 ````text
 Apache License
@@ -4013,7 +3162,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 ````
 
-### Applies to: dom_query 0.27.0
+### Applies to: dom_query 0.30.1
 
 ````text
 MIT License
@@ -4293,7 +3442,7 @@ This project is licensed under either of
 at your option.
 ````
 
-### Applies to: entities 6.0.1
+### Applies to: entities 9.0.0
 
 ````text
 Copyright (c) Felix Böhm
@@ -4380,36 +3529,6 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-````
-
-### Applies to: es-toolkit 1.47.0
-
-````text
-MIT License
-
-Copyright (c) 2024 Viva Republica, Inc
-
-Copyright OpenJS Foundation and other contributors
-
-Parts of the test suite and compatibility layer in `es-toolkit/compat` are derived from Lodash (https://github.com/lodash/lodash) by the OpenJS Foundation (https://openjsf.org/) and Underscore.js by Jeremy Ashkenas, DocumentCloud and Investigative Reporters & Editors (http://underscorejs.org/)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ````
 
 ### Applies to: foldhash 0.1.5, foldhash 0.2.0
@@ -4507,107 +3626,10 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ````
 
-### Applies to: import-meta-resolve 4.2.0
-
-````text
-(The MIT License)
-
-Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
----
-
-This is a derivative work based on:
-<https://github.com/nodejs/node>.
-Which is licensed:
-
-"""
-Copyright Node.js contributors. All rights reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to
-deal in the Software without restriction, including without limitation the
-rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
-sell copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-IN THE SOFTWARE.
-"""
-
-This license applies to parts of Node.js originating from the
-https://github.com/joyent/node repository:
-
-"""
-Copyright Joyent, Inc. and other Node contributors. All rights reserved.
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to
-deal in the Software without restriction, including without limitation the
-rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
-sell copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-IN THE SOFTWARE.
-"""
-````
-
 ### Applies to: inotify 0.11.1, inotify-sys 0.1.5
 
 ````text
 Copyright (c) Hanno Braun and contributors
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-````
-
-### Applies to: internmap 1.0.1, internmap 2.0.3
-
-````text
-Copyright 2021 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -4822,7 +3844,7 @@ modification. This license may not be modified without the express written
 permission of its copyright owner.
 ````
 
-### Applies to: libloading 0.7.4
+### Applies to: libloading 0.9.1
 
 ````text
 Copyright © 2015, Simonas Kazlauskas
@@ -5096,58 +4118,6 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ````
 
-### Applies to: lodash-es 4.18.1
-
-````text
-Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
-
-Based on Underscore.js, copyright Jeremy Ashkenas,
-DocumentCloud and Investigative Reporters & Editors <http://underscorejs.org/>
-
-This software consists of voluntary contributions made by many
-individuals. For exact contribution history, see the revision history
-available at https://github.com/lodash/lodash
-
-The following license applies to all parts of this software except as
-documented below:
-
-====
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-====
-
-Copyright and related rights for sample code are waived via CC0. Sample
-code is defined as all source code displayed within the prose of the
-documentation.
-
-CC0: http://creativecommons.org/publicdomain/zero/1.0/
-
-====
-
-Files located in the node_modules and vendor directories are externally
-maintained libraries used by this software which have their own
-licenses; we recommend you read them, as their terms may differ from the
-terms above.
-````
-
 ### Applies to: lru-slab 0.1.2
 
 ````text
@@ -5172,7 +4142,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ````
 
-### Applies to: marked 16.4.2, marked 17.0.6
+### Applies to: marked 18.4.2
 
 ````text
 # License information
@@ -5709,6 +4679,23 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ````
 
+### Applies to: rand 0.10.5
+
+````text
+Copyrights in the Rand project are retained by their contributors. No
+copyright assignment is required to contribute to the Rand project.
+
+For full authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), Rand is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
+
+The Rand project includes code from the Rust project
+published under these same licenses.
+````
+
 ### Applies to: rand 0.9.4, rand_chacha 0.9.0, rand_core 0.9.5
 
 ````text
@@ -5726,7 +4713,21 @@ The Rand project includes code from the Rust project
 published under these same licenses.
 ````
 
-### Applies to: rand_core 0.9.5
+### Applies to: rand_core 0.10.1
+
+````text
+Copyrights in the Rand project are retained by their contributors. No
+copyright assignment is required to contribute to the Rand project.
+
+For full authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), Rand is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+````
+
+### Applies to: rand_core 0.10.1, rand_core 0.9.5
 
 ````text
 Apache License
@@ -6242,35 +5243,6 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
-### Applies to: robust-predicates 3.0.3
-
-````text
-This is free and unencumbered software released into the public domain.
-
-Anyone is free to copy, modify, publish, use, compile, sell, or
-distribute this software, either in source code form or as a compiled
-binary, for any purpose, commercial or non-commercial, and by any
-means.
-
-In jurisdictions that recognize copyright laws, the author or authors
-of this software dedicate any and all copyright interest in the
-software to the public domain. We make this dedication for the benefit
-of the public at large and to the detriment of our heirs and
-successors. We intend this dedication to be an overt act of
-relinquishment in perpetuity of all present and future rights to this
-software under copyright law.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
-OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
-
-For more information, please refer to <http://unlicense.org>
-````
-
 ### Applies to: rolldown 1.2.3
 
 ````text
@@ -6359,37 +5331,6 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ````
 
-### Applies to: rw 1.3.3
-
-````text
-Copyright (c) 2014-2016, Michael Bostock
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* The name Michael Bostock may not be used to endorse or promote products
-  derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL MICHAEL BOSTOCK BE LIABLE FOR ANY DIRECT,
-INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
-OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
 ### Applies to: ryu 1.0.23
 
 ````text
@@ -6465,18 +5406,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### Applies to: siphasher 0.3.11
-
-````text
-Copyright 2012-2016 The Rust Project Developers.
-Copyright 2016-2023 Frank Denis.
-
-Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
-http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
-option.
-````
-
 ### Applies to: siphasher 1.0.2
 
 ````text
@@ -6547,7 +5476,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ````
 
-### Applies to: tslib 2.8.1
+### Applies to: tslib 2.9.1
 
 ````text
 /******************************************************************************
@@ -6566,7 +5495,7 @@ PERFORMANCE OF THIS SOFTWARE.
 ***************************************************************************** */
 ````
 
-### Applies to: tslib 2.8.1
+### Applies to: tslib 2.9.1
 
 ````text
 Copyright (c) Microsoft Corporation.
@@ -6721,7 +5650,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### Applies to: vscode-jsonrpc 8.2.0, vscode-languageserver-protocol 3.17.5, vscode-languageserver-types 3.17.5
+### Applies to: vscode-jsonrpc 10.0.2, vscode-languageserver-protocol 3.18.7, vscode-languageserver-types 3.18.6
 
 ````text
 Copyright (c) Microsoft Corporation
