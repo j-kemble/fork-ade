@@ -15,6 +15,7 @@
     "dev:inspect": "INSPECT=true vite",
     "build": "tsc && vite build",
     "notices": "node scripts/third-party-notices.mjs",
+    "check:licenses": "node scripts/check-license-notices.mjs && node scripts/third-party-notices.mjs --check",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",

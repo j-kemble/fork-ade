@@ -114,6 +114,7 @@ symlinks), so this list is their notice:
 - `public/logo-light.png`
 - `public/logo-light.svg`
 - `public/logo-system.svg`
+- `scripts/check-license-notices.mjs`
 - `scripts/third-party-notices.mjs`
 - `scripts/third-party-vendored.mjs`
 - `src-tauri/src/modules/omarchy/hyprland.rs`
