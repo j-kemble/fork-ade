@@ -1,5 +1,7 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { USE_CUSTOM_WINDOW_CONTROLS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { flushPendingPreferences } from "@/modules/settings/store";
 import {
   Cancel01Icon,
   Copy01Icon,
@@ -56,7 +58,17 @@ export function WindowControls({ closeOnly = false }: Props) {
           </CtlButton>
         </>
       )}
-      <CtlButton ariaLabel="Close" onClick={() => void w.close()} danger>
+      <CtlButton
+        ariaLabel="Close"
+        onClick={() => {
+          if (closeOnly) {
+            void flushPendingPreferences().finally(() => void w.close());
+            return;
+          }
+          void w.close();
+        }}
+        danger
+      >
         <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={2} />
       </CtlButton>
     </div>

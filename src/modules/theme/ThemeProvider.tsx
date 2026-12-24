@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { IS_LINUX } from "@/lib/platform";
@@ -124,39 +125,58 @@ export function ThemeProvider({ children, defaultMode = "system" }: ThemeProvide
       : window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
 
+  const watchGenerationRef = useRef(0);
+  const latestSnapshotRef = useRef<OmarchyThemeSnapshot | null>(omarchySnapshot);
+  const userChangedModeRef = useRef(false);
+  const userChangedThemeIdRef = useRef(false);
+
   // Snapshots cross IPC as fresh objects; keeping the old reference when the
   // content matches spares every consumer a full theme re-apply.
   const commitSnapshot = useCallback((next: OmarchyThemeSnapshot) => {
+    latestSnapshotRef.current = next;
     setOmarchySnapshot((prev) => (sameOmarchySnapshot(prev, next) ? prev : next));
     writeFastOmarchySnapshot(next);
   }, []);
 
   useEffect(() => {
     let alive = true;
+    const bootWatchGen = watchGenerationRef.current;
     void Promise.all([loadPreferences(), fetchOmarchySnapshot()]).then(
       ([p, snapshot]) => {
         if (!alive) return;
-        commitSnapshot(snapshot);
-        const resolvedDefault = snapshot.available
+        const activeSnapshot =
+          watchGenerationRef.current === bootWatchGen
+            ? snapshot
+            : (latestSnapshotRef.current ?? snapshot);
+        if (watchGenerationRef.current === bootWatchGen) {
+          commitSnapshot(snapshot);
+        }
+        const resolvedDefault = activeSnapshot.available
           ? OMARCHY_THEME_ID
           : DEFAULT_THEME_ID;
         const resolvedId =
           p.storedThemeId !== null
-            ? p.storedThemeId === OMARCHY_THEME_ID && !snapshot.available
+            ? p.storedThemeId === OMARCHY_THEME_ID && !activeSnapshot.available
               ? DEFAULT_THEME_ID
               : p.storedThemeId
             : resolvedDefault;
-        setModeState(p.theme);
-        setThemeIdState(resolvedId);
-        writeFastMode(p.theme);
-        writeFastThemeId(resolvedId);
+        if (!userChangedModeRef.current) {
+          setModeState(p.theme);
+          writeFastMode(p.theme);
+        }
+        if (!userChangedThemeIdRef.current) {
+          setThemeIdState(resolvedId);
+          writeFastThemeId(resolvedId);
+        }
       },
     );
     const unlistenP = onPreferencesChange((key, value) => {
       if (key === "theme" && (value === "system" || value === "light" || value === "dark")) {
+        userChangedModeRef.current = true;
         setModeState(value);
         writeFastMode(value);
       } else if (key === "themeId" && typeof value === "string") {
+        userChangedThemeIdRef.current = true;
         setThemeIdState(value);
         writeFastThemeId(value);
       }
@@ -208,10 +228,10 @@ export function ThemeProvider({ children, defaultMode = "system" }: ThemeProvide
   useEffect(() => {
     if (!shouldWatchOmarchy) return;
     let alive = true;
-    let changed = false;
+    const startGen = watchGenerationRef.current;
     const unlistenPromise = onOmarchyThemeChanged((next) => {
       if (!alive) return;
-      changed = true;
+      watchGenerationRef.current += 1;
       commitSnapshot(next);
     });
     // Listening first means no change can fall between the snapshot and the
@@ -219,7 +239,10 @@ export function ThemeProvider({ children, defaultMode = "system" }: ThemeProvide
     void unlistenPromise
       .then(() => (alive ? startOmarchyWatch() : null))
       .then((latest) => {
-        if (alive && latest && !changed) commitSnapshot(latest);
+        if (alive && latest && watchGenerationRef.current === startGen) {
+          watchGenerationRef.current += 1;
+          commitSnapshot(latest);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -263,12 +286,14 @@ export function ThemeProvider({ children, defaultMode = "system" }: ThemeProvide
   }, [effectiveId, activeTheme, resolvedMode, omarchyActive, omarchySnapshot]);
 
   const setMode = useCallback((next: ThemePref) => {
+    userChangedModeRef.current = true;
     setModeState(next);
     writeFastMode(next);
     void persistTheme(next);
   }, []);
 
   const setThemeId = useCallback((id: string) => {
+    userChangedThemeIdRef.current = true;
     setPreviewId(null);
     setThemeIdState(id);
     writeFastThemeId(id);

@@ -368,39 +368,99 @@ const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 
 const PREFS_CHANGED_EVENT = "runjunction://prefs-changed";
 
-type PrefsChange = { key: string; value: unknown; source: string };
+type PrefsChange = { key: string; value: unknown; source: string; seq?: number };
+
+type PendingWrite = {
+  value: unknown;
+  seq: number;
+  waiters: { resolve: () => void; reject: (err: unknown) => void }[];
+};
 
 const WINDOW_SOURCE = crypto.randomUUID();
 const localListeners = new Set<(key: string, value: unknown) => void>();
+const localWriteSeq = new Map<string, number>();
+const remoteInterleavedKeys = new Set<string>();
 
-const queuedWrites = new Map<string, unknown>();
+const queuedWrites = new Map<string, PendingWrite>();
 let flushing: Promise<void> | null = null;
 
-// The writing window updates synchronously so controls never wait on IPC, and
-// skips its own echo, which would replay stale values over a fast drag.
+// The writing window updates synchronously so controls never wait on IPC,
+// while cross-window broadcast waits for store.save() so peers only adopt
+// durable values.
 function writePref<T>(key: string, value: T): Promise<void> {
+  const seq = (localWriteSeq.get(key) ?? 0) + 1;
+  localWriteSeq.set(key, seq);
+  remoteInterleavedKeys.delete(key);
   for (const listener of localListeners) listener(key, value);
-  queuedWrites.set(key, value);
-  flushing ??= flushWrites();
-  return flushing;
+
+  return new Promise<void>((resolve, reject) => {
+    const existing = queuedWrites.get(key);
+    if (existing) {
+      existing.value = value;
+      existing.seq = seq;
+      existing.waiters.push({ resolve, reject });
+    } else {
+      queuedWrites.set(key, { value, seq, waiters: [{ resolve, reject }] });
+    }
+    flushing ??= flushWrites();
+  });
 }
 
-// One write in flight, latest value per key: a slider drag cannot flood IPC or
-// land out of order across Rust worker threads.
+// One flush loop in flight with latest-value coalescing per key. Each key
+// isolates its own store.set() failure so unrelated queued keys still drain,
+// and store.save() runs before cross-window emit so peers see durable values.
 async function flushWrites(): Promise<void> {
   try {
     while (queuedWrites.size > 0) {
-      for (const [key, value] of queuedWrites) {
-        queuedWrites.delete(key);
-        await store.set(key, value);
-        const change: PrefsChange = { key, value, source: WINDOW_SOURCE };
-        await emit(PREFS_CHANGED_EVENT, change);
+      const batch = Array.from(queuedWrites.entries());
+      queuedWrites.clear();
+
+      const succeeded: { key: string; entry: PendingWrite }[] = [];
+      for (const [key, entry] of batch) {
+        try {
+          await store.set(key, entry.value);
+          succeeded.push({ key, entry });
+        } catch (err) {
+          for (const w of entry.waiters) w.reject(err);
+        }
       }
-      await store.save();
+
+      if (succeeded.length === 0) continue;
+
+      try {
+        await store.save();
+      } catch (err) {
+        for (const { entry } of succeeded) {
+          for (const w of entry.waiters) w.reject(err);
+        }
+        continue;
+      }
+
+      for (const { key, entry } of succeeded) {
+        const change: PrefsChange = {
+          key,
+          value: entry.value,
+          source: WINDOW_SOURCE,
+          seq: entry.seq,
+        };
+        try {
+          await emit(PREFS_CHANGED_EVENT, change);
+          for (const w of entry.waiters) w.resolve();
+        } catch (err) {
+          for (const w of entry.waiters) w.reject(err);
+        }
+      }
     }
   } finally {
     // Cleared in the same tick as the size check, so no write slips between.
     flushing = null;
+  }
+}
+
+/** Wait for any queued preference writes in this webview to finish draining. */
+export async function flushPendingPreferences(): Promise<void> {
+  while (flushing) {
+    await flushing.catch(() => undefined);
   }
 }
 
@@ -1053,8 +1113,17 @@ export async function onPreferencesChange(
   };
   localListeners.add(notify);
   const unlisten = await listen<PrefsChange>(PREFS_CHANGED_EVENT, (e) => {
-    if (e.payload.source !== WINDOW_SOURCE)
-      notify(e.payload.key, e.payload.value);
+    const { key, value, source, seq } = e.payload;
+    if (source !== WINDOW_SOURCE) {
+      if (localWriteSeq.has(key)) remoteInterleavedKeys.add(key);
+      notify(key, value);
+      return;
+    }
+    // Reconcile if a remote window's event overwrote our optimistic value
+    // before our latest committed write echoed back.
+    if (seq !== undefined && seq === localWriteSeq.get(key) && remoteInterleavedKeys.delete(key)) {
+      notify(key, value);
+    }
   });
   return () => {
     localListeners.delete(notify);

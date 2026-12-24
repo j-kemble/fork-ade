@@ -38,6 +38,10 @@ pub struct OmarchyPalette {
     pub bright_blue: String,
     pub bright_magenta: String,
     pub bright_cyan: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ansi_black: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ansi_white: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -125,6 +129,9 @@ fn parse_toml_value(raw: &str) -> Option<String> {
 
 fn parse_rgb(hex: &str) -> Option<(u8, u8, u8)> {
     let stripped = hex.strip_prefix('#')?;
+    if !stripped.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     if stripped.len() == 6 {
         let r = u8::from_str_radix(&stripped[0..2], 16).ok()?;
         let g = u8::from_str_radix(&stripped[2..4], 16).ok()?;
@@ -258,6 +265,8 @@ pub fn parse_colors_toml(
 
     let accent =
         first_hex(&entries, &["accent", "color4", "blue"]).unwrap_or_else(|| foreground.clone());
+    let ansi_black = first_hex(&entries, &["color0"]);
+    let ansi_white = first_hex(&entries, &["color7"]);
 
     let mode = entries
         .get("mode")
@@ -307,6 +316,8 @@ pub fn parse_colors_toml(
             bright_blue,
             bright_magenta,
             bright_cyan,
+            ansi_black,
+            ansi_white,
         },
     ))
 }
@@ -413,6 +424,9 @@ fn parse_color_literal(token: &str) -> Option<(u8, u8, u8, f64)> {
     let s = token.trim();
 
     if let Some(hex) = s.strip_prefix('#') {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         return match hex.len() {
             3 => {
                 let (r, g, b) = parse_rgb(s)?;
@@ -434,7 +448,7 @@ fn parse_color_literal(token: &str) -> Option<(u8, u8, u8, f64)> {
     }
 
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        if hex.len() == 8 {
+        if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             let a = u8::from_str_radix(&hex[0..2], 16).ok()?;
             let r = u8::from_str_radix(&hex[2..4], 16).ok()?;
             let g = u8::from_str_radix(&hex[4..6], 16).ok()?;
@@ -751,6 +765,23 @@ bright_purple = "#d3869b"
         assert_eq!(p.accent, "#458588");
         assert_eq!(p.magenta, "#b16286");
         assert_eq!(p.bright_magenta, "#d3869b");
+        assert_eq!(p.ansi_black.as_deref(), Some("#202020"));
+        assert_eq!(p.ansi_white.as_deref(), Some("#ebdbb2"));
+    }
+
+    #[test]
+    fn rejects_non_ascii_utf8_in_hex_colors_without_panicking() {
+        assert_eq!(parse_rgb("#éa"), None);
+        assert_eq!(parse_rgb("#ééé"), None);
+        assert_eq!(parse_color_literal("#éa"), None);
+        assert_eq!(parse_color_literal("#ééé"), None);
+        assert_eq!(parse_color_literal("#éééé"), None);
+        assert_eq!(parse_color_literal("0xéééé"), None);
+        assert_eq!(parse_color_literal("rgba(éééé)"), None);
+        assert_eq!(
+            parse_colors_toml("background = \"#éa\"\nforeground = \"#ééé\"\n", false),
+            None
+        );
     }
 
     #[test]

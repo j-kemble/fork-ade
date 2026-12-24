@@ -200,6 +200,7 @@ mod platform {
 
     pub(super) struct ActiveWatcher {
         stop: Arc<AtomicBool>,
+        publish_gate: Arc<Mutex<bool>>,
         wake_tx: mpsc::Sender<WatchSignal>,
         latest: Arc<Mutex<OmarchyThemeSnapshot>>,
         _hyprland: Option<hyprland::EventListener>,
@@ -216,8 +217,15 @@ mod platform {
 
     impl Drop for ActiveWatcher {
         fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
+            self.stop.store(true, Ordering::Release);
             let _ = self.wake_tx.send(WatchSignal::Stop);
+            // Synchronize retirement with publication so a worker finishing
+            // read_snapshot() cannot emit after a replacement watcher starts.
+            let mut retired = self
+                .publish_gate
+                .lock()
+                .expect("omarchy publish gate poisoned");
+            *retired = true;
         }
     }
 
@@ -339,7 +347,9 @@ mod platform {
             .flatten();
 
         let latest = Arc::new(Mutex::new(initial));
+        let publish_gate = Arc::new(Mutex::new(false));
         let thread_latest = Arc::clone(&latest);
+        let thread_publish_gate = Arc::clone(&publish_gate);
         let thread_stop = Arc::clone(&stop);
         std::thread::Builder::new()
             .name("runjunction-omarchy-watch".into())
@@ -352,7 +362,7 @@ mod platform {
                         Ok(WatchSignal::Changed) => {}
                         Ok(WatchSignal::Stop) | Err(_) => return,
                     }
-                    if thread_stop.load(Ordering::Relaxed) {
+                    if thread_stop.load(Ordering::Acquire) {
                         return;
                     }
 
@@ -369,7 +379,7 @@ mod platform {
                         }
                     }
 
-                    if thread_stop.load(Ordering::Relaxed) {
+                    if thread_stop.load(Ordering::Acquire) {
                         return;
                     }
 
@@ -380,6 +390,12 @@ mod platform {
                         config_dir.as_deref(),
                     );
                     let next = read_snapshot();
+                    let retired = thread_publish_gate
+                        .lock()
+                        .expect("omarchy publish gate poisoned");
+                    if *retired || thread_stop.load(Ordering::Acquire) {
+                        return;
+                    }
                     {
                         let mut latest = thread_latest.lock().expect("omarchy snapshot poisoned");
                         if next == *latest {
@@ -394,6 +410,7 @@ mod platform {
 
         Ok(ActiveWatcher {
             stop,
+            publish_gate,
             wake_tx: tx,
             latest,
             _hyprland: hyprland_events,
@@ -463,17 +480,25 @@ mod platform {
         }
 
         pub fn release_window(&self, label: &str) {
-            let mut guard = self.inner.lock().expect("omarchy watch state poisoned");
-            guard.subscribers.remove(label);
-            if guard.subscribers.is_empty() {
-                guard.watcher = None;
-            }
+            let retired = {
+                let mut guard = self.inner.lock().expect("omarchy watch state poisoned");
+                guard.subscribers.remove(label);
+                if guard.subscribers.is_empty() {
+                    guard.watcher.take()
+                } else {
+                    None
+                }
+            };
+            drop(retired);
         }
 
         pub fn shutdown(&self) {
-            let mut guard = self.inner.lock().expect("omarchy watch state poisoned");
-            guard.subscribers.clear();
-            guard.watcher = None;
+            let retired = {
+                let mut guard = self.inner.lock().expect("omarchy watch state poisoned");
+                guard.subscribers.clear();
+                guard.watcher.take()
+            };
+            drop(retired);
         }
     }
 }
@@ -770,5 +795,49 @@ accent = "#1e66f5"
         state.release_window("main");
         state.snapshot_or(read);
         assert_eq!(reads.get(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn retired_watcher_does_not_publish_after_drop() {
+        use std::sync::{mpsc, Arc, Barrier};
+        use std::time::Duration;
+
+        let dir = TempDir::new().unwrap();
+        let current = dir.path().join("current");
+        let theme = current.join("theme");
+        fs::create_dir_all(&theme).unwrap();
+        fs::write(theme.join("colors.toml"), DARK_COLORS).unwrap();
+
+        let initial = read_snapshot_from(&current, None, true, 0, 1);
+        let entered_read = Arc::new(Barrier::new(2));
+        let release_read = Arc::new(Barrier::new(2));
+        let worker_entered = Arc::clone(&entered_read);
+        let worker_release = Arc::clone(&release_read);
+        let read_current = current.clone();
+        let (events_tx, events_rx) = mpsc::channel();
+
+        let watcher = platform::spawn_watcher(
+            current.clone(),
+            None,
+            initial,
+            false,
+            move || {
+                worker_entered.wait();
+                worker_release.wait();
+                read_snapshot_from(&read_current, None, true, 0, 1)
+            },
+            move |snap| {
+                let _ = events_tx.send(snap);
+            },
+        )
+        .expect("watcher starts");
+
+        fs::write(theme.join("colors.toml"), LIGHT_COLORS).unwrap();
+        entered_read.wait();
+        drop(watcher);
+        release_read.wait();
+
+        assert!(events_rx.recv_timeout(Duration::from_millis(200)).is_err());
     }
 }

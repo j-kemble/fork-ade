@@ -60,10 +60,28 @@ export function ThemesSection() {
     [customThemes],
   );
 
+  const [windowVisible, setWindowVisible] = useState(
+    () => typeof document === "undefined" || !document.hidden,
+  );
+
   useEffect(() => {
-    if (!omarchyAvailable) return;
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    const syncVisibility = () => setWindowVisible(!document.hidden);
+    const onFocus = () => setWindowVisible(true);
+    document.addEventListener("visibilitychange", syncVisibility);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!omarchyAvailable || !windowVisible) return;
     return retainOmarchyWatch();
-  }, [omarchyAvailable, retainOmarchyWatch]);
+  }, [omarchyAvailable, windowVisible, retainOmarchyWatch]);
 
   const [importError, setImportError] = useState<string | null>(null);
   const [bgError, setBgError] = useState<string | null>(null);
@@ -71,11 +89,13 @@ export function ThemesSection() {
   const bgInputRef = useRef<HTMLInputElement | null>(null);
 
   const onCreateTheme = () => {
+    setWindowVisible(false);
     void emitThemeEdit({ action: "create" });
     void getCurrentWindow().hide();
   };
 
   const onEditTheme = (id: string) => {
+    setWindowVisible(false);
     void emitThemeEdit({ action: "edit", id });
     void getCurrentWindow().hide();
   };

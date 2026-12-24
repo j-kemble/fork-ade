@@ -269,4 +269,18 @@ describe("omarchy theme builder", () => {
     expect(sameOmarchySnapshot(snapshot, copy)).toBe(false);
     expect(sameOmarchySnapshot(null, snapshot)).toBe(false);
   });
+
+  it("preserves explicit legacy ANSI color0 and color7 when supplied", () => {
+    const theme = buildOmarchyTheme(
+      makeSnapshot({
+        palette: {
+          ...STARSHIP,
+          ansiBlack: "#202020",
+          ansiWhite: "#ebdbb2",
+        },
+      }),
+    );
+    expect(theme.variants.dark?.terminal?.ansi?.[0]).toBe("#202020");
+    expect(theme.variants.dark?.terminal?.ansi?.[7]).toBe("#ebdbb2");
+  });
 });

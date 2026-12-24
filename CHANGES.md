@@ -250,6 +250,7 @@ symlinks), so this list is their notice:
 - `src/app/App.tsx`
 - `src/app/components/CloseDialogs.tsx`
 - `src/app/components/WorkspaceInputBar.tsx`
+- `src/components/WindowControls.tsx`
 - `src/components/ai-elements/shimmer.tsx`
 - `src/components/ai-elements/tool.tsx`
 - `src/lib/external-link.ts`

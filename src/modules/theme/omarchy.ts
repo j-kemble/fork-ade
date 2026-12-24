@@ -38,6 +38,8 @@ export type OmarchyPalette = {
   brightBlue: string;
   brightMagenta: string;
   brightCyan: string;
+  ansiBlack?: string;
+  ansiWhite?: string;
 };
 
 export type OmarchyChrome = {
@@ -305,14 +307,14 @@ export function buildOmarchyTheme(snapshot: OmarchyThemeSnapshot): Theme {
     cursorAccent: p.background,
     selection: hexWithAlpha(p.selection, 0.65),
     ansi: [
-      p.background,
+      p.ansiBlack ?? p.background,
       p.red,
       p.green,
       p.yellow,
       p.blue,
       p.magenta,
       p.cyan,
-      p.foreground,
+      p.ansiWhite ?? p.foreground,
       p.muted,
       p.brightRed,
       p.brightGreen,
