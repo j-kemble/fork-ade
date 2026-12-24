@@ -14,6 +14,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
   release workflows and the auto-updater, all of which pointed at the upstream project.
 - Adapted the CodeRabbit review config for Fork ADE: manual reviews only, with a check against targeting upstream.
+- Added third-party license notices that ship with the app.
 - Added an Omarchy-only live-aware default theme (colors, light/dark mode, Hyprland corner rounding and borders, terminal palette, and Auto editor syntax) and optimized Settings startup and theme-switching responsiveness.
 
 Every file listed below as modified was changed by j-kemble. Files that support comments also
@@ -82,6 +83,7 @@ symlinks), so this list is their notice:
 
 - `CHANGES.md`
 - `NOTICE`
+- `THIRD_PARTY_NOTICES.md`
 - `icon.svg`
 - `mise.toml`
 - `public/brand/dark/favicon-16x16.png`
@@ -111,6 +113,8 @@ symlinks), so this list is their notice:
 - `public/logo-light.png`
 - `public/logo-light.svg`
 - `public/logo-system.svg`
+- `scripts/third-party-notices.mjs`
+- `scripts/third-party-vendored.mjs`
 - `src-tauri/src/modules/omarchy/hyprland.rs`
 - `src-tauri/src/modules/omarchy/mod.rs`
 - `src-tauri/src/modules/omarchy/palette.rs`

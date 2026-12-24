@@ -43,7 +43,8 @@
     "resources": {
       "../LICENSE": "LICENSE",
       "../NOTICE": "NOTICE",
-      "../CHANGES.md": "CHANGES.md"
+      "../CHANGES.md": "CHANGES.md",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "publisher": "j-kemble",
     "icon": [
