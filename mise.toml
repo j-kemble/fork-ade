@@ -1,0 +1,5 @@
+[tools]
+node = "24"
+pnpm = "11.9.0"
+rust = { version = "stable", components = "clippy" }
+cargo-nextest = "0.9.154"

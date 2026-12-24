@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+<style>
+.tile {fill: #F8F4EB;stroke: #D6D0C5;}
+.accent {stroke: #D3442C;}
+.neutral {stroke: #242725;}
+@media (prefers-color-scheme: dark) {
+  .tile {fill: #242725;stroke: #424640;}
+  .accent {stroke: #F16950;}
+  .neutral {stroke: #F8F4EB;}
+}
+</style><rect class="tile" x="12" y="12" width="232" height="232" rx="53" stroke-width="1.5"/><path class="accent" d="M59 74 H83 Q99 74 110 89 L170 169 Q181 184 199 184"  stroke-width="22" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path class="neutral" d="M59 184 H83 Q99 184 110 169 L121 154 M159 103 L170 89 Q181 74 199 74"  stroke-width="22" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
