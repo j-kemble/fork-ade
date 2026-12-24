@@ -155,7 +155,7 @@ BYOK. Cloud providers via `@ai-sdk/*`: **OpenAI, Anthropic, Google, xAI, Cerebra
   - **Linux**: deb depends `libwebkit2gtk-4.1-0`, `libgtk-3-0`; rpm `webkit2gtk4.1`, `gtk3`; AppImage bundles its media framework.
   - **Windows**: NSIS installer in `currentUser` mode (no admin required), WebView2 via `embedBootstrapper` (offline install).
 
-`THIRD_PARTY_NOTICES.md` ships in `bundle.resources`. Run `pnpm notices` after any dependency change (`pnpm notices --check` detects a stale file). Code or assets copied into the repo are listed by hand in `scripts/third-party-vendored.mjs`.
+`THIRD_PARTY_NOTICES.md` ships in `bundle.resources`. Run `pnpm notices` after any dependency change (`pnpm notices --check` detects a stale file). CI runs `pnpm check:licenses`, which also fails on a missing change notice or `CHANGES.md` entry. Regenerating `pnpm-lock.yaml` drops its notice, so put the line back. Code or assets copied into the repo are listed by hand in `scripts/third-party-vendored.mjs`.
 
 ### Known gotchas
 

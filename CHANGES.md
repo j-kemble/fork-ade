@@ -21,6 +21,7 @@ Every file listed below as modified was changed by j-kemble. Files that support 
 carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
 symlinks), so this list is their notice:
 
+- `.size-limit.json`
 - `package.json`
 - `pnpm-lock.yaml`
 - `public/logo.png`
@@ -113,6 +114,7 @@ symlinks), so this list is their notice:
 - `public/logo-light.png`
 - `public/logo-light.svg`
 - `public/logo-system.svg`
+- `scripts/check-license-notices.mjs`
 - `scripts/third-party-notices.mjs`
 - `scripts/third-party-vendored.mjs`
 - `src-tauri/src/modules/omarchy/hyprland.rs`
@@ -135,6 +137,7 @@ symlinks), so this list is their notice:
 - `.github/ISSUE_TEMPLATE/bug_report.yml`
 - `.github/ISSUE_TEMPLATE/feature_request.yml`
 - `.github/workflows/ci.yml`
+- `.size-limit.json`
 - `AGENTS.md`
 - `CLAUDE.md`
 - `README.md`
