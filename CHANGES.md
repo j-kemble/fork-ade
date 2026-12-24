@@ -129,6 +129,7 @@ symlinks), so this list is their notice:
 - `.coderabbit.yaml`
 - `.github/ISSUE_TEMPLATE/bug_report.yml`
 - `.github/ISSUE_TEMPLATE/feature_request.yml`
+- `.github/workflows/ci.yml`
 - `AGENTS.md`
 - `CLAUDE.md`
 - `README.md`
