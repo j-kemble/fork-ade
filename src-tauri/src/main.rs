@@ -15,5 +15,5 @@ fn main() {
         }
     }
 
-    runjunction_lib::run()
+    fork_ade_lib::run()
 }

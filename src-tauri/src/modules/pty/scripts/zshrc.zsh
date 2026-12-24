@@ -1,34 +1,34 @@
 # Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-# runjunction-shell-integration (zshrc)
+# fork-ade-shell-integration (zshrc)
 #
 # Emits OSC 7 (cwd) + OSC 133 A/B/C/D (prompt-start / prompt-end / pre-exec /
 # command-done-with-exit-code) so the host can detect command boundaries and
 # track cwd without re-parsing the prompt. `status` is a read-only special in
-# zsh, so we shadow $? into `_runjunction_ret`.
+# zsh, so we shadow $? into `_fork_ade_ret`.
 
 {
-  _runjunction_user_zdotdir="${RUNJUNCTION_USER_ZDOTDIR:-$HOME}"
-  [ -f "$_runjunction_user_zdotdir/.zshrc" ] && source "$_runjunction_user_zdotdir/.zshrc"
-  unset _runjunction_user_zdotdir
+  _fork_ade_user_zdotdir="${FORK_ADE_USER_ZDOTDIR:-$HOME}"
+  [ -f "$_fork_ade_user_zdotdir/.zshrc" ] && source "$_fork_ade_user_zdotdir/.zshrc"
+  unset _fork_ade_user_zdotdir
 }
 
-if [[ -n "$RUNJUNCTION_CLI" && -x "$RUNJUNCTION_CLI" ]]; then
-  runjunction() {
-    command "$RUNJUNCTION_CLI" "$@"
+if [[ -n "$FORK_ADE_CLI" && -x "$FORK_ADE_CLI" ]]; then
+  fork-ade() {
+    command "$FORK_ADE_CLI" "$@"
   }
 fi
 
 # Re-source guard within a single shell (e.g. user runs `source ~/.zshrc`).
 # This is NOT exported, so each nested zsh installs its own hooks — desired,
 # since every interactive shell needs its own prompt integration.
-if [[ -z "$__RUNJUNCTION_HOOKS_LOADED" ]]; then
-  __RUNJUNCTION_HOOKS_LOADED=1
+if [[ -z "$__FORK_ADE_HOOKS_LOADED" ]]; then
+  __FORK_ADE_HOOKS_LOADED=1
   autoload -Uz add-zsh-hook 2>/dev/null
 
   # URL-encode $PWD byte-wise so multi-byte paths stay valid in the `file://`
   # URI emitted via OSC 7. `no_multibyte` forces ${s[i]} to index bytes (not
   # code points), and LC_ALL=C keeps the [a-zA-Z0-9...] class single-byte.
-  _runjunction_urlencode() {
+  _fork_ade_urlencode() {
     emulate -L zsh
     setopt localoptions no_multibyte
     local LC_ALL=C s="$1" i byte
@@ -41,20 +41,20 @@ if [[ -z "$__RUNJUNCTION_HOOKS_LOADED" ]]; then
     done
   }
 
-  _runjunction_precmd() {
-    local _runjunction_ret=$?
-    printf '\e]133;D;%s\e\\' "$_runjunction_ret"
-    printf '\e]7;file://%s%s\e\\' "${HOST}" "$(_runjunction_urlencode "$PWD")"
+  _fork_ade_precmd() {
+    local _fork_ade_ret=$?
+    printf '\e]133;D;%s\e\\' "$_fork_ade_ret"
+    printf '\e]7;file://%s%s\e\\' "${HOST}" "$(_fork_ade_urlencode "$PWD")"
     # In block mode the host renders its own input bar, so suppress the shell
     # prompt entirely (keep only the OSC 133 B marker) and add a leading blank
     # line so frozen command blocks get vertical breathing room.
-    if [[ -n "$RUNJUNCTION_BLOCKS" ]]; then
+    if [[ -n "$FORK_ADE_BLOCKS" ]]; then
       # Spacing reserved for the host-drawn block header lives in the prompt
       # (the grid is WebGL, not CSS). Later prompts get two blank rows: the
       # upper one is the previous block's end gap (above its divider), the lower
       # one is this command's header row. The very first prompt has no block
       # above it, so it gets a single row (header only) to avoid a tall top gap.
-      if [[ -n "$_runjunction_block_seen" ]]; then
+      if [[ -n "$_fork_ade_block_seen" ]]; then
         PS1=$'\n\n%{\e]133;B\e\\%}'
       else
         PS1=$'\n%{\e]133;B\e\\%}'
@@ -67,17 +67,17 @@ if [[ -z "$__RUNJUNCTION_HOOKS_LOADED" ]]; then
     printf '\e]133;A\e\\'
   }
 
-  _runjunction_preexec() {
+  _fork_ade_preexec() {
     # Mark that a real command ran, so the next prompt switches from one blank
     # row (first prompt, no block above) to two (end gap + header row).
-    [[ -n "$RUNJUNCTION_BLOCKS" ]] && _runjunction_block_seen=1
+    [[ -n "$FORK_ADE_BLOCKS" ]] && _fork_ade_block_seen=1
     local cmd="${1//[[:cntrl:]]/ }"
     printf '\e]133;C;%s\e\\' "${cmd[1,256]}"
   }
 
   if (( $+functions[add-zsh-hook] )); then
-    add-zsh-hook precmd _runjunction_precmd
-    add-zsh-hook preexec _runjunction_preexec
+    add-zsh-hook precmd _fork_ade_precmd
+    add-zsh-hook preexec _fork_ade_preexec
   fi
 
   # Warp/iTerm2-style word-end navigation: zsh's default `forward-word` (M-f /
@@ -90,6 +90,6 @@ if [[ -z "$__RUNJUNCTION_HOOKS_LOADED" ]]; then
     bindkey '\ef' emacs-forward-word
   fi
 
-  _runjunction_precmd
+  _fork_ade_precmd
 fi
 :

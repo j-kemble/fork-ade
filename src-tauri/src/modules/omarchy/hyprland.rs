@@ -137,7 +137,7 @@ mod platform {
         let shared = Arc::new(ListenerShared::default());
         let thread_shared = Arc::clone(&shared);
         std::thread::Builder::new()
-            .name("runjunction-hyprland-events".into())
+            .name("fork-ade-hyprland-events".into())
             .spawn(move || {
                 let stop = &thread_shared.stop;
                 let mut backoff = BACKOFF_INITIAL;

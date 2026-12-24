@@ -109,7 +109,7 @@ export function SettingsApp() {
       }
     };
     const unlistenPromise = getCurrentWebviewWindow().listen<string>(
-      "runjunction:settings-tab",
+      "fork-ade:settings-tab",
       (e) => apply(e.payload),
     );
     return () => {

@@ -169,7 +169,7 @@ export function pasteIntoLeaf(leafId: number, text: string): boolean {
 function getRecycler(): HTMLDivElement {
   if (recyclerEl?.isConnected) return recyclerEl;
   const el = document.createElement("div");
-  el.setAttribute("data-runjunction-recycler", "");
+  el.setAttribute("data-fork-ade-recycler", "");
   el.style.cssText =
     "position:fixed;left:-99999px;top:-99999px;width:1024px;height:768px;overflow:hidden;pointer-events:none;contain:strict;";
   document.body.appendChild(el);
@@ -237,7 +237,7 @@ function createSlot(): Slot {
 
   const host = document.createElement("div");
   host.style.cssText = "width:100%;height:100%;";
-  host.setAttribute("data-runjunction-slot", String(slots.length));
+  host.setAttribute("data-fork-ade-slot", String(slots.length));
   getRecycler().appendChild(host);
   term.open(host);
 
@@ -526,7 +526,7 @@ function bindSlot(slot: Slot, p: AcquireParams): void {
       try {
         slot.term.write(p.snapshot);
       } catch (e) {
-        console.warn("[runjunction] snapshot replay failed:", e);
+        console.warn("[fork-ade] snapshot replay failed:", e);
       }
     }
     if (p.altScreen) {
@@ -695,7 +695,7 @@ function serializeSlot(slot: Slot): SerializeOutput {
     );
     snapshot = slot.serializeAddon.serialize({ scrollback: cap });
   } catch (e) {
-    console.warn("[runjunction] serialize failed:", e);
+    console.warn("[fork-ade] serialize failed:", e);
   }
   return {
     snapshot,
@@ -812,7 +812,7 @@ function disposeSlot(slot: Slot): void {
   try {
     slot.term.dispose();
   } catch (e) {
-    console.warn("[runjunction] slot dispose failed:", e);
+    console.warn("[fork-ade] slot dispose failed:", e);
   }
   slot.host.remove();
   const i = slots.indexOf(slot);
@@ -867,7 +867,7 @@ function attachWebgl(slot: Slot): void {
     slot.webglAddon = webgl;
     slot.webglCanvases = added;
   } catch (e) {
-    console.warn("[runjunction-webgl] unavailable:", e);
+    console.warn("[fork-ade-webgl] unavailable:", e);
   }
 }
 
@@ -879,7 +879,7 @@ function disposeSlotWebgl(slot: Slot): void {
   try {
     addon.dispose();
   } catch (e) {
-    console.warn("[runjunction-webgl] dispose failed:", e);
+    console.warn("[fork-ade-webgl] dispose failed:", e);
   }
   try {
     const r = (

@@ -29,7 +29,7 @@ const ShimmerComponent = ({
     Component,
     {
       className: cn(
-        "runjunction-shimmer relative inline-block bg-clip-text text-transparent",
+        "fork-ade-shimmer relative inline-block bg-clip-text text-transparent",
         className
       ),
       style: {

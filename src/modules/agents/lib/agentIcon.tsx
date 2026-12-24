@@ -53,7 +53,7 @@ export function AgentIcon({
   if (agent.toLowerCase() === "pi") {
     return <PiIcon size={size} className={className} />;
   }
-  if (agent.toLowerCase().includes("runjunction")) {
+  if (agent.toLowerCase().includes("fork ade")) {
     return <AppLogo size={size} className={className} />;
   }
   return (

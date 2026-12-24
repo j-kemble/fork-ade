@@ -2,7 +2,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="public/brand/wordmark-dark.svg" />
-    <img src="public/brand/wordmark-light.svg" width="520" alt="RunJunction" />
+    <img src="public/brand/wordmark-light.svg" width="404" alt="Fork ADE" />
   </picture>
 </p>
 
@@ -10,7 +10,7 @@ An open-source, terminal-first, AI-native development environment built on Tauri
 
 ## Origin and attribution
 
-RunJunction is a modified version of [Terax](https://github.com/crynta/terax-ai), Copyright 2026 Crynta, used under the Apache License 2.0. It is an independent fork: it is not affiliated with, endorsed by, or supported by Crynta or the Terax project. See [NOTICE](NOTICE) and [CHANGES.md](CHANGES.md).
+Fork ADE is a modified version of [Terax](https://github.com/crynta/terax-ai), Copyright 2026 Crynta, used under the Apache License 2.0. It is an independent fork: it is not affiliated with, endorsed by, or supported by Crynta or the Terax project. See [NOTICE](NOTICE) and [CHANGES.md](CHANGES.md).
 
 ## Build from source
 

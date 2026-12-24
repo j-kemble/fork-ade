@@ -6,8 +6,8 @@ import { appConfigDir, join } from "@tauri-apps/api/path";
 import type { Theme } from "./types";
 import { validateTheme, type ValidationResult } from "./validateTheme";
 
-const THEME_FILE_EXT = ".runjunction-theme";
-const THEME_EDIT_EVENT = "runjunction://theme-edit";
+const THEME_FILE_EXT = ".fork-ade-theme";
+const THEME_EDIT_EVENT = "fork-ade://theme-edit";
 
 export type ThemeEditRequest =
   | { action: "create" }

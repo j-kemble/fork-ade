@@ -10,7 +10,7 @@ export type Snippet = {
   content: string;
 };
 
-const STORE_PATH = "runjunction-ai-snippets.json";
+const STORE_PATH = "fork-ade-ai-snippets.json";
 const KEY_LIST = "snippets";
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });

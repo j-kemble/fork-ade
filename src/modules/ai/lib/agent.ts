@@ -163,8 +163,8 @@ export async function buildLanguageModel(
         baseURL: "https://openrouter.ai/api/v1",
         apiKey: key,
         headers: {
-          "HTTP-Referer": "https://github.com/j-kemble/runjunction",
-          "X-Title": "RunJunction",
+          "HTTP-Referer": "https://github.com/j-kemble/fork-ade",
+          "X-Title": "Fork ADE",
         },
       })(resolvedModelId);
       break;
@@ -326,7 +326,7 @@ function buildStableSystem(
     : "";
   const memoryBlock =
     projectMemory && projectMemory.trim().length > 0
-      ? `\n\n## PROJECT — RUNJUNCTION.md\n${projectMemory.trim()}`
+      ? `\n\n## PROJECT — FORK-ADE.md\n${projectMemory.trim()}`
       : "";
   return `${base}${memoryBlock}${personaBlock}${customBlock}`;
 }

@@ -29,14 +29,14 @@ export async function osNotify(
     sendNotification({ title, body });
     return "requested";
   } catch (e) {
-    console.warn("[runjunction] os notification failed:", e);
+    console.warn("[fork-ade] os notification failed:", e);
     return "failed";
   }
 }
 
 export async function testAgentOsNotification(): Promise<OsNotificationResult> {
   const result = await osNotify(
-    "RunJunction notifications are working",
+    "Fork ADE notifications are working",
     "You will be notified when an agent needs your attention.",
   );
   if (result === "requested") playAgentNotificationSound();

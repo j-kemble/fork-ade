@@ -14,7 +14,7 @@ fn configure_sidecar() {
         ""
     };
     let path =
-        std::path::PathBuf::from("binaries").join(format!("runjunction-cli-{target}{extension}"));
+        std::path::PathBuf::from("binaries").join(format!("fork-ade-cli-{target}{extension}"));
     let valid =
         std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0);
     if valid {

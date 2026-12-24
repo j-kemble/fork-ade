@@ -10,10 +10,10 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 ## Summary
 
 - Fixed OpenRouter model selection and improved model picker performance.
-- Renamed the product to RunJunction, with a new bundle identifier, CLI name, internal identifiers, logo and icons.
+- Renamed the product to Fork ADE, with a new bundle identifier, CLI name, internal identifiers, logo and icons.
 - Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
   release workflows and the auto-updater, all of which pointed at the upstream project.
-- Adapted the CodeRabbit review config for RunJunction: manual reviews only, with a check against targeting upstream.
+- Adapted the CodeRabbit review config for Fork ADE: manual reviews only, with a check against targeting upstream.
 - Added an Omarchy-only live-aware default theme (colors, light/dark mode, Hyprland corner rounding and borders, terminal palette, and Auto editor syntax) and optimized Settings startup and theme-switching responsiveness.
 
 Every file listed below as modified was changed by j-kemble. Files that support comments also
@@ -21,6 +21,7 @@ carry a notice at the top. These modified files cannot carry one (JSON, lockfile
 symlinks), so this list is their notice:
 
 - `package.json`
+- `pnpm-lock.yaml`
 - `public/logo.png`
 - `src-tauri/Cargo.lock`
 - `src-tauri/capabilities/desktop.json`
@@ -121,7 +122,7 @@ symlinks), so this list is their notice:
 - `src/modules/theme/omarchy.test.ts`
 - `src/modules/theme/omarchy.ts`
 - `src/modules/theme/omarchyWatch.test.ts`
-- `src/modules/theme/themes/runjunction-default.ts`
+- `src/modules/theme/themes/fork-ade-default.ts`
 - `src/styles/terminalTheme.test.ts`
 
 ## Modified
@@ -343,11 +344,11 @@ symlinks), so this list is their notice:
 
 ## Renamed
 
-- `TERAX.md` to `RUNJUNCTION.md` (also modified)
-- `src-tauri/crates/terax-cli/Cargo.toml` to `src-tauri/crates/runjunction-cli/Cargo.toml` (also modified)
-- `src-tauri/crates/terax-cli/src/main.rs` to `src-tauri/crates/runjunction-cli/src/main.rs` (also modified)
-- `src-tauri/crates/terax-control-protocol/Cargo.toml` to `src-tauri/crates/runjunction-control-protocol/Cargo.toml` (also modified)
-- `src-tauri/crates/terax-control-protocol/src/lib.rs` to `src-tauri/crates/runjunction-control-protocol/src/lib.rs`
+- `TERAX.md` to `FORK-ADE.md` (also modified)
+- `src-tauri/crates/terax-cli/Cargo.toml` to `src-tauri/crates/fork-ade-cli/Cargo.toml` (also modified)
+- `src-tauri/crates/terax-cli/src/main.rs` to `src-tauri/crates/fork-ade-cli/src/main.rs` (also modified)
+- `src-tauri/crates/terax-control-protocol/Cargo.toml` to `src-tauri/crates/fork-ade-control-protocol/Cargo.toml` (also modified)
+- `src-tauri/crates/terax-control-protocol/src/lib.rs` to `src-tauri/crates/fork-ade-control-protocol/src/lib.rs`
 
 ## Removed
 

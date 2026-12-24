@@ -44,12 +44,12 @@ export function useThemeFileEditing({ tabsRef, openFileTab }: Params) {
                 return;
               const parsed = parseThemeFile(res.content);
               if (!parsed.ok) {
-                console.warn("[runjunction] theme not applied:", parsed.error);
+                console.warn("[fork-ade] theme not applied:", parsed.error);
                 return;
               }
               await saveCustomTheme(parsed.theme);
             } catch (e) {
-              console.warn("[runjunction] theme ingest failed:", e);
+              console.warn("[fork-ade] theme ingest failed:", e);
             }
           })();
         },

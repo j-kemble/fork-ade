@@ -9,7 +9,7 @@ import { arch, platform } from "@tauri-apps/plugin-os";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
-const REPO_URL = "https://github.com/j-kemble/runjunction";
+const REPO_URL = "https://github.com/j-kemble/fork-ade";
 
 const PLATFORM_LABEL: Record<string, string> = {
   macos: "macOS",
@@ -22,7 +22,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 
 export function AboutSection() {
   const [version, setVersion] = useState("");
-  const [name, setName] = useState("RunJunction");
+  const [name, setName] = useState("Fork ADE");
   const [build, setBuild] = useState("");
   useEffect(() => {
     void getVersion().then(setVersion);
@@ -64,7 +64,7 @@ export function AboutSection() {
 
         <dt className="text-muted-foreground">Bundle ID</dt>
         <dd className="font-mono text-[11.5px]">
-          io.github.j-kemble.runjunction
+          io.github.j-kemble.fork-ade
         </dd>
 
         <dt className="text-muted-foreground">License</dt>
@@ -78,7 +78,7 @@ export function AboutSection() {
             className="inline-flex items-center gap-1.5 rounded-md text-[12px] underline-offset-2 hover:text-foreground hover:underline"
           >
             <HugeiconsIcon icon={GithubIcon} size={12} strokeWidth={1.75} />
-            j-kemble/runjunction
+            j-kemble/fork-ade
           </button>
         </dd>
       </dl>

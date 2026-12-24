@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { findLeafCwd } from "@/modules/terminal/lib/panes";
 import type { Tab } from "./useTabs";
 
-const APP_NAME = "RunJunction";
+const APP_NAME = "Fork ADE";
 
 function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -26,7 +26,7 @@ function tabLabel(tab: Tab | undefined): string {
  * Spotify shows the current track instead of just the app name. Without this
  * the window keeps the build-time default ("Tauri App" on Linux).
  *
- * Format: `<project> — <tab>` (e.g. `runjunction-ai — src`), collapsing to just the
+ * Format: `<project> — <tab>` (e.g. `fork-ade-ai — src`), collapsing to just the
  * project when the focused terminal sits at the project root. Falls back to the
  * app name when there's nothing to show.
  */

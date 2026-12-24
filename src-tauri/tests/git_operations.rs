@@ -2,11 +2,11 @@
 mod common;
 
 use common::{git_available, GitRepoFixture};
-use runjunction_lib::modules::fs::to_canon;
-use runjunction_lib::modules::git::errors::GitError;
-use runjunction_lib::modules::git::operations;
-use runjunction_lib::modules::git::types::DiscardEntry;
-use runjunction_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
+use fork_ade_lib::modules::fs::to_canon;
+use fork_ade_lib::modules::git::errors::GitError;
+use fork_ade_lib::modules::git::operations;
+use fork_ade_lib::modules::git::types::DiscardEntry;
+use fork_ade_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 use tempfile::TempDir;
 
 fn skip_if_no_git() -> bool {

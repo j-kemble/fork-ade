@@ -319,8 +319,8 @@ export async function fetchOpenRouterModels(
     method: "GET",
     headers: {
       Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://github.com/j-kemble/runjunction",
-      "X-OpenRouter-Title": "RunJunction",
+      "HTTP-Referer": "https://github.com/j-kemble/fork-ade",
+      "X-OpenRouter-Title": "Fork ADE",
     },
   });
   const body = decodeBody(response.body);

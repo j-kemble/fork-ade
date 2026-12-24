@@ -17,8 +17,8 @@ function terminalTab(over: Partial<TerminalTab> = {}): TerminalTab {
 
 describe("labelFor (terminal tabs)", () => {
   it("derives the label from the last cwd segment", () => {
-    expect(labelFor(terminalTab({ cwd: "/Users/me/projects/runjunction-ai" }))).toBe(
-      "runjunction-ai",
+    expect(labelFor(terminalTab({ cwd: "/Users/me/projects/fork-ade-ai" }))).toBe(
+      "fork-ade-ai",
     );
   });
 
@@ -28,7 +28,7 @@ describe("labelFor (terminal tabs)", () => {
 
   it("prefers a custom title over the cwd-derived name", () => {
     expect(
-      labelFor(terminalTab({ cwd: "/Users/me/projects/runjunction-ai", customTitle: "Server" })),
+      labelFor(terminalTab({ cwd: "/Users/me/projects/fork-ade-ai", customTitle: "Server" })),
     ).toBe("Server");
   });
 

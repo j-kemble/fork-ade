@@ -19,7 +19,7 @@ export type SpaceState = {
   activeTabIndex: number;
 };
 
-const STORE_PATH = "runjunction-spaces.json";
+const STORE_PATH = "fork-ade-spaces.json";
 const KEY_SPACES = "spaces";
 const KEY_ACTIVE = "activeId";
 const STATE_PREFIX = "state:";

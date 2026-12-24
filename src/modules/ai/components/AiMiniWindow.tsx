@@ -589,13 +589,13 @@ function SessionRow({
 function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 px-8 py-10 text-center">
-      <AppLogo alt="RunJunction" className="size-14 opacity-90" />
+      <AppLogo alt="Fork ADE" className="size-14 opacity-90" />
       <div className="space-y-1.5">
         <p className="text-[14px] font-semibold tracking-tight">
-          Ask RunJunction anything
+          Ask Fork ADE anything
         </p>
         <p className="max-w-[18rem] text-[11.5px] leading-relaxed text-muted-foreground">
-          RunJunction sees the active terminal — cwd, recent commands, and
+          Fork ADE sees the active terminal — cwd, recent commands, and
           output.
         </p>
       </div>

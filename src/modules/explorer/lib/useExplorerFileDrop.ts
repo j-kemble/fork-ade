@@ -83,7 +83,7 @@ export function useExplorerFileDrop({ rootPath, isDir, onCopied }: Options) {
         if (disposed) fn();
         else unlisten = fn;
       })
-      .catch((err) => console.error("[runjunction] explorer drop listen failed:", err));
+      .catch((err) => console.error("[fork-ade] explorer drop listen failed:", err));
 
     return () => {
       disposed = true;

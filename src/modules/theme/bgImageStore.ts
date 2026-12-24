@@ -1,5 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-const DB_NAME = "runjunction-bg-images";
+const DB_NAME = "fork-ade-bg-images";
 const STORE = "images";
 const VERSION = 1;
 

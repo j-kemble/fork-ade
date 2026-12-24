@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use runjunction_control_protocol::{
+use fork_ade_control_protocol::{
     CallerContext, ControlDescriptor, ControlRequest, ControlResponse, OpenParams,
     MAX_MESSAGE_BYTES, METHOD_CAPABILITIES, METHOD_IDENTIFY, METHOD_OPEN, METHOD_PING,
     PROTOCOL_VERSION, SERVER_RESPONSE_ID,
@@ -68,7 +68,7 @@ fn main() -> ExitCode {
                     })
                 );
             } else {
-                eprintln!("runjunction: {}", error.message);
+                eprintln!("fork-ade: {}", error.message);
             }
             ExitCode::from(error.exit)
         }
@@ -83,12 +83,12 @@ fn run(args: Vec<OsString>) -> Result<(), CliError> {
             Ok(())
         }
         Action::Version => {
-            println!("runjunction {}", env!("CARGO_PKG_VERSION"));
+            println!("fork-ade {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Action::Request { method, params } => {
             let endpoint = load_endpoint()?;
-            let caller = env::var("RUNJUNCTION_PANE_ID")
+            let caller = env::var("FORK_ADE_PANE_ID")
                 .ok()
                 .and_then(|value| value.parse::<u32>().ok());
             let request = ControlRequest {
@@ -102,9 +102,9 @@ fn run(args: Vec<OsString>) -> Result<(), CliError> {
             let response = send_request(&endpoint.address, &request)?;
             if !response.ok {
                 let error = response.error.unwrap_or_else(|| {
-                    runjunction_control_protocol::ControlError::new(
+                    fork_ade_control_protocol::ControlError::new(
                         "request_failed",
-                        "RunJunction rejected the request",
+                        "Fork ADE rejected the request",
                     )
                 });
                 return Err(CliError::new(error.code, error.message, EXIT_REQUEST));
@@ -238,7 +238,7 @@ fn parse_open(args: Vec<OsString>) -> Result<Action, CliError> {
     let path = canonical.into_os_string().into_string().map_err(|_| {
         CliError::new(
             "non_utf8_path",
-            "RunJunction cannot open a path that is not valid UTF-8",
+            "Fork ADE cannot open a path that is not valid UTF-8",
             EXIT_USAGE,
         )
     })?;
@@ -266,8 +266,8 @@ fn usage_error(message: impl Into<String>) -> CliError {
 }
 
 fn load_endpoint() -> Result<ControlDescriptor, CliError> {
-    let env_address = env::var("RUNJUNCTION_CONTROL_ADDR").ok();
-    let env_token = env::var("RUNJUNCTION_CONTROL_TOKEN").ok();
+    let env_address = env::var("FORK_ADE_CONTROL_ADDR").ok();
+    let env_token = env::var("FORK_ADE_CONTROL_TOKEN").ok();
     let (descriptor, require_live_process) = match (env_address, env_token) {
         (Some(address), Some(token)) => (
             ControlDescriptor {
@@ -281,7 +281,7 @@ fn load_endpoint() -> Result<ControlDescriptor, CliError> {
         ),
         (None, None) => {
             let path = dirs::cache_dir()
-                .map(|dir| dir.join("runjunction").join("control.json"))
+                .map(|dir| dir.join("fork-ade").join("control.json"))
                 .ok_or_else(|| {
                     CliError::new(
                         "app_unavailable",
@@ -292,14 +292,14 @@ fn load_endpoint() -> Result<ControlDescriptor, CliError> {
             let bytes = std::fs::read(&path).map_err(|_| {
                 CliError::new(
                     "app_unavailable",
-                    "RunJunction is not running; start the app and try again",
+                    "Fork ADE is not running; start the app and try again",
                     EXIT_UNAVAILABLE,
                 )
             })?;
             let descriptor = serde_json::from_slice(&bytes).map_err(|error| {
                 CliError::new(
                     "invalid_descriptor",
-                    format!("invalid RunJunction control descriptor: {error}"),
+                    format!("invalid Fork ADE control descriptor: {error}"),
                     EXIT_PROTOCOL,
                 )
             })?;
@@ -308,7 +308,7 @@ fn load_endpoint() -> Result<ControlDescriptor, CliError> {
         _ => {
             return Err(CliError::new(
                 "invalid_environment",
-                "RUNJUNCTION_CONTROL_ADDR and RUNJUNCTION_CONTROL_TOKEN must be set together",
+                "FORK_ADE_CONTROL_ADDR and FORK_ADE_CONTROL_TOKEN must be set together",
                 EXIT_PROTOCOL,
             ));
         }
@@ -324,7 +324,7 @@ fn validate_endpoint(
         return Err(CliError::new(
             "unsupported_protocol",
             format!(
-                "RunJunction uses control protocol {}, but this CLI supports {PROTOCOL_VERSION}",
+                "Fork ADE uses control protocol {}, but this CLI supports {PROTOCOL_VERSION}",
                 descriptor.protocol
             ),
             EXIT_PROTOCOL,
@@ -338,7 +338,7 @@ fn validate_endpoint(
     {
         return Err(CliError::new(
             "invalid_endpoint",
-            "RunJunction control token is invalid",
+            "Fork ADE control token is invalid",
             EXIT_PROTOCOL,
         ));
     }
@@ -346,7 +346,7 @@ fn validate_endpoint(
     if require_live_process && !process_is_alive(descriptor.pid) {
         return Err(CliError::new(
             "invalid_endpoint",
-            "RunJunction control process is not running",
+            "Fork ADE control process is not running",
             EXIT_PROTOCOL,
         ));
     }
@@ -389,7 +389,7 @@ fn send_request(address: &str, request: &ControlRequest) -> Result<ControlRespon
     let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|error| {
         CliError::new(
             "app_unavailable",
-            format!("could not connect to RunJunction: {error}"),
+            format!("could not connect to Fork ADE: {error}"),
             EXIT_UNAVAILABLE,
         )
     })?;
@@ -405,14 +405,14 @@ fn parse_loopback_address(address: &str) -> Result<SocketAddr, CliError> {
     let address: SocketAddr = address.parse().map_err(|error| {
         CliError::new(
             "invalid_endpoint",
-            format!("invalid RunJunction control address: {error}"),
+            format!("invalid Fork ADE control address: {error}"),
             EXIT_PROTOCOL,
         )
     })?;
     if !address.ip().is_loopback() {
         return Err(CliError::new(
             "invalid_endpoint",
-            "RunJunction control address must be loopback-only",
+            "Fork ADE control address must be loopback-only",
             EXIT_PROTOCOL,
         ));
     }
@@ -444,21 +444,21 @@ fn read_response(
     if bytes.len() > MAX_MESSAGE_BYTES {
         return Err(CliError::new(
             "message_too_large",
-            "RunJunction response exceeded the protocol limit",
+            "Fork ADE response exceeded the protocol limit",
             EXIT_PROTOCOL,
         ));
     }
     if bytes.last() != Some(&b'\n') {
         return Err(CliError::new(
             "invalid_response",
-            "RunJunction returned an incomplete response",
+            "Fork ADE returned an incomplete response",
             EXIT_PROTOCOL,
         ));
     }
     let response: ControlResponse = serde_json::from_slice(&bytes).map_err(|error| {
         CliError::new(
             "invalid_response",
-            format!("RunJunction returned invalid JSON: {error}"),
+            format!("Fork ADE returned invalid JSON: {error}"),
             EXIT_PROTOCOL,
         )
     })?;
@@ -467,7 +467,7 @@ fn read_response(
     if response.protocol != PROTOCOL_VERSION || !matched_id {
         return Err(CliError::new(
             "invalid_response",
-            "RunJunction returned a mismatched protocol version or request id",
+            "Fork ADE returned a mismatched protocol version or request id",
             EXIT_PROTOCOL,
         ));
     }
@@ -502,7 +502,7 @@ fn print_result(method: &str, result: Value, as_json: bool) {
                 .get("app_version")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
-            println!("RunJunction {version} is running");
+            println!("Fork ADE {version} is running");
         }
         METHOD_CAPABILITIES => {
             if let Some(methods) = result.get("methods").and_then(Value::as_array) {
@@ -530,9 +530,9 @@ fn print_result(method: &str, result: Value, as_json: bool) {
             let path = result.get("path").and_then(Value::as_str).unwrap_or("");
             let line = result.get("line").and_then(Value::as_u64);
             if let Some(line) = line {
-                println!("Opened {path}:{line} in RunJunction");
+                println!("Opened {path}:{line} in Fork ADE");
             } else {
-                println!("Opened {path} in RunJunction");
+                println!("Opened {path} in Fork ADE");
             }
         }
         _ => println!("{result}"),
@@ -541,9 +541,9 @@ fn print_result(method: &str, result: Value, as_json: bool) {
 
 fn print_help() {
     println!(
-        "RunJunction command line interface\n\n\
-Usage:\n  runjunction <file> [--line <n>] [--no-focus] [--json]\n  runjunction open <file> [--line <n>] [--no-focus] [--json]\n  runjunction ping [--json]\n  runjunction capabilities [--json]\n  runjunction identify [--json]\n  runjunction --version\n\n\
-The app must be running. Commands launched in a RunJunction pane target that pane's space."
+        "Fork ADE command line interface\n\n\
+Usage:\n  fork-ade <file> [--line <n>] [--no-focus] [--json]\n  fork-ade open <file> [--line <n>] [--no-focus] [--json]\n  fork-ade ping [--json]\n  fork-ade capabilities [--json]\n  fork-ade identify [--json]\n  fork-ade --version\n\n\
+The app must be running. Commands launched in a Fork ADE pane target that pane's space."
     );
 }
 

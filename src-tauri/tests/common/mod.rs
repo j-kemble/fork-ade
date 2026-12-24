@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use runjunction_lib::modules::fs::to_canon;
-use runjunction_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
+use fork_ade_lib::modules::fs::to_canon;
+use fork_ade_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 use tempfile::TempDir;
 
 pub struct GitRepoFixture {
@@ -24,11 +24,8 @@ impl GitRepoFixture {
 
         run_git_in(&canonical, &["init", "-q"]);
         run_git_in(&canonical, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-        run_git_in(
-            &canonical,
-            &["config", "user.email", "test@runjunction.local"],
-        );
-        run_git_in(&canonical, &["config", "user.name", "RunJunction Test"]);
+        run_git_in(&canonical, &["config", "user.email", "test@fork-ade.local"]);
+        run_git_in(&canonical, &["config", "user.name", "Fork ADE Test"]);
         run_git_in(&canonical, &["config", "commit.gpgsign", "false"]);
         run_git_in(&canonical, &["config", "core.autocrlf", "false"]);
 

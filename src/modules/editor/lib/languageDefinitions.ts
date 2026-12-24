@@ -465,8 +465,8 @@ export const LANGUAGES: LanguageDefinition[] = [
       ),
   },
   {
-    name: "RunJunction Theme",
-    extensions: ["runjunction-theme"],
+    name: "Fork ADE Theme",
+    extensions: ["fork-ade-theme"],
     loader: async () => {
       const [{ json }, { colorSwatches }] = await Promise.all([
         import("@codemirror/lang-json"),

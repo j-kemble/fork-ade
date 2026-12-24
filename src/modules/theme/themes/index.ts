@@ -12,12 +12,12 @@ import { nord } from "./nord";
 import { rosePine } from "./rose-pine";
 import { sage } from "./sage";
 import { solarized } from "./solarized";
-import { runJunctionDefault } from "./runjunction-default";
+import { forkAdeDefault } from "./fork-ade-default";
 import { tide } from "./tide";
 import { tokyoNight } from "./tokyo-night";
 
 const BUILTIN: Theme[] = [
-  runJunctionDefault,
+  forkAdeDefault,
   claude,
   kanagawa,
   kanagawaDragon,

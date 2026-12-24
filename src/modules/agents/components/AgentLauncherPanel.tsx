@@ -59,7 +59,7 @@ export function AgentLauncherPanel({ onBack, onLaunch }: Props) {
     void setAgentLaunchCommands(next).catch((error) => {
       persistedRef.current = previous;
       console.error(
-        "[runjunction] failed to save agent launch commands:",
+        "[fork-ade] failed to save agent launch commands:",
         error,
       );
     });

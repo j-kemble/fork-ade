@@ -56,7 +56,7 @@ reviews:
       - name: "No upstream targets"
         mode: "warning"
         instructions: >-
-          RunJunction is an independent fork. Fail if the change makes code, tests,
+          Fork ADE is an independent fork. Fail if the change makes code, tests,
           scripts or workflows contact, publish to or open pull requests or issues
           against anything operated by Terax or Crynta, including the
           crynta/terax-ai repository, their domains, APIs, update endpoints or
@@ -73,7 +73,7 @@ reviews:
   path_instructions:
     - path: "**"
       instructions: >-
-        RUNJUNCTION.md is the source of truth. Report a few high-signal findings
+        FORK-ADE.md is the source of truth. Report a few high-signal findings
         and say when unsure. Linters own style, naming and formatting.
         (1) Regressions: trace what else uses the changed path, including empty,
         large, concurrent and cross-platform input.
@@ -136,7 +136,7 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
-      - "**/RUNJUNCTION.md"
+      - "**/FORK-ADE.md"
       - "**/CLAUDE.md"
       - "**/AGENTS.md"
   learnings:

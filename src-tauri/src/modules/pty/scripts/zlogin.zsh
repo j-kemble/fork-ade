@@ -1,5 +1,5 @@
 # Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-# runjunction-shell-integration (zlogin)
+# fork-ade-shell-integration (zlogin)
 #
 # This is the LAST init file zsh runs before entering the prompt loop, so its
 # exit status becomes `$?` for the very first prompt. Without the trailing `:`,
@@ -7,8 +7,8 @@
 # first render — themes that condition prompt color on `%?` (robbyrussell etc.)
 # show a red error indicator on a clean shell start.
 {
-  _runjunction_user_zdotdir="${RUNJUNCTION_USER_ZDOTDIR:-$HOME}"
-  [ -f "$_runjunction_user_zdotdir/.zlogin" ] && source "$_runjunction_user_zdotdir/.zlogin"
-  unset _runjunction_user_zdotdir
+  _fork_ade_user_zdotdir="${FORK_ADE_USER_ZDOTDIR:-$HOME}"
+  [ -f "$_fork_ade_user_zdotdir/.zlogin" ] && source "$_fork_ade_user_zdotdir/.zlogin"
+  unset _fork_ade_user_zdotdir
 }
 :

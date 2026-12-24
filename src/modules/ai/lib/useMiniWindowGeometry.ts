@@ -10,7 +10,7 @@ import {
   type Viewport,
 } from "./miniWindowGeometry";
 
-const STORE_KEY = "runjunction-ui-mini-window-geom";
+const STORE_KEY = "fork-ade-ui-mini-window-geom";
 
 const viewport = (): Viewport => ({
   vw: window.innerWidth,

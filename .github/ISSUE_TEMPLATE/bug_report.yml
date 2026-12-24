@@ -13,7 +13,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: RunJunction version
+      label: Fork ADE version
       description: From Settings → About, or the title bar.
       placeholder: "0.5.9"
     validations:
@@ -60,7 +60,7 @@ body:
       label: Steps to reproduce
       description: Numbered list of exact steps. The more specific, the faster we can help.
       placeholder: |
-        1. Open RunJunction
+        1. Open Fork ADE
         2. Click ...
         3. ...
     validations:

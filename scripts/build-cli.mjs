@@ -48,7 +48,7 @@ function requireArtifact(path, label) {
 }
 
 const target =
-  process.env.RUNJUNCTION_CLI_TARGET?.trim() ||
+  process.env.FORK_ADE_CLI_TARGET?.trim() ||
   process.env.CARGO_BUILD_TARGET?.trim() ||
   hostTriple();
 const cargoArgs = [
@@ -57,9 +57,9 @@ const cargoArgs = [
   "--manifest-path",
   join(tauriDir, "Cargo.toml"),
   "--package",
-  "runjunction-cli",
+  "fork-ade-cli",
   "--bin",
-  "runjunction-cli",
+  "fork-ade-cli",
   "--target",
   target,
 ];
@@ -74,12 +74,12 @@ const source = join(
   "target",
   target,
   profile,
-  `runjunction-cli${extension}`,
+  `fork-ade-cli${extension}`,
 );
 const destination = join(
   tauriDir,
   "binaries",
-  `runjunction-cli-${target}${extension}`,
+  `fork-ade-cli-${target}${extension}`,
 );
 requireArtifact(source, "Built CLI artifact");
 mkdirSync(dirname(destination), { recursive: true });

@@ -1,13 +1,13 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
-# RunJunction contributor documentation
+# Fork ADE contributor documentation
 
-This directory holds long-form contributor and maintainer guides. `RUNJUNCTION.md` at the repo root is the living architecture doc and the source of truth; these guides elaborate on specific areas without duplicating it.
+This directory holds long-form contributor and maintainer guides. `FORK-ADE.md` at the repo root is the living architecture doc and the source of truth; these guides elaborate on specific areas without duplicating it.
 
-If a guide conflicts with `RUNJUNCTION.md`, `RUNJUNCTION.md` wins.
+If a guide conflicts with `FORK-ADE.md`, `FORK-ADE.md` wins.
 
 ## Getting started
 
-- [RUNJUNCTION.md](../RUNJUNCTION.md) - the architecture source of truth; read this first
+- [FORK-ADE.md](../FORK-ADE.md) - the architecture source of truth; read this first
 
 ## Architecture guides
 

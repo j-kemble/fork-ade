@@ -10,7 +10,7 @@ import {
   type Agent,
 } from "../lib/agents";
 
-const CHANGED_EVENT = "runjunction://ai-agents-changed";
+const CHANGED_EVENT = "fork-ade://ai-agents-changed";
 
 type AgentsState = {
   hydrated: boolean;

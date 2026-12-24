@@ -13,7 +13,7 @@ describe("resolveAgentNotificationDelivery", () => {
     ).toBe("none");
   });
 
-  it("uses a native alert while RunJunction is unfocused", () => {
+  it("uses a native alert while Fork ADE is unfocused", () => {
     expect(
       resolveAgentNotificationDelivery({
         focused: false,

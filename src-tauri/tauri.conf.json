@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RunJunction",
+  "productName": "Fork ADE",
   "version": "0.8.6",
-  "identifier": "io.github.j-kemble.runjunction",
+  "identifier": "io.github.j-kemble.fork-ade",
   "build": {
     "beforeDevCommand": "pnpm build:cli:dev && pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "RunJunction",
+        "title": "Fork ADE",
         "width": 800,
         "height": 600,
         "minWidth": 420,
@@ -35,7 +35,7 @@
   "bundle": {
     "active": true,
     "externalBin": [
-      "binaries/runjunction-cli"
+      "binaries/fork-ade-cli"
     ],
     "targets": "all",
     "copyright": "Copyright 2026 Crynta. Modifications copyright 2026 j-kemble",
@@ -91,10 +91,10 @@
     },
     "category": "DeveloperTool",
     "shortDescription": "AI-native terminal emulator",
-    "longDescription": "RunJunction — an open-source AI-native terminal emulator with multi-tab, file explorer, code editor, web preview, voice input, and AI agents.",
+    "longDescription": "Fork ADE — an open-source AI-native terminal emulator with multi-tab, file explorer, code editor, web preview, voice input, and AI agents.",
     "fileAssociations": [
       {
-        "name": "RunJunction Document",
+        "name": "Fork ADE Document",
         "role": "Editor",
         "mimeType": "text/plain",
         "ext": [

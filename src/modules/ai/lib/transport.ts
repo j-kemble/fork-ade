@@ -8,15 +8,15 @@ import { markOpenRouterModelBatchOnly } from "./openrouterModels";
 import { native } from "./native";
 import type { ToolContext } from "../tools/tools";
 
-const RUNJUNCTION_MD_MAX_BYTES = 32 * 1024;
+const FORK_ADE_MD_MAX_BYTES = 32 * 1024;
 type MemoryCacheEntry = { content: string | null; mtime: number };
 const projectMemoryCache = new Map<string, MemoryCacheEntry>();
 
-async function readRunJunctionMd(
+async function readForkAdeMd(
   workspaceRoot: string | null,
 ): Promise<string | null> {
   if (!workspaceRoot) return null;
-  const path = `${workspaceRoot.replace(/\/$/, "")}/RUNJUNCTION.md`;
+  const path = `${workspaceRoot.replace(/\/$/, "")}/FORK-ADE.md`;
   const cached = projectMemoryCache.get(workspaceRoot);
   if (cached && Date.now() - cached.mtime < 30_000) return cached.content;
   try {
@@ -29,8 +29,8 @@ async function readRunJunctionMd(
       return null;
     }
     const content =
-      r.content.length > RUNJUNCTION_MD_MAX_BYTES
-        ? r.content.slice(0, RUNJUNCTION_MD_MAX_BYTES)
+      r.content.length > FORK_ADE_MD_MAX_BYTES
+        ? r.content.slice(0, FORK_ADE_MD_MAX_BYTES)
         : r.content;
     projectMemoryCache.set(workspaceRoot, { content, mtime: Date.now() });
     return content;
@@ -84,7 +84,7 @@ type SendOptions = {
 export function createContextAwareTransport(deps: Deps) {
   const run = async (options: SendOptions) => {
     const live = deps.getLive();
-    const projectMemory = await readRunJunctionMd(live.workspaceRoot);
+    const projectMemory = await readForkAdeMd(live.workspaceRoot);
     const envBlock = formatEnvBlock(live);
     const messagesForRun = envBlock
       ? injectEnvIntoLastUser(options.messages, envBlock)

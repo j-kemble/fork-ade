@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::Path;
 use tauri::Manager;
 
-pub const OMARCHY_THEME_CHANGED_EVENT: &str = "runjunction://omarchy-theme-changed";
+pub const OMARCHY_THEME_CHANGED_EVENT: &str = "fork-ade://omarchy-theme-changed";
 
 const MAX_TOML_BYTES: u64 = 64 * 1024;
 const MAX_THEME_NAME_BYTES: u64 = 1024;
@@ -352,7 +352,7 @@ mod platform {
         let thread_publish_gate = Arc::clone(&publish_gate);
         let thread_stop = Arc::clone(&stop);
         std::thread::Builder::new()
-            .name("runjunction-omarchy-watch".into())
+            .name("fork-ade-omarchy-watch".into())
             .spawn(move || {
                 let mut watcher = watcher;
                 let mut armed = armed;

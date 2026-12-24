@@ -340,7 +340,7 @@ async function leafHasForegroundJob(leafId: number): Promise<boolean> {
     return await invoke<boolean>("pty_has_foreground_job", { id: s.pty.id });
   } catch (e) {
     console.error(
-      "[runjunction] pty_has_foreground_job failed for leaf",
+      "[fork-ade] pty_has_foreground_job failed for leaf",
       leafId,
       e,
     );
@@ -406,7 +406,7 @@ configureRendererPool({
         pty
           .resize(cols, rows + 1)
           .then(() => pty.resize(cols, rows))
-          .catch((e) => console.warn("[runjunction] kickPty failed:", e));
+          .catch((e) => console.warn("[fork-ade] kickPty failed:", e));
       },
     };
   },
@@ -510,7 +510,7 @@ async function openPtyWithRetry(
   try {
     return await openPtyForSession(leafId, s, cwd);
   } catch (e) {
-    console.error("[runjunction] openPty failed, retrying once:", e);
+    console.error("[fork-ade] openPty failed, retrying once:", e);
     await new Promise((r) => setTimeout(r, SPAWN_RETRY_DELAY_MS));
     if (s.disposed) throw e;
     return openPtyForSession(leafId, s, cwd);
@@ -521,7 +521,7 @@ async function openPtyWithRetry(
 // (or respawns the last one, which would loop). Show the error in the pane
 // and let Enter retry instead of leaving a dead black grid.
 function surfaceSpawnFailure(leafId: number, s: Session, e: unknown): void {
-  console.error("[runjunction] shell spawn failed:", e);
+  console.error("[fork-ade] shell spawn failed:", e);
   s.shellExited = true;
   s.spawnFailed = true;
   const detail = String(e)
@@ -530,7 +530,7 @@ function surfaceSpawnFailure(leafId: number, s: Session, e: unknown): void {
   deliverPtyBytes(
     leafId,
     new TextEncoder().encode(
-      `\r\n\x1b[31m[runjunction] failed to start shell: ${detail}\x1b[0m\r\n\x1b[2mpress Enter to retry\x1b[0m\r\n`,
+      `\r\n\x1b[31m[fork-ade] failed to start shell: ${detail}\x1b[0m\r\n\x1b[2mpress Enter to retry\x1b[0m\r\n`,
     ),
   );
 }
@@ -792,7 +792,7 @@ export async function leafHasForegroundProcess(
     return result;
   } catch (e) {
     console.error(
-      "[runjunction] pty_has_foreground_process failed for leaf",
+      "[fork-ade] pty_has_foreground_process failed for leaf",
       leafId,
       e,
     );
@@ -1129,6 +1129,6 @@ export function terminalDebugStats() {
 }
 
 if (import.meta.env?.DEV && typeof window !== "undefined") {
-  (window as unknown as { __runJunctionTerm?: unknown }).__runJunctionTerm =
+  (window as unknown as { __forkAdeTerm?: unknown }).__forkAdeTerm =
     terminalDebugStats;
 }

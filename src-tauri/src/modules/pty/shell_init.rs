@@ -19,7 +19,7 @@ const ZSHRC_SCRIPT: &str = include_str!("scripts/zshrc.zsh");
 #[cfg(windows)]
 const FISH_INIT_SCRIPT: &str = include_str!("scripts/init.fish");
 const FISH_REINSTALL_PROMPT: &str =
-    "functions -q __runjunction_install_prompt; and __runjunction_install_prompt";
+    "functions -q __fork_ade_install_prompt; and __fork_ade_install_prompt";
 
 #[cfg(windows)]
 fn bashrc_script() -> &'static str {
@@ -108,7 +108,7 @@ pub fn detect_shell_name() -> String {
 pub struct ShellInfo {
     pub name: String,
     pub path: String,
-    /// True when RunJunction injects OSC 7/133 integration for this shell (cwd
+    /// True when Fork ADE injects OSC 7/133 integration for this shell (cwd
     /// tracking, command blocks, agent detection). Others spawn bare.
     pub integrated: bool,
 }
@@ -152,9 +152,9 @@ fn apply_common(
 ) {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    cmd.env("RUNJUNCTION_TERMINAL", "1");
+    cmd.env("FORK_ADE_TERMINAL", "1");
     if blocks {
-        cmd.env("RUNJUNCTION_BLOCKS", "1");
+        cmd.env("FORK_ADE_BLOCKS", "1");
     }
     let appimage_overrides = workspace::appimage_env_overrides();
     let clean_path = match appimage_overrides.iter().find(|(key, _)| *key == "PATH") {
@@ -172,11 +172,11 @@ fn apply_common(
         }
     }
     if let Some(control) = control {
-        cmd.env("RUNJUNCTION_CONTROL_ADDR", &control.address);
-        cmd.env("RUNJUNCTION_CONTROL_TOKEN", &control.token);
-        cmd.env("RUNJUNCTION_PANE_ID", control.pane_id.to_string());
+        cmd.env("FORK_ADE_CONTROL_ADDR", &control.address);
+        cmd.env("FORK_ADE_CONTROL_TOKEN", &control.token);
+        cmd.env("FORK_ADE_PANE_ID", control.pane_id.to_string());
         if let Some(path) = &control.cli_path {
-            cmd.env("RUNJUNCTION_CLI", path);
+            cmd.env("FORK_ADE_CLI", path);
         }
         if let Some(bin_dir) = &control.cli_bin_dir {
             let paths = std::iter::once(bin_dir.clone()).chain(
@@ -327,10 +327,10 @@ mod unix {
             Shell::Zsh => {
                 match prepare_zdotdir() {
                     Ok(zdotdir) => {
-                        // Guard against RunJunction-in-RunJunction :)
+                        // Guard against Fork ADE-in-Fork ADE :)
                         if let Ok(user_zd) = std::env::var("ZDOTDIR") {
                             if Path::new(&user_zd) != zdotdir.as_path() {
-                                cmd.env("RUNJUNCTION_USER_ZDOTDIR", user_zd);
+                                cmd.env("FORK_ADE_USER_ZDOTDIR", user_zd);
                             }
                         }
                         cmd.env("ZDOTDIR", &zdotdir);
@@ -383,7 +383,7 @@ mod unix {
         let home = dirs::home_dir().ok_or_else(|| "could not resolve home dir".to_string())?;
         let root = home
             .join(".cache")
-            .join("runjunction")
+            .join("fork-ade")
             .join("shell-integration");
         fs::create_dir_all(&root).map_err(|e| format!("create {}: {e}", root.display()))?;
         Ok(root)
@@ -411,7 +411,7 @@ mod unix {
         let home = dirs::home_dir().ok_or_else(|| "could not resolve home dir".to_string())?;
         let dir = home.join(".config").join("fish").join("conf.d");
         fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-        write_if_changed(&dir.join("runjunction.fish"), FISH_INIT)?;
+        write_if_changed(&dir.join("fork-ade.fish"), FISH_INIT)?;
         Ok(())
     }
 
@@ -423,7 +423,7 @@ mod unix {
         }
         // Atomic replace: a parallel shell startup must never source a half-written file.
         let mut tmp: OsString = path.as_os_str().to_owned();
-        tmp.push(".__runjunction_tmp__");
+        tmp.push(".__fork_ade_tmp__");
         let tmp = PathBuf::from(tmp);
         fs::write(&tmp, content).map_err(|e| format!("write {}: {e}", tmp.display()))?;
         fs::rename(&tmp, path).map_err(|e| {
@@ -666,7 +666,7 @@ mod windows {
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        cmd.env("RUNJUNCTION_TERMINAL", "1");
+        cmd.env("FORK_ADE_TERMINAL", "1");
         super::ensure_utf8_locale(&mut cmd);
         log::info!("spawning WSL shell: {distro} ({shell_path})");
         Ok(cmd)
@@ -696,7 +696,7 @@ mod windows {
             ) => {
                 args.push("env".to_string());
                 if let Some(user_zdotdir) = user_zdotdir {
-                    args.push(format!("RUNJUNCTION_USER_ZDOTDIR={user_zdotdir}"));
+                    args.push(format!("FORK_ADE_USER_ZDOTDIR={user_zdotdir}"));
                 }
                 args.push(format!("ZDOTDIR={zdotdir}"));
                 args.push(shell_path.to_string());
@@ -745,7 +745,7 @@ mod windows {
     fn prepare_wsl_integration_dir(distro: &str, shell: &str) -> Result<(String, PathBuf), String> {
         let home = crate::modules::workspace::wsl_home(distro.to_string())?;
         let linux_dir = format!(
-            "{}/.cache/runjunction/shell-integration/{shell}",
+            "{}/.cache/fork-ade/shell-integration/{shell}",
             home.trim_end_matches('/')
         );
         let unc_dir = crate::modules::workspace::wsl_path_to_unc(distro, &linux_dir);
@@ -792,7 +792,7 @@ mod windows {
         let linux_dir = format!("{}/.config/fish/conf.d", home.trim_end_matches('/'));
         let unc_dir = crate::modules::workspace::wsl_path_to_unc(distro, &linux_dir);
         fs::create_dir_all(&unc_dir).map_err(|e| format!("create {}: {e}", unc_dir.display()))?;
-        let unc_file = unc_dir.join("runjunction.fish");
+        let unc_file = unc_dir.join("fork-ade.fish");
         let content = normalize_script(super::fish_init_script());
         write_if_changed(&unc_file, &content)?;
         Ok(())
@@ -802,7 +802,7 @@ mod windows {
         let home = dirs::home_dir().ok_or_else(|| "could not resolve home dir".to_string())?;
         let root = home
             .join(".cache")
-            .join("runjunction")
+            .join("fork-ade")
             .join("shell-integration");
         fs::create_dir_all(&root).map_err(|e| format!("create {}: {e}", root.display()))?;
         Ok(root)
@@ -893,7 +893,7 @@ mod windows {
             }
         }
         let mut tmp: OsString = path.as_os_str().to_owned();
-        tmp.push(".__runjunction_tmp__");
+        tmp.push(".__fork_ade_tmp__");
         let tmp = PathBuf::from(tmp);
         fs::write(&tmp, content).map_err(|e| format!("write {}: {e}", tmp.display()))?;
         fs::rename(&tmp, path).map_err(|e| {
@@ -914,7 +914,7 @@ mod windows {
                 "/usr/bin/zsh",
                 ShellKind::Zsh,
                 WslShellIntegration::Zsh {
-                    zdotdir: "/home/vinicios/.cache/runjunction/shell-integration/zsh".into(),
+                    zdotdir: "/home/vinicios/.cache/fork-ade/shell-integration/zsh".into(),
                     user_zdotdir: None,
                 },
             );
@@ -927,7 +927,7 @@ mod windows {
                     "/home/vinicios/repo".to_string(),
                     "--exec".to_string(),
                     "env".to_string(),
-                    "ZDOTDIR=/home/vinicios/.cache/runjunction/shell-integration/zsh".to_string(),
+                    "ZDOTDIR=/home/vinicios/.cache/fork-ade/shell-integration/zsh".to_string(),
                     "/usr/bin/zsh".to_string(),
                     "-l".to_string(),
                 ]
@@ -942,7 +942,7 @@ mod windows {
                 "/usr/bin/zsh",
                 ShellKind::Zsh,
                 WslShellIntegration::Zsh {
-                    zdotdir: "/home/vinicios/.cache/runjunction/shell-integration/zsh".into(),
+                    zdotdir: "/home/vinicios/.cache/fork-ade/shell-integration/zsh".into(),
                     user_zdotdir: Some("/home/vinicios/.config/zsh".into()),
                 },
             );
@@ -955,8 +955,8 @@ mod windows {
                     "/home/vinicios/repo".to_string(),
                     "--exec".to_string(),
                     "env".to_string(),
-                    "RUNJUNCTION_USER_ZDOTDIR=/home/vinicios/.config/zsh".to_string(),
-                    "ZDOTDIR=/home/vinicios/.cache/runjunction/shell-integration/zsh".to_string(),
+                    "FORK_ADE_USER_ZDOTDIR=/home/vinicios/.config/zsh".to_string(),
+                    "ZDOTDIR=/home/vinicios/.cache/fork-ade/shell-integration/zsh".to_string(),
                     "/usr/bin/zsh".to_string(),
                     "-l".to_string(),
                 ]
@@ -994,8 +994,7 @@ mod windows {
                 "/bin/bash",
                 ShellKind::Bash,
                 WslShellIntegration::Bash {
-                    rcfile: "/home/vinicios/.cache/runjunction/shell-integration/bash/bashrc"
-                        .into(),
+                    rcfile: "/home/vinicios/.cache/fork-ade/shell-integration/bash/bashrc".into(),
                 },
             );
             assert_eq!(
@@ -1008,7 +1007,7 @@ mod windows {
                     "--exec".to_string(),
                     "/bin/bash".to_string(),
                     "--rcfile".to_string(),
-                    "/home/vinicios/.cache/runjunction/shell-integration/bash/bashrc".to_string(),
+                    "/home/vinicios/.cache/fork-ade/shell-integration/bash/bashrc".to_string(),
                     "-i".to_string(),
                 ]
             );
@@ -1135,26 +1134,23 @@ mod tests {
             address: "127.0.0.1:1234".into(),
             token: "secret".into(),
             pane_id: 42,
-            cli_path: Some("/app/runjunction-cli".into()),
+            cli_path: Some("/app/fork-ade-cli".into()),
             cli_bin_dir: Some(std::path::PathBuf::from("/app/bin")),
         };
         apply_common(&mut command, None, false, Some(&control));
 
         assert_eq!(
-            command.get_env("RUNJUNCTION_CONTROL_ADDR"),
+            command.get_env("FORK_ADE_CONTROL_ADDR"),
             Some(OsStr::new("127.0.0.1:1234"))
         );
         assert_eq!(
-            command.get_env("RUNJUNCTION_CONTROL_TOKEN"),
+            command.get_env("FORK_ADE_CONTROL_TOKEN"),
             Some(OsStr::new("secret"))
         );
+        assert_eq!(command.get_env("FORK_ADE_PANE_ID"), Some(OsStr::new("42")));
         assert_eq!(
-            command.get_env("RUNJUNCTION_PANE_ID"),
-            Some(OsStr::new("42"))
-        );
-        assert_eq!(
-            command.get_env("RUNJUNCTION_CLI"),
-            Some(OsStr::new("/app/runjunction-cli"))
+            command.get_env("FORK_ADE_CLI"),
+            Some(OsStr::new("/app/fork-ade-cli"))
         );
         assert_eq!(
             command

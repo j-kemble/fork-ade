@@ -1,11 +1,11 @@
 <!-- Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md. -->
 # Terminal renderer pool
 
-This guide elaborates on `RUNJUNCTION.md`. If anything here conflicts with `RUNJUNCTION.md`, `RUNJUNCTION.md` wins.
+This guide elaborates on `FORK-ADE.md`. If anything here conflicts with `FORK-ADE.md`, `FORK-ADE.md` wins.
 
 ## Why a pool exists
 
-Terminal tabs are kept mounted and hidden on switch so PTYs and dev servers keep streaming in the background. Creating an unbounded number of live xterm + WebGL renderer instances would blow the memory budget, so RunJunction pools renderer slots.
+Terminal tabs are kept mounted and hidden on switch so PTYs and dev servers keep streaming in the background. Creating an unbounded number of live xterm + WebGL renderer instances would blow the memory budget, so Fork ADE pools renderer slots.
 
 The pool lives in `src/modules/terminal/lib/rendererPool.ts`.
 
@@ -61,6 +61,6 @@ WebGL addons are created when a slot becomes visible and reaped after a grace pe
 
 ## See also
 
-- [`RUNJUNCTION.md`](../../RUNJUNCTION.md) - the architecture source of truth
+- [`FORK-ADE.md`](../../FORK-ADE.md) - the architecture source of truth
 - [`docs/README.md`](../README.md) - index of contributor guides
 - [PTY shell integration](pty-shell-integration.md) - sessions, OSC sequences, and ConPTY

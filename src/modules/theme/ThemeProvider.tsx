@@ -71,8 +71,8 @@ type ThemeProviderState = {
 
 const ThemeProviderContext = createContext<ThemeProviderState | null>(null);
 
-const FAST_PATH_KEY = "runjunction-ui-theme-shadow";
-const FAST_PATH_THEME_ID = "runjunction-ui-theme-id-shadow";
+const FAST_PATH_KEY = "fork-ade-ui-theme-shadow";
+const FAST_PATH_THEME_ID = "fork-ade-ui-theme-id-shadow";
 
 function readFastMode(fallback: ThemePref): ThemePref {
   if (typeof window === "undefined") return fallback;

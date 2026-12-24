@@ -1,6 +1,6 @@
 # Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 [package]
-name = "runjunction-control-protocol"
+name = "fork-ade-control-protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -6,7 +6,7 @@ import type { AgentStatus } from "@/modules/agents/lib/types";
 import { useEffect, useRef } from "react";
 import { useChatStore } from "../store/chatStore";
 
-const AGENT = "RunJunction";
+const AGENT = "Fork ADE";
 
 type RunStatus =
   | "idle"
@@ -64,11 +64,11 @@ export function LocalAgentNotificationsBridge() {
       });
 
     if (status === "awaiting-approval") {
-      fire("attention", "RunJunction needs your approval", "Approve a tool to continue");
+      fire("attention", "Fork ADE needs your approval", "Approve a tool to continue");
     } else if (status === "error") {
-      fire("error", "RunJunction run failed", error ?? undefined);
+      fire("error", "Fork ADE run failed", error ?? undefined);
     } else if (status === "idle" && isBusy(was)) {
-      fire("finished", "RunJunction finished", "Your task is ready");
+      fire("finished", "Fork ADE finished", "Your task is ready");
     }
   }, [status, error]);
 

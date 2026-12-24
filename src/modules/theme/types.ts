@@ -66,5 +66,5 @@ export type Theme = {
   };
 };
 
-export const DEFAULT_THEME_ID = "runjunction-default";
+export const DEFAULT_THEME_ID = "fork-ade-default";
 export const OMARCHY_THEME_ID = "omarchy";

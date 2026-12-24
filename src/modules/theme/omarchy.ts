@@ -59,8 +59,8 @@ export type OmarchyThemeSnapshot = {
   chrome: OmarchyChrome;
 };
 
-const OMARCHY_CHANGED_EVENT = "runjunction://omarchy-theme-changed";
-const FAST_PATH_OMARCHY_KEY = "runjunction-omarchy-theme-shadow";
+const OMARCHY_CHANGED_EVENT = "fork-ade://omarchy-theme-changed";
+const FAST_PATH_OMARCHY_KEY = "fork-ade-omarchy-theme-shadow";
 
 export const DEFAULT_OMARCHY_CHROME: OmarchyChrome = {
   radius: 0,

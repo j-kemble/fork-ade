@@ -83,7 +83,7 @@ function BackgroundImage({ fastImageId }: { fastImageId: string | null }) {
   return createPortal(
     <div
       aria-hidden
-      className="runjunction-bg-surface"
+      className="fork-ade-bg-surface"
       style={{
         position: "fixed",
         inset: 0,

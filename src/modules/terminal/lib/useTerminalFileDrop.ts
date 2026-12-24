@@ -98,7 +98,7 @@ export function useTerminalFileDrop(): TerminalPathDropTarget {
         else unlisten = fn;
       })
       .catch((err) =>
-        console.error("[runjunction] drag-drop listen failed:", err),
+        console.error("[fork-ade] drag-drop listen failed:", err),
       );
 
     return () => {

@@ -167,7 +167,7 @@
   --editor-font-size: 13px;
 }
 
-html[data-chrome="borderless"] .runjunction-bg-surface {
+html[data-chrome="borderless"] .fork-ade-bg-surface {
   border-radius: var(--window-radius, 12px);
 }
 .zoom-content {
@@ -365,7 +365,7 @@ html *::-webkit-scrollbar {
   --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-@keyframes runjunction-collapsible-down {
+@keyframes fork-ade-collapsible-down {
   from {
     height: 0;
     opacity: 0;
@@ -376,7 +376,7 @@ html *::-webkit-scrollbar {
   }
 }
 
-@keyframes runjunction-collapsible-up {
+@keyframes fork-ade-collapsible-up {
   from {
     height: var(--radix-collapsible-content-height);
     opacity: 1;
@@ -387,20 +387,20 @@ html *::-webkit-scrollbar {
   }
 }
 
-.runjunction-collapsible-content {
+.fork-ade-collapsible-content {
   overflow: hidden;
 }
-.runjunction-collapsible-content[data-state="open"] {
-  animation: runjunction-collapsible-down var(--dur-base) var(--ease-soft);
+.fork-ade-collapsible-content[data-state="open"] {
+  animation: fork-ade-collapsible-down var(--dur-base) var(--ease-soft);
 }
-.runjunction-collapsible-content[data-state="closed"] {
-  animation: runjunction-collapsible-up var(--dur-base) var(--ease-soft);
+.fork-ade-collapsible-content[data-state="closed"] {
+  animation: fork-ade-collapsible-up var(--dur-base) var(--ease-soft);
 }
 
 /* Height auto<->0 reveal without JS measuring: animate the grid track from 0fr
  * to 1fr. The inner child must be the sole grid row with min-height:0. Used by
  * the docked AI input bar and the composer voice-status row. */
-.runjunction-reveal {
+.fork-ade-reveal {
   display: grid;
   grid-template-rows: 0fr;
   transition:
@@ -408,16 +408,16 @@ html *::-webkit-scrollbar {
     opacity var(--dur-base) var(--ease-premium);
   opacity: 0;
 }
-.runjunction-reveal[data-state="open"] {
+.fork-ade-reveal[data-state="open"] {
   grid-template-rows: 1fr;
   opacity: 1;
 }
-.runjunction-reveal > * {
+.fork-ade-reveal > * {
   min-height: 0;
   overflow: hidden;
 }
 
-@keyframes runjunction-panel-in {
+@keyframes fork-ade-panel-in {
   from {
     opacity: 0;
     transform: translateX(-40px);
@@ -427,11 +427,11 @@ html *::-webkit-scrollbar {
     transform: translateX(0);
   }
 }
-.runjunction-panel-in {
-  animation: runjunction-panel-in var(--dur-slow) var(--ease-premium);
+.fork-ade-panel-in {
+  animation: fork-ade-panel-in var(--dur-slow) var(--ease-premium);
 }
 
-@keyframes runjunction-tab-in {
+@keyframes fork-ade-tab-in {
   from {
     opacity: 0;
     transform: scale(0.86);
@@ -441,11 +441,11 @@ html *::-webkit-scrollbar {
     transform: scale(1);
   }
 }
-.runjunction-tab-in {
-  animation: runjunction-tab-in var(--dur-base) var(--ease-premium);
+.fork-ade-tab-in {
+  animation: fork-ade-tab-in var(--dur-base) var(--ease-premium);
 }
 
-@keyframes runjunction-pill-in {
+@keyframes fork-ade-pill-in {
   from {
     opacity: 0;
     transform: translateY(2px) scale(0.96);
@@ -455,13 +455,13 @@ html *::-webkit-scrollbar {
     transform: translateY(0) scale(1);
   }
 }
-.runjunction-pill-in {
-  animation: runjunction-pill-in var(--dur-base) var(--ease-premium);
+.fork-ade-pill-in {
+  animation: fork-ade-pill-in var(--dur-base) var(--ease-premium);
 }
 
 /* Text shimmer loop (replaces motion background-position animation). Driven by
  * --shimmer-duration / --shimmer-spread set inline per instance. */
-@keyframes runjunction-shimmer {
+@keyframes fork-ade-shimmer {
   from {
     background-position: 100% center;
   }
@@ -469,7 +469,7 @@ html *::-webkit-scrollbar {
     background-position: 0% center;
   }
 }
-.runjunction-shimmer {
+.fork-ade-shimmer {
   background-repeat: no-repeat, padding-box;
   background-size:
     250% 100%,
@@ -485,7 +485,7 @@ html *::-webkit-scrollbar {
       var(--color-muted-foreground),
       var(--color-muted-foreground)
     );
-  animation: runjunction-shimmer var(--shimmer-duration, 2s) linear infinite;
+  animation: fork-ade-shimmer var(--shimmer-duration, 2s) linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -494,10 +494,10 @@ html *::-webkit-scrollbar {
     --dur-base: 0.01ms;
     --dur-slow: 0.01ms;
   }
-  .runjunction-reveal {
+  .fork-ade-reveal {
     transition: none;
   }
-  .runjunction-shimmer {
+  .fork-ade-shimmer {
     animation: none;
     background-position: 0% center;
   }
