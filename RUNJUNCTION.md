@@ -37,6 +37,7 @@ A change to a core subsystem (terminal/shell spawn, workspace auth, git, fs, IPC
 - **No emojis** anywhere.
 - **Imports**: always `@/...` on the frontend, never relative across modules.
 - **pnpm only**, never npm/npx/yarn.
+- **Never send anything to upstream** (`crynta/terax-ai`): no PRs, issues, comments or pushes. All changes go to `j-kemble/runjunction`; pass `--repo j-kemble/runjunction` to `gh`. This fork is not associated with Terax and should not cause its maintainers unnecessary work. Testing must never target Terax or its infrastructure.
 
 ## Architecture
 
