@@ -168,7 +168,7 @@
 }
 
 html[data-chrome="borderless"] .runjunction-bg-surface {
-  border-radius: 12px;
+  border-radius: var(--window-radius, 12px);
 }
 .zoom-content {
   zoom: var(--app-zoom);
@@ -187,10 +187,48 @@ html[data-chrome="borderless"] body {
 html[data-chrome="borderless"] #root,
 html[data-chrome="borderless"] #settings-root {
   height: 100%;
-  border-radius: 12px;
+  border-radius: var(--window-radius, 12px);
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--background);
+}
+
+/* Omarchy theme-aware corners, outlines, and flat framed popups. */
+html[data-omarchy-theme="true"] #root,
+html[data-omarchy-theme="true"] #settings-root {
+  border-color: var(--omarchy-outline, var(--border));
+}
+html[data-omarchy-theme="true"] [data-slot="popover-content"],
+html[data-omarchy-theme="true"] [data-slot="dialog-content"],
+html[data-omarchy-theme="true"] [data-slot="alert-dialog-content"],
+html[data-omarchy-theme="true"] [data-slot="dropdown-menu-content"],
+html[data-omarchy-theme="true"] [data-slot="select-content"],
+html[data-omarchy-theme="true"] [data-slot="context-menu-content"] {
+  border-width: var(--omarchy-popup-border-width, 1px);
+  border-color: var(--omarchy-popup-border, var(--border));
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+html[data-omarchy-theme="true"] [data-slot="tooltip-content"] {
+  border: 1px solid var(--omarchy-outline, var(--border));
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+html[data-omarchy-theme="true"] [data-slot="input"],
+html[data-omarchy-theme="true"] [data-slot="select-trigger"],
+html[data-omarchy-theme="true"] [data-slot="textarea"] {
+  border-color: var(--omarchy-outline, var(--input));
+  border-radius: var(--radius);
+}
+html[data-omarchy-theme="true"] [data-slot="input"]:focus-visible,
+html[data-omarchy-theme="true"] [data-slot="select-trigger"]:focus-visible,
+html[data-omarchy-theme="true"] [data-slot="textarea"]:focus-visible {
+  border-color: var(--omarchy-focus-outline, var(--ring));
+}
+html[data-omarchy-theme="true"] .cm-tooltip {
+  border-width: var(--omarchy-popup-border-width, 1px);
+  border-color: var(--omarchy-popup-border, var(--border));
+  box-shadow: none;
 }
 
 /*

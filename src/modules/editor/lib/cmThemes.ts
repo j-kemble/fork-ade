@@ -1,3 +1,5 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import type { OmarchyMode, OmarchyPalette } from "@/modules/theme";
 import type { Extension } from "@codemirror/state";
 import { tags as t } from "@lezer/highlight";
 import { createTheme } from "@uiw/codemirror-themes";
@@ -415,3 +417,33 @@ export const rosePineDawn = build({
   link: "#907aa9",
   invalid: "#b4637a",
 });
+
+export function buildOmarchyEditorTheme(
+  p: OmarchyPalette,
+  mode: OmarchyMode,
+): Extension {
+  return build({
+    mode,
+    bg: p.background,
+    fg: p.foreground,
+    caret: p.cursor,
+    selection: p.selection,
+    lineHighlight: p.lighterBackground,
+    gutterFg: p.darkForeground,
+    comment: p.darkForeground,
+    keyword: p.magenta,
+    string: p.green,
+    number: p.orange,
+    constant: p.brightYellow,
+    func: p.blue,
+    variable: p.foreground,
+    property: p.cyan,
+    type: p.yellow,
+    operator: p.cyan,
+    tag: p.red,
+    attr: p.yellow,
+    heading: p.accent,
+    link: p.cyan,
+    invalid: p.red,
+  });
+}

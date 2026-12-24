@@ -123,6 +123,7 @@ export const EDITOR_THEME_LABELS: Record<EditorThemeId, string> = {
 export type Preferences = {
   theme: ThemePref;
   themeId: string;
+  storedThemeId: string | null;
   backgroundKind: BackgroundKind;
   backgroundImageId: string | null;
   backgroundOpacity: number;
@@ -301,6 +302,7 @@ export const TERMINAL_SCROLLBACK_PRESETS = [
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: "system",
   themeId: DEFAULT_THEME_ID,
+  storedThemeId: null,
   backgroundKind: "none",
   backgroundImageId: null,
   backgroundOpacity: 0.5,
@@ -364,16 +366,102 @@ export const DEFAULT_PREFERENCES: Preferences = {
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 
-// LazyStore.onChange only fires within the writing process. The settings
-// page lives in a separate webview, so writes there never reach the main
-// window's subscribers. Mirror every setter through a Tauri event so any
-// window can listen.
 const PREFS_CHANGED_EVENT = "runjunction://prefs-changed";
 
-async function writePref<T>(key: string, value: T): Promise<void> {
-  await store.set(key, value);
-  await store.save();
-  await emit(PREFS_CHANGED_EVENT, { key, value });
+type PrefsChange = { key: string; value: unknown; source: string; seq?: number };
+
+type PendingWrite = {
+  value: unknown;
+  seq: number;
+  waiters: { resolve: () => void; reject: (err: unknown) => void }[];
+};
+
+const WINDOW_SOURCE = crypto.randomUUID();
+const localListeners = new Set<(key: string, value: unknown) => void>();
+const localWriteSeq = new Map<string, number>();
+const remoteInterleavedKeys = new Set<string>();
+
+const queuedWrites = new Map<string, PendingWrite>();
+let flushing: Promise<void> | null = null;
+
+// The writing window updates synchronously so controls never wait on IPC,
+// while cross-window broadcast waits for store.save() so peers only adopt
+// durable values.
+function writePref<T>(key: string, value: T): Promise<void> {
+  const seq = (localWriteSeq.get(key) ?? 0) + 1;
+  localWriteSeq.set(key, seq);
+  remoteInterleavedKeys.delete(key);
+  for (const listener of localListeners) listener(key, value);
+
+  return new Promise<void>((resolve, reject) => {
+    const existing = queuedWrites.get(key);
+    if (existing) {
+      existing.value = value;
+      existing.seq = seq;
+      existing.waiters.push({ resolve, reject });
+    } else {
+      queuedWrites.set(key, { value, seq, waiters: [{ resolve, reject }] });
+    }
+    flushing ??= flushWrites();
+  });
+}
+
+// One flush loop in flight with latest-value coalescing per key. Each key
+// isolates its own store.set() failure so unrelated queued keys still drain,
+// and store.save() runs before cross-window emit so peers see durable values.
+async function flushWrites(): Promise<void> {
+  try {
+    while (queuedWrites.size > 0) {
+      const batch = Array.from(queuedWrites.entries());
+      queuedWrites.clear();
+
+      const succeeded: { key: string; entry: PendingWrite }[] = [];
+      for (const [key, entry] of batch) {
+        try {
+          await store.set(key, entry.value);
+          succeeded.push({ key, entry });
+        } catch (err) {
+          for (const w of entry.waiters) w.reject(err);
+        }
+      }
+
+      if (succeeded.length === 0) continue;
+
+      try {
+        await store.save();
+      } catch (err) {
+        for (const { entry } of succeeded) {
+          for (const w of entry.waiters) w.reject(err);
+        }
+        continue;
+      }
+
+      for (const { key, entry } of succeeded) {
+        const change: PrefsChange = {
+          key,
+          value: entry.value,
+          source: WINDOW_SOURCE,
+          seq: entry.seq,
+        };
+        try {
+          await emit(PREFS_CHANGED_EVENT, change);
+          for (const w of entry.waiters) w.resolve();
+        } catch (err) {
+          for (const w of entry.waiters) w.reject(err);
+        }
+      }
+    }
+  } finally {
+    // Cleared in the same tick as the size check, so no write slips between.
+    flushing = null;
+  }
+}
+
+/** Wait for any queued preference writes in this webview to finish draining. */
+export async function flushPendingPreferences(): Promise<void> {
+  while (flushing) {
+    await flushing.catch(() => undefined);
+  }
 }
 
 function isPersistedModelId(value: string): boolean {
@@ -384,7 +472,17 @@ function isPersistedModelId(value: string): boolean {
   );
 }
 
-export async function loadPreferences(): Promise<Preferences> {
+let pendingLoad: Promise<Preferences> | null = null;
+
+/** Concurrent callers (theme provider, preferences store) share one read. */
+export function loadPreferences(): Promise<Preferences> {
+  pendingLoad ??= readPreferences().finally(() => {
+    pendingLoad = null;
+  });
+  return pendingLoad;
+}
+
+async function readPreferences(): Promise<Preferences> {
   // Single IPC roundtrip — fetching keys individually fans out to one
   // `plugin:store|get` per setting and is the dominant boot cost.
   const entries = await store.entries();
@@ -396,9 +494,11 @@ export async function loadPreferences(): Promise<Preferences> {
   const storedOpenrouterSupportsTools = get<unknown>(
     KEY_OPENROUTER_MODEL_SUPPORTS_TOOLS,
   );
+  const storedThemeId = get<string>(KEY_THEME_ID) ?? null;
   return {
     theme: get<ThemePref>(KEY_THEME) ?? DEFAULT_PREFERENCES.theme,
-    themeId: get<string>(KEY_THEME_ID) ?? DEFAULT_PREFERENCES.themeId,
+    themeId: storedThemeId ?? DEFAULT_PREFERENCES.themeId,
+    storedThemeId,
     backgroundKind:
       get<BackgroundKind>(KEY_BG_KIND) ?? DEFAULT_PREFERENCES.backgroundKind,
     backgroundImageId:
@@ -584,6 +684,7 @@ export async function setLspActivation(
   id: string,
   value: LspActivation | null,
 ): Promise<void> {
+  await flushing;
   const current =
     ((await store.get(KEY_LSP_ACTIVATION)) as Record<string, LspActivation>) ??
     {};
@@ -1006,22 +1107,27 @@ export async function onPreferencesChange(
     [KEY_LSP_ACTIVATION]: "lspActivation",
     [KEY_LSP_CUSTOM_SERVERS]: "lspCustomServers",
   };
-  // Same-process writes still fire onChange immediately; cross-window writes
-  // arrive via the Tauri event emitted by writePref().
-  const unsubLocal = await store.onChange<unknown>((key, value) => {
+  const notify = (key: string, value: unknown) => {
     const mapped = map[key];
     if (mapped) cb(mapped, value);
+  };
+  localListeners.add(notify);
+  const unlisten = await listen<PrefsChange>(PREFS_CHANGED_EVENT, (e) => {
+    const { key, value, source, seq } = e.payload;
+    if (source !== WINDOW_SOURCE) {
+      if (localWriteSeq.has(key)) remoteInterleavedKeys.add(key);
+      notify(key, value);
+      return;
+    }
+    // Reconcile if a remote window's event overwrote our optimistic value
+    // before our latest committed write echoed back.
+    if (seq !== undefined && seq === localWriteSeq.get(key) && remoteInterleavedKeys.delete(key)) {
+      notify(key, value);
+    }
   });
-  const unsubEvent = await listen<{ key: string; value: unknown }>(
-    PREFS_CHANGED_EVENT,
-    (e) => {
-      const mapped = map[e.payload.key];
-      if (mapped) cb(mapped, e.payload.value);
-    },
-  );
   return () => {
-    unsubLocal();
-    unsubEvent();
+    localListeners.delete(notify);
+    unlisten();
   };
 }
 

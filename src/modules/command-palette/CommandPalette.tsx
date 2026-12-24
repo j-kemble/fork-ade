@@ -17,7 +17,7 @@ import {
   type KeyBinding,
   type ShortcutId,
 } from "@/modules/shortcuts";
-import { listBuiltinThemes, useTheme } from "@/modules/theme";
+import { useTheme } from "@/modules/theme";
 import {
   AlertCircleIcon,
   ArrowTurnBackwardIcon,
@@ -64,7 +64,15 @@ export function CommandPalette({
   const [value, setValue] = useState("");
   const [page, setPage] = useState<"root" | "themes">("root");
   const userShortcuts = usePreferencesStore((s) => s.shortcuts);
-  const { themeId, customThemes, setThemeId, previewThemeId } = useTheme();
+  const {
+    themeId,
+    builtinThemes,
+    customThemes,
+    omarchyAvailable,
+    setThemeId,
+    previewThemeId,
+    retainOmarchyWatch,
+  } = useTheme();
 
   const parsed = parseQuery(query);
   const inThemes = page === "themes";
@@ -87,9 +95,14 @@ export function CommandPalette({
     return rankCommands(commandItems, parsed.term, mru);
   }, [commandItems, parsed.term, parsed.mode, inThemes, mru]);
 
+  useEffect(() => {
+    if (!open || !inThemes || !omarchyAvailable) return;
+    return retainOmarchyWatch();
+  }, [open, inThemes, omarchyAvailable, retainOmarchyWatch]);
+
   const themes = useMemo(() => {
     if (!inThemes) return [];
-    const all = [...listBuiltinThemes(), ...customThemes];
+    const all = [...builtinThemes, ...customThemes];
     const q = themeFilter.toLowerCase();
     if (!q) return all;
     return all
@@ -97,7 +110,7 @@ export function CommandPalette({
       .filter((x) => x.s !== null)
       .sort((a, b) => (b.s ?? 0) - (a.s ?? 0))
       .map((x) => x.t);
-  }, [inThemes, themeFilter, customThemes]);
+  }, [inThemes, themeFilter, builtinThemes, customThemes]);
 
   const resetPalette = useCallback(() => {
     setQuery("");

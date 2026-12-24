@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { describe, expect, it } from "vitest";
 import { validateTheme } from "./validateTheme";
 
@@ -22,6 +23,13 @@ describe("validateTheme", () => {
     expect(validateTheme(baseTheme({ id: "Foo" })).ok).toBe(false);
     expect(validateTheme(baseTheme({ id: "a" })).ok).toBe(false);
     expect(validateTheme(baseTheme({ id: "has space" })).ok).toBe(false);
+  });
+
+  it("rejects the reserved omarchy theme id", () => {
+    expect(validateTheme(baseTheme({ id: "omarchy" }))).toEqual({
+      ok: false,
+      error: 'id "omarchy" is reserved for the built-in Omarchy theme',
+    });
   });
 
   it("requires a non-empty name and trims it", () => {

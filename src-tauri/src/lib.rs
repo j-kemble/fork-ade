@@ -1,12 +1,12 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 pub mod modules;
 
-use modules::{agent, control, fs, git, history, lsp, net, pty, secrets, shell, workspace};
+use modules::{agent, control, fs, git, history, lsp, net, omarchy, pty, secrets, shell, workspace};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[cfg(target_os = "macos")]
-use tauri::{PhysicalPosition, WindowEvent};
+use tauri::PhysicalPosition;
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 
 /// Drained on first read so HMR / re-mounts can't replay the launch dir.
@@ -127,8 +127,18 @@ async fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Res
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let builder = builder.decorations(false).transparent(true);
 
-    #[cfg_attr(windows, allow(unused_variables))]
     let window = builder.build().map_err(|e| e.to_string())?;
+
+    {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                if let Some(state) = handle.try_state::<omarchy::OmarchyWatchState>() {
+                    state.release_window("settings");
+                }
+            }
+        });
+    }
 
     // Some Linux compositors (GNOME/Mutter with CSD-by-default) ignore the
     // builder-time decorations flag — re-assert it after realize.
@@ -232,6 +242,7 @@ pub fn run() {
         .manage(fs::watch::FsWatchState::default())
         .manage(history::HistoryState::default())
         .manage(lsp::LspState::default())
+        .manage(omarchy::OmarchyWatchState::default())
         .manage(fs::grep::ContentSearchState::default())
         .manage({
             let registry = workspace::WorkspaceRegistry::default();
@@ -327,6 +338,9 @@ pub fn run() {
             history::history_commands,
             history::history_record,
             history::history_list,
+            omarchy::omarchy_theme_snapshot,
+            omarchy::omarchy_theme_watch_start,
+            omarchy::omarchy_theme_watch_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -339,6 +353,9 @@ pub fn run() {
                         state.kill_all();
                     }
                     if let Some(state) = app.try_state::<control::ControlState>() {
+                        state.shutdown();
+                    }
+                    if let Some(state) = app.try_state::<omarchy::OmarchyWatchState>() {
                         state.shutdown();
                     }
                 }

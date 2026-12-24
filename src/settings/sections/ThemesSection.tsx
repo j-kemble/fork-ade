@@ -33,18 +33,24 @@ import {
   saveCustomTheme,
 } from "@/modules/theme/customThemes";
 import { deleteThemeFile, emitThemeEdit } from "@/modules/theme/themeFiles";
-import { listBuiltinThemes } from "@/modules/theme/themes";
-import { DEFAULT_THEME_ID } from "@/modules/theme/types";
 import { validateTheme } from "@/modules/theme/validateTheme";
 import { Edit02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
 export function ThemesSection() {
-  const { themeId, setThemeId, resolvedMode, customThemes } = useTheme();
-  const builtinThemes = listBuiltinThemes();
+  const {
+    themeId,
+    defaultThemeId,
+    setThemeId,
+    resolvedMode,
+    builtinThemes,
+    customThemes,
+    omarchyAvailable,
+    retainOmarchyWatch,
+  } = useTheme();
   const themes = useMemo(
     () => [...builtinThemes, ...customThemes],
     [builtinThemes, customThemes],
@@ -54,17 +60,42 @@ export function ThemesSection() {
     [customThemes],
   );
 
+  const [windowVisible, setWindowVisible] = useState(
+    () => typeof document === "undefined" || !document.hidden,
+  );
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    const syncVisibility = () => setWindowVisible(!document.hidden);
+    const onFocus = () => setWindowVisible(true);
+    document.addEventListener("visibilitychange", syncVisibility);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!omarchyAvailable || !windowVisible) return;
+    return retainOmarchyWatch();
+  }, [omarchyAvailable, windowVisible, retainOmarchyWatch]);
+
   const [importError, setImportError] = useState<string | null>(null);
   const [bgError, setBgError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bgInputRef = useRef<HTMLInputElement | null>(null);
 
   const onCreateTheme = () => {
+    setWindowVisible(false);
     void emitThemeEdit({ action: "create" });
     void getCurrentWindow().hide();
   };
 
   const onEditTheme = (id: string) => {
+    setWindowVisible(false);
     void emitThemeEdit({ action: "edit", id });
     void getCurrentWindow().hide();
   };
@@ -101,7 +132,7 @@ export function ThemesSection() {
   const onPickThemeFile = () => fileInputRef.current?.click();
 
   const onRemoveCustomTheme = async (id: string) => {
-    if (themeId === id) setThemeId(DEFAULT_THEME_ID);
+    if (themeId === id) setThemeId(defaultThemeId);
     await deleteCustomTheme(id);
     void deleteThemeFile(id);
   };

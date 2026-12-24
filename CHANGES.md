@@ -14,6 +14,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
   release workflows and the auto-updater, all of which pointed at the upstream project.
 - Adapted the CodeRabbit review config for RunJunction: manual reviews only, with a check against targeting upstream.
+- Added an Omarchy-only live-aware default theme (colors, light/dark mode, Hyprland corner rounding and borders, terminal palette, and Auto editor syntax) and optimized Settings startup and theme-switching responsiveness.
 
 Every file listed below as modified was changed by j-kemble. Files that support comments also
 carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
@@ -109,17 +110,26 @@ symlinks), so this list is their notice:
 - `public/logo-light.png`
 - `public/logo-light.svg`
 - `public/logo-system.svg`
+- `src-tauri/src/modules/omarchy/hyprland.rs`
+- `src-tauri/src/modules/omarchy/mod.rs`
+- `src-tauri/src/modules/omarchy/palette.rs`
 - `src/components/AppLogo.tsx`
 - `src/components/VirtualizedList.tsx`
 - `src/modules/ai/lib/openrouterModels.test.ts`
 - `src/modules/ai/lib/openrouterModels.ts`
+- `src/modules/settings/prefsSync.test.ts`
+- `src/modules/theme/omarchy.test.ts`
+- `src/modules/theme/omarchy.ts`
+- `src/modules/theme/omarchyWatch.test.ts`
 - `src/modules/theme/themes/runjunction-default.ts`
+- `src/styles/terminalTheme.test.ts`
 
 ## Modified
 
 - `.coderabbit.yaml`
 - `.github/ISSUE_TEMPLATE/bug_report.yml`
 - `.github/ISSUE_TEMPLATE/feature_request.yml`
+- `.github/workflows/ci.yml`
 - `AGENTS.md`
 - `CLAUDE.md`
 - `README.md`
@@ -213,6 +223,7 @@ symlinks), so this list is their notice:
 - `src-tauri/src/modules/lsp/mod.rs`
 - `src-tauri/src/modules/lsp/rss.rs`
 - `src-tauri/src/modules/lsp/session.rs`
+- `src-tauri/src/modules/mod.rs`
 - `src-tauri/src/modules/net.rs`
 - `src-tauri/src/modules/pty/agent_detect.rs`
 - `src-tauri/src/modules/pty/da_filter.rs`
@@ -240,6 +251,7 @@ symlinks), so this list is their notice:
 - `src/app/App.tsx`
 - `src/app/components/CloseDialogs.tsx`
 - `src/app/components/WorkspaceInputBar.tsx`
+- `src/components/WindowControls.tsx`
 - `src/components/ai-elements/shimmer.tsx`
 - `src/components/ai-elements/tool.tsx`
 - `src/lib/external-link.ts`
@@ -278,8 +290,11 @@ symlinks), so this list is their notice:
 - `src/modules/command-palette/CommandPalette.tsx`
 - `src/modules/command-palette/lib/mru.ts`
 - `src/modules/control/useControlBridge.ts`
+- `src/modules/editor/lib/chromeTheme.ts`
+- `src/modules/editor/lib/cmThemes.ts`
 - `src/modules/editor/lib/languageDefinitions.ts`
 - `src/modules/editor/lib/markdownExtras.ts`
+- `src/modules/editor/lib/useEditorThemeExt.ts`
 - `src/modules/explorer/lib/useExplorerFileDrop.ts`
 - `src/modules/lsp/components/LspStatusPill.tsx`
 - `src/modules/lsp/lib/client.ts`
@@ -304,20 +319,27 @@ symlinks), so this list is their notice:
 - `src/modules/terminal/lib/useTerminalSession.ts`
 - `src/modules/theme/SurfaceLayer.tsx`
 - `src/modules/theme/ThemeProvider.tsx`
+- `src/modules/theme/applyTheme.ts`
 - `src/modules/theme/bgImageStore.ts`
 - `src/modules/theme/customThemes.ts`
+- `src/modules/theme/index.ts`
 - `src/modules/theme/themeFiles.ts`
 - `src/modules/theme/themes/index.ts`
 - `src/modules/theme/types.ts`
 - `src/modules/theme/useThemeFileEditing.ts`
+- `src/modules/theme/validateTheme.test.ts`
+- `src/modules/theme/validateTheme.ts`
 - `src/settings/SettingsApp.tsx`
 - `src/settings/components/LspInstallDialog.tsx`
+- `src/settings/main.tsx`
 - `src/settings/sections/AboutSection.tsx`
 - `src/settings/sections/AgentsSection.tsx`
 - `src/settings/sections/GeneralSection.tsx`
 - `src/settings/sections/ModelsSection.tsx`
 - `src/settings/sections/ThemesSection.tsx`
 - `src/styles/globals.css`
+- `src/styles/terminalTheme.ts`
+- `vite.config.ts`
 
 ## Renamed
 
