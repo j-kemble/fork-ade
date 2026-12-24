@@ -7,8 +7,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const BASE = "bd577d84fbfe80171bd328e0375d71659df00b85";
-// Formats that hold no comments. Their entry in CHANGES.md is their notice.
-const NO_COMMENTS = /(\.(json|png|ico|icns|jpg|mp3|woff2?)|Cargo\.lock)$/;
+// Formats that hold no comments, or lose them when regenerated. Their entry in
+// CHANGES.md is their notice.
+const NO_COMMENTS =
+  /(\.(json|png|ico|icns|jpg|mp3|woff2?)|Cargo\.lock|pnpm-lock\.yaml)$/;
 const HEADER = "Modified by j-kemble";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
