@@ -623,9 +623,9 @@ listed in this file.
 - remark-rehype 11.1.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - remark-stringify 11.0.0, MIT. Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
 - remend 1.5.2, Apache-2.0. Copyright 2023 Vercel, Inc.
-- rolldown 1.2.3, MIT. Copyright (c) 2024-present VoidZero Inc. & Contributors
+- rolldown 1.5.1, MIT. Copyright (c) 2024-present VoidZero Inc. & Contributors
 - scheduler 0.28.0, MIT. Copyright (c) Meta Platforms, Inc. and affiliates.
-- shadcn 4.16.1, MIT. Copyright (c) 2023 shadcn
+- shadcn 4.24.1, MIT. Copyright (c) 2023 shadcn
 - sonner 2.0.8, MIT. Copyright (c) 2023 Emil Kowalski
 - space-separated-tokens 2.0.2, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - streamdown 2.8.3, Apache-2.0. Copyright 2023 Vercel, Inc.
@@ -634,12 +634,12 @@ listed in this file.
 - style-to-object 2.0.2, MIT. Copyright (c) 2017 Menglin "Mark" Xu <mark@remarkablemark.org>
 - swr 2.4.1, MIT. Copyright (c) 2023 Vercel, Inc.
 - tailwind-merge 3.7.3, MIT. Copyright (c) 2021 Dany Castillo
-- tailwindcss 4.3.3, MIT. Copyright (c) Tailwind Labs, Inc.
+- tailwindcss 4.3.5, MIT. Copyright (c) Tailwind Labs, Inc.
 - throttleit 2.1.0, MIT. Copyright (c) TJ Holowaychuk <tj@tjholowaychuk.com>; Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 - trim-lines 3.0.1, MIT. Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>
 - trough 2.2.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - tslib 2.9.1, 0BSD. Copyright (c) Microsoft Corporation.
-- tw-animate-css 1.4.0, MIT. Copyright (c) 2025 Wombosvideo
+- tw-animate-css 1.5.0, MIT. Copyright (c) 2025 Wombosvideo
 - unified 11.0.5, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - unist-util-is 6.0.1, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - unist-util-position 5.0.0, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
@@ -653,7 +653,7 @@ listed in this file.
 - vfile 6.0.3, MIT. Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
 - vfile-location 5.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - vfile-message 4.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
-- vite 8.2.0, MIT. Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
+- vite 8.4.5, MIT. Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
 - vscode-jsonrpc 10.0.2, MIT. Copyright (c) Microsoft Corporation
 - vscode-languageserver-protocol 3.18.7, MIT. Copyright (c) Microsoft Corporation
 - vscode-languageserver-types 3.18.6, MIT. Copyright (c) Microsoft Corporation
@@ -760,7 +760,6 @@ listed in this file.
 - foreign-types 0.5.0, MIT/Apache-2.0. Copyright (c) 2017 The foreign-types Developers
 - foreign-types-shared 0.3.1, MIT/Apache-2.0. Copyright (c) 2017 The foreign-types Developers
 - form_urlencoded 1.2.2, MIT OR Apache-2.0. Copyright (c) 2013-2016 The rust-url developers
-- fsevent-sys 4.1.0, MIT. Copyright (c) 2015 Pierre Baillet
 - futures-channel 0.3.32, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - futures-core 0.3.34, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - futures-executor 0.3.32, MIT OR Apache-2.0. Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
@@ -821,8 +820,8 @@ listed in this file.
 - indexmap 1.9.3, Apache-2.0 OR MIT. Copyright (c) 2016--2017
 - indexmap 2.14.0, Apache-2.0 OR MIT. Copyright (c) 2016--2017
 - infer 0.22.0, MIT. Copyright (c) 2019 Bojan
-- inotify 0.11.1, ISC. Copyright (c) Hanno Braun and contributors
-- inotify-sys 0.1.5, ISC. Copyright (c) Hanno Braun and contributors
+- inotify 0.11.5, ISC. Copyright (c) Hanno Braun and contributors
+- inotify-sys 0.1.8, ISC. Copyright (c) Hanno Braun and contributors
 - ipnet 2.12.0, MIT OR Apache-2.0. Copyright 2017 Juniper Networks, Inc.
 - iri-string 0.7.12, MIT OR Apache-2.0. Copyright 2019-2024 YOSHIOKA Takuma
 - is-docker 0.2.0, MIT. Copyright (c) 2023 Sean Larkin
@@ -859,9 +858,9 @@ listed in this file.
 - nix 0.28.0, MIT. Copyright (c) 2015 Carl Lerche + nix-rust Authors
 - nix 0.30.1, MIT. Copyright (c) 2015 Carl Lerche + nix-rust Authors
 - nom 8.0.0, MIT. Copyright (c) 2014-2019 Geoffroy Couprie
-- notify 8.2.0, CC0-1.0. Authors: Félix Saparelli <me@passcod.name>, Daniel Faust <hessijames@gmail.com>, Aron Heinecke <Ox0p54r36@t-online.de>
+- notify 9.0.1, CC0-1.0. Authors: Félix Saparelli <me@passcod.name>, Daniel Faust <hessijames@gmail.com>, Aron Heinecke <Ox0p54r36@t-online.de>
 - notify-rust 4.18.2, MIT OR Apache-2.0. Copyright (c) 2017 Hendrik Sollich
-- notify-types 2.1.0, MIT OR Apache-2.0. Copyright 2023 Notify Contributors; Copyright (c) 2023 Notify Contributors
+- notify-types 2.3.1, MIT OR Apache-2.0. Copyright 2023 Notify Contributors; Copyright (c) 2023 Notify Contributors
 - nucleo-matcher 0.3.1, MPL-2.0. Authors: Pascal Kuthe <pascalkuthe@pm.me>
 - num-conv 0.2.1, MIT OR Apache-2.0. Copyright (c) Jacob Pratt
 - num-traits 0.2.19, MIT OR Apache-2.0. Copyright (c) 2014 The Rust Project Developers
@@ -870,6 +869,7 @@ listed in this file.
 - objc2-app-kit 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-core-foundation 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-core-graphics 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
+- objc2-core-services 0.3.2, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-encode 4.1.0, MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-exception-helper 0.1.1, Zlib OR Apache-2.0 OR MIT (package ships no license file). Copyright 2026 Mads Marquart
 - objc2-foundation 0.3.2, MIT (package ships no license file). Copyright 2026 Mads Marquart
@@ -1046,6 +1046,7 @@ listed in this file.
 - windows-registry 0.6.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-result 0.4.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-strings 0.5.1, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
+- windows-sys 0.101.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-sys 0.52.0, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-sys 0.60.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
 - windows-sys 0.61.2, MIT OR Apache-2.0. Copyright (c) Microsoft Corporation.
@@ -1066,6 +1067,7 @@ listed in this file.
 - x11-dl 2.21.0, MIT. Authors: daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>
 - x11rb 0.13.2, MIT OR Apache-2.0. Copyright 2019 x11rb Contributers
 - x11rb-protocol 0.13.2, MIT OR Apache-2.0. Copyright 2019 x11rb Contributers
+- xxhash-rust 0.8.21, BSL-1.0. Authors: Douman <douman@gmx.se>
 - yoke 0.8.2, Unicode-3.0. Copyright © 2020-2024 Unicode, Inc.
 - zbus 5.14.0, MIT. Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zbus_names 4.3.1, MIT. Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -1530,7 +1532,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ````
 
-### Applies to: @types/debug 4.1.13, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/react 19.3.4, @types/react-dom 19.3.0, @types/unist 2.0.11, @types/unist 3.0.3, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_x86_64_msvc 0.53.1
+### Applies to: @types/debug 4.1.13, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/react 19.3.4, @types/react-dom 19.3.0, @types/unist 2.0.11, @types/unist 3.0.3, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_x86_64_msvc 0.53.1
 
 ````text
 MIT License
@@ -3626,7 +3628,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ````
 
-### Applies to: inotify 0.11.1, inotify-sys 0.1.5
+### Applies to: inotify 0.11.5, inotify-sys 0.1.8
 
 ````text
 Copyright (c) Hanno Braun and contributors
@@ -4241,7 +4243,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### Applies to: notify 8.2.0
+### Applies to: notify 9.0.1
 
 ````text
 Creative Commons CC0 1.0 Universal
@@ -5243,7 +5245,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
-### Applies to: rolldown 1.2.3
+### Applies to: rolldown 1.5.1
 
 ````text
 MIT License
@@ -5331,7 +5333,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ````
 
-### Applies to: ryu 1.0.23
+### Applies to: ryu 1.0.23, xxhash-rust 0.8.21
 
 ````text
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -5621,7 +5623,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ````
 
-### Applies to: vite 8.2.0
+### Applies to: vite 8.4.5
 
 ````text
 # Vite core license
