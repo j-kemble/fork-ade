@@ -1,4 +1,11 @@
-import type { Theme, ThemeColors, ThemeVariant, TerminalPalette } from "./types";
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import {
+  OMARCHY_THEME_ID,
+  type TerminalPalette,
+  type Theme,
+  type ThemeColors,
+  type ThemeVariant,
+} from "./types";
 
 export type ValidationResult =
   | { ok: true; theme: Theme }
@@ -133,6 +140,12 @@ export function validateTheme(raw: unknown): ValidationResult {
   if (!isObj(raw)) return { ok: false, error: "Theme must be a JSON object" };
   if (!isStr(raw.id) || !ID_RE.test(raw.id)) {
     return { ok: false, error: "id must be a kebab-case string (a-z, 0-9, -)" };
+  }
+  if (raw.id === OMARCHY_THEME_ID) {
+    return {
+      ok: false,
+      error: `id "${OMARCHY_THEME_ID}" is reserved for the built-in Omarchy theme`,
+    };
   }
   if (!isStr(raw.name) || raw.name.trim().length === 0) {
     return { ok: false, error: "name must be a non-empty string" };

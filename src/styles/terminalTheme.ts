@@ -1,5 +1,11 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { readTerminalTokens } from "@/styles/tokens";
 import type { ITheme } from "@xterm/xterm";
+
+export function sameTerminalTheme(a: ITheme | undefined, b: ITheme): boolean {
+  const keys = Object.keys(b) as (keyof ITheme)[];
+  return a !== undefined && keys.every((k) => a[k] === b[k]);
+}
 
 export function buildTerminalTheme(): ITheme {
   const t = readTerminalTokens();

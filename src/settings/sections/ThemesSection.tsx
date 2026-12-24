@@ -33,18 +33,24 @@ import {
   saveCustomTheme,
 } from "@/modules/theme/customThemes";
 import { deleteThemeFile, emitThemeEdit } from "@/modules/theme/themeFiles";
-import { listBuiltinThemes } from "@/modules/theme/themes";
-import { DEFAULT_THEME_ID } from "@/modules/theme/types";
 import { validateTheme } from "@/modules/theme/validateTheme";
 import { Edit02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
 export function ThemesSection() {
-  const { themeId, setThemeId, resolvedMode, customThemes } = useTheme();
-  const builtinThemes = listBuiltinThemes();
+  const {
+    themeId,
+    defaultThemeId,
+    setThemeId,
+    resolvedMode,
+    builtinThemes,
+    customThemes,
+    omarchyAvailable,
+    retainOmarchyWatch,
+  } = useTheme();
   const themes = useMemo(
     () => [...builtinThemes, ...customThemes],
     [builtinThemes, customThemes],
@@ -53,6 +59,11 @@ export function ThemesSection() {
     () => new Set(customThemes.map((t) => t.id)),
     [customThemes],
   );
+
+  useEffect(() => {
+    if (!omarchyAvailable) return;
+    return retainOmarchyWatch();
+  }, [omarchyAvailable, retainOmarchyWatch]);
 
   const [importError, setImportError] = useState<string | null>(null);
   const [bgError, setBgError] = useState<string | null>(null);
@@ -101,7 +112,7 @@ export function ThemesSection() {
   const onPickThemeFile = () => fileInputRef.current?.click();
 
   const onRemoveCustomTheme = async (id: string) => {
-    if (themeId === id) setThemeId(DEFAULT_THEME_ID);
+    if (themeId === id) setThemeId(defaultThemeId);
     await deleteCustomTheme(id);
     void deleteThemeFile(id);
   };

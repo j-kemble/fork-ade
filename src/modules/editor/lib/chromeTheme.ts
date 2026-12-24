@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { detectMonoFontFamily } from "@/lib/fonts";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -142,7 +143,7 @@ const chrome = EditorView.theme({
     backgroundColor: "color-mix(in srgb, var(--popover) 94%, transparent)",
     color: "var(--popover-foreground)",
     border: "1px solid var(--border)",
-    borderRadius: "8px",
+    borderRadius: "min(8px, var(--radius))",
     boxShadow:
       "0 8px 24px color-mix(in srgb, black 18%, transparent), 0 2px 6px color-mix(in srgb, black 10%, transparent)",
     backdropFilter: "blur(12px)",
@@ -171,7 +172,7 @@ const chrome = EditorView.theme({
       fontFamily: detectMonoFontFamily(),
       fontSize: "11px",
       backgroundColor: "color-mix(in srgb, var(--muted) 70%, transparent)",
-      borderRadius: "4px",
+      borderRadius: "min(4px, var(--radius))",
       padding: "1px 4px",
     },
     "& pre": {
@@ -179,7 +180,7 @@ const chrome = EditorView.theme({
       fontSize: "11px",
       backgroundColor: "color-mix(in srgb, var(--muted) 70%, transparent)",
       border: "1px solid color-mix(in srgb, var(--border) 60%, transparent)",
-      borderRadius: "6px",
+      borderRadius: "min(6px, var(--radius))",
       padding: "6px 8px",
       margin: "6px 0",
       overflowX: "auto",
@@ -205,7 +206,7 @@ const chrome = EditorView.theme({
       alignItems: "center",
       gap: "6px",
       padding: "3px 6px",
-      borderRadius: "5px",
+      borderRadius: "min(5px, var(--radius))",
       lineHeight: "1.4",
     },
     "& > ul > li[aria-selected]": {
@@ -295,7 +296,7 @@ const chrome = EditorView.theme({
     backgroundColor: "color-mix(in srgb, var(--muted) 50%, transparent)",
     color: "var(--foreground)",
     border: "1px solid var(--border)",
-    borderRadius: "6px",
+    borderRadius: "min(6px, var(--radius))",
     padding: "3px 8px",
     outline: "none",
     "&:focus": {
@@ -308,7 +309,7 @@ const chrome = EditorView.theme({
     backgroundColor: "color-mix(in srgb, var(--muted) 60%, transparent)",
     color: "var(--foreground)",
     border: "1px solid var(--border)",
-    borderRadius: "6px",
+    borderRadius: "min(6px, var(--radius))",
     padding: "3px 10px",
     fontSize: "11.5px",
     cursor: "pointer",
@@ -334,7 +335,7 @@ const chrome = EditorView.theme({
     width: "20px",
     height: "20px",
     lineHeight: "1",
-    borderRadius: "5px",
+    borderRadius: "min(5px, var(--radius))",
     border: "none",
     background: "transparent",
     color: "var(--muted-foreground)",
@@ -360,7 +361,7 @@ const chrome = EditorView.theme({
     backgroundColor: "color-mix(in srgb, var(--muted) 50%, transparent)",
     color: "var(--foreground)",
     border: "1px solid var(--border)",
-    borderRadius: "6px",
+    borderRadius: "min(6px, var(--radius))",
     padding: "3px 8px",
     outline: "none",
     "&:focus": {
@@ -392,7 +393,7 @@ const chrome = EditorView.theme({
     },
     "& li": {
       padding: "3px 8px",
-      borderRadius: "5px",
+      borderRadius: "min(5px, var(--radius))",
       cursor: "pointer",
       whiteSpace: "nowrap",
       overflow: "hidden",

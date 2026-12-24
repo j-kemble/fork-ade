@@ -3,7 +3,7 @@ import { openExternalUrl } from "@/lib/external-link";
 import { resolveFontFamily } from "@/lib/fonts";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import type { TerminalCursorStyle } from "@/modules/settings/store";
-import { buildTerminalTheme } from "@/styles/terminalTheme";
+import { buildTerminalTheme, sameTerminalTheme } from "@/styles/terminalTheme";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
@@ -998,6 +998,9 @@ export function applyScrollback(value: number): void {
 export function applyTheme(): void {
   const theme = buildTerminalTheme();
   for (const slot of slots) {
+    // Every mounted pane calls this for the whole pool, and xterm rebuilds its
+    // glyph atlas on each new theme object even when the colors are equal.
+    if (sameTerminalTheme(slot.term.options.theme, theme)) continue;
     slot.term.options.theme = theme;
   }
 }

@@ -123,6 +123,7 @@ export const EDITOR_THEME_LABELS: Record<EditorThemeId, string> = {
 export type Preferences = {
   theme: ThemePref;
   themeId: string;
+  storedThemeId: string | null;
   backgroundKind: BackgroundKind;
   backgroundImageId: string | null;
   backgroundOpacity: number;
@@ -301,6 +302,7 @@ export const TERMINAL_SCROLLBACK_PRESETS = [
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: "system",
   themeId: DEFAULT_THEME_ID,
+  storedThemeId: null,
   backgroundKind: "none",
   backgroundImageId: null,
   backgroundOpacity: 0.5,
@@ -364,16 +366,42 @@ export const DEFAULT_PREFERENCES: Preferences = {
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 
-// LazyStore.onChange only fires within the writing process. The settings
-// page lives in a separate webview, so writes there never reach the main
-// window's subscribers. Mirror every setter through a Tauri event so any
-// window can listen.
 const PREFS_CHANGED_EVENT = "runjunction://prefs-changed";
 
-async function writePref<T>(key: string, value: T): Promise<void> {
-  await store.set(key, value);
-  await store.save();
-  await emit(PREFS_CHANGED_EVENT, { key, value });
+type PrefsChange = { key: string; value: unknown; source: string };
+
+const WINDOW_SOURCE = crypto.randomUUID();
+const localListeners = new Set<(key: string, value: unknown) => void>();
+
+const queuedWrites = new Map<string, unknown>();
+let flushing: Promise<void> | null = null;
+
+// The writing window updates synchronously so controls never wait on IPC, and
+// skips its own echo, which would replay stale values over a fast drag.
+function writePref<T>(key: string, value: T): Promise<void> {
+  for (const listener of localListeners) listener(key, value);
+  queuedWrites.set(key, value);
+  flushing ??= flushWrites();
+  return flushing;
+}
+
+// One write in flight, latest value per key: a slider drag cannot flood IPC or
+// land out of order across Rust worker threads.
+async function flushWrites(): Promise<void> {
+  try {
+    while (queuedWrites.size > 0) {
+      for (const [key, value] of queuedWrites) {
+        queuedWrites.delete(key);
+        await store.set(key, value);
+        const change: PrefsChange = { key, value, source: WINDOW_SOURCE };
+        await emit(PREFS_CHANGED_EVENT, change);
+      }
+      await store.save();
+    }
+  } finally {
+    // Cleared in the same tick as the size check, so no write slips between.
+    flushing = null;
+  }
 }
 
 function isPersistedModelId(value: string): boolean {
@@ -384,7 +412,17 @@ function isPersistedModelId(value: string): boolean {
   );
 }
 
-export async function loadPreferences(): Promise<Preferences> {
+let pendingLoad: Promise<Preferences> | null = null;
+
+/** Concurrent callers (theme provider, preferences store) share one read. */
+export function loadPreferences(): Promise<Preferences> {
+  pendingLoad ??= readPreferences().finally(() => {
+    pendingLoad = null;
+  });
+  return pendingLoad;
+}
+
+async function readPreferences(): Promise<Preferences> {
   // Single IPC roundtrip — fetching keys individually fans out to one
   // `plugin:store|get` per setting and is the dominant boot cost.
   const entries = await store.entries();
@@ -396,9 +434,11 @@ export async function loadPreferences(): Promise<Preferences> {
   const storedOpenrouterSupportsTools = get<unknown>(
     KEY_OPENROUTER_MODEL_SUPPORTS_TOOLS,
   );
+  const storedThemeId = get<string>(KEY_THEME_ID) ?? null;
   return {
     theme: get<ThemePref>(KEY_THEME) ?? DEFAULT_PREFERENCES.theme,
-    themeId: get<string>(KEY_THEME_ID) ?? DEFAULT_PREFERENCES.themeId,
+    themeId: storedThemeId ?? DEFAULT_PREFERENCES.themeId,
+    storedThemeId,
     backgroundKind:
       get<BackgroundKind>(KEY_BG_KIND) ?? DEFAULT_PREFERENCES.backgroundKind,
     backgroundImageId:
@@ -584,6 +624,7 @@ export async function setLspActivation(
   id: string,
   value: LspActivation | null,
 ): Promise<void> {
+  await flushing;
   const current =
     ((await store.get(KEY_LSP_ACTIVATION)) as Record<string, LspActivation>) ??
     {};
@@ -1006,22 +1047,18 @@ export async function onPreferencesChange(
     [KEY_LSP_ACTIVATION]: "lspActivation",
     [KEY_LSP_CUSTOM_SERVERS]: "lspCustomServers",
   };
-  // Same-process writes still fire onChange immediately; cross-window writes
-  // arrive via the Tauri event emitted by writePref().
-  const unsubLocal = await store.onChange<unknown>((key, value) => {
+  const notify = (key: string, value: unknown) => {
     const mapped = map[key];
     if (mapped) cb(mapped, value);
+  };
+  localListeners.add(notify);
+  const unlisten = await listen<PrefsChange>(PREFS_CHANGED_EVENT, (e) => {
+    if (e.payload.source !== WINDOW_SOURCE)
+      notify(e.payload.key, e.payload.value);
   });
-  const unsubEvent = await listen<{ key: string; value: unknown }>(
-    PREFS_CHANGED_EVENT,
-    (e) => {
-      const mapped = map[e.payload.key];
-      if (mapped) cb(mapped, e.payload.value);
-    },
-  );
   return () => {
-    unsubLocal();
-    unsubEvent();
+    localListeners.delete(notify);
+    unlisten();
   };
 }
 

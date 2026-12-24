@@ -92,7 +92,7 @@ type NotificationTestState =
   | "sending";
 
 export function GeneralSection() {
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, omarchyActive, omarchySnapshot } = useTheme();
 
   const autostart = usePreferencesStore((s) => s.autostart);
   const restoreWindowState = usePreferencesStore((s) => s.restoreWindowState);
@@ -194,8 +194,23 @@ export function GeneralSection() {
           ))}
         </div>
         <p className="text-[11px] text-muted-foreground">
-          For theme, background and customization, see the{" "}
-          <strong className="font-medium text-foreground">Themes</strong> tab.
+          {omarchyActive ? (
+            <>
+              Appearance currently follows your active Omarchy theme (
+              <strong className="font-medium text-foreground">
+                {omarchySnapshot?.mode === "light" ? "Light" : "Dark"}
+              </strong>
+              ). Switch themes in the{" "}
+              <strong className="font-medium text-foreground">Themes</strong>{" "}
+              tab to override manually.
+            </>
+          ) : (
+            <>
+              For theme, background and customization, see the{" "}
+              <strong className="font-medium text-foreground">Themes</strong>{" "}
+              tab.
+            </>
+          )}
         </p>
       </div>
 

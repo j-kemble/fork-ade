@@ -1,3 +1,8 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import {
+  type OmarchyThemeSnapshot,
+  resolveOmarchyChromeVars,
+} from "./omarchy";
 import type { Theme, ThemeColors, ThemeMode, TerminalPalette } from "./types";
 
 const COLOR_VAR: Record<keyof ThemeColors, string> = {
@@ -59,7 +64,34 @@ const ALL_VARS: readonly string[] = [
   ...ANSI_VARS,
 ];
 
+const OMARCHY_CHROME_VARS: readonly string[] = [
+  "--window-radius",
+  "--omarchy-outline",
+  "--omarchy-popup-border",
+  "--omarchy-popup-border-width",
+  "--omarchy-focus-outline",
+];
+
 let lastApplied: string | null = null;
+let omarchyChromeApplied = false;
+
+export function applyOmarchyChrome(snapshot: OmarchyThemeSnapshot): void {
+  const root = document.documentElement;
+  root.dataset.omarchyTheme = "true";
+  const vars = resolveOmarchyChromeVars(snapshot);
+  for (const [k, v] of Object.entries(vars)) {
+    root.style.setProperty(k, v);
+  }
+  omarchyChromeApplied = true;
+}
+
+export function clearOmarchyChrome(): void {
+  if (!omarchyChromeApplied) return;
+  const root = document.documentElement;
+  delete root.dataset.omarchyTheme;
+  for (const v of OMARCHY_CHROME_VARS) root.style.removeProperty(v);
+  omarchyChromeApplied = false;
+}
 
 export function applyTheme(theme: Theme, mode: ThemeMode): void {
   const root = document.documentElement;
@@ -77,6 +109,7 @@ export function applyTheme(theme: Theme, mode: ThemeMode): void {
 }
 
 export function clearTheme(): void {
+  clearOmarchyChrome();
   if (lastApplied === null) return;
   const root = document.documentElement;
   for (const v of ALL_VARS) root.style.removeProperty(v);
