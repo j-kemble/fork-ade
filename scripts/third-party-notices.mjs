@@ -250,7 +250,10 @@ function npmPackages() {
   for (const entry of Object.values(report).flat()) {
     for (const dir of entry.paths) {
       const manifest = JSON.parse(read(join(dir, "package.json")));
-      const version = manifest.version ?? entry.versions[0];
+      if (!manifest.version) {
+        throw new Error(`Missing version in ${join(dir, "package.json")}`);
+      }
+      const version = manifest.version;
       found.set(`${entry.name}@${version}`, {
         name: entry.name,
         version,
