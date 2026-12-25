@@ -5,16 +5,34 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+      day: monday
+    open-pull-requests-limit: 8
     cooldown:
-      default-days: 3
+      default-days: 4
+      semver-patch-days: 4
+      semver-minor-days: 7
     ignore:
-      # babel-plugin-react-compiler 1.0.0 silently skips components on Babel 8.
-      - dependency-name: "@babel/core"
+      # Major updates (including Babel 8, AI SDK v7, etc.) are planned and migrated together.
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     groups:
-      npm-dev:
-        dependency-type: development
+      ai-sdk:
+        patterns:
+          - "ai"
+          - "@ai-sdk/*"
+        update-types:
+          - minor
+          - patch
+      size-limit:
+        patterns:
+          - "size-limit"
+          - "@size-limit/*"
+        update-types:
+          - minor
+          - patch
+      tauri-js:
+        patterns:
+          - "@tauri-apps/*"
         update-types:
           - minor
           - patch
@@ -23,26 +41,60 @@ updates:
         update-types:
           - minor
           - patch
+      npm-dev:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: cargo
     directory: "/src-tauri"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+      day: monday
+    open-pull-requests-limit: 4
     cooldown:
-      default-days: 3
+      default-days: 4
+      semver-patch-days: 4
+      semver-minor-days: 7
+    ignore:
+      # Major updates (including keyring 4.x) are planned and tested across OSes together.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # reqwest 0.12 -> 0.13 is a breaking change; desktop links only 0.12 today.
+      - dependency-name: "reqwest"
+        update-types: ["version-update:semver-minor"]
     groups:
+      tauri-rust:
+        patterns:
+          - "tauri"
+          - "tauri-*"
+        update-types:
+          - minor
+          - patch
       cargo:
         patterns:
           - "*"
         update-types:
           - minor
           - patch
+      cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 4
     groups:
       github-actions:
         patterns:
