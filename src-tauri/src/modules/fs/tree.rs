@@ -307,7 +307,9 @@ pub async fn list_subdirs(
 
 #[cfg(test)]
 mod tests {
-    use super::{natural_cmp, read_dir_sync, EntryKind};
+    #[cfg(unix)]
+    use super::EntryKind;
+    use super::{natural_cmp, read_dir_sync};
     use std::cmp::Ordering;
 
     #[test]
