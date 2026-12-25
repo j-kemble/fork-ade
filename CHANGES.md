@@ -9,6 +9,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 
 ## Summary
 
+- Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
 - Renamed the product to Fork ADE, with a new bundle identifier, CLI name, internal identifiers, logo and icons.
 - Removed Terax screenshots, translated READMEs, project governance documents, Nix packaging,
