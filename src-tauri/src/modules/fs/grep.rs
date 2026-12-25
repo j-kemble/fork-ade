@@ -81,11 +81,17 @@ impl Drop for GrepRequest {
 
 #[tauri::command]
 pub fn fs_grep_cancel(state: tauri::State<'_, ContentSearchState>, request_id: String) {
-    let mut requests = state.requests.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(flag) = requests.active.get(&request_id) {
-        flag.store(true, Ordering::Relaxed);
-    } else {
-        requests.early.record(request_id);
+    let evicted = {
+        let mut requests = state.requests.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(flag) = requests.active.get(&request_id) {
+            flag.store(true, Ordering::Relaxed);
+            false
+        } else {
+            requests.early.record(request_id)
+        }
+    };
+    if evicted {
+        log::warn!("too many early grep cancellations, dropping the oldest one");
     }
 }
 
@@ -229,6 +235,9 @@ fn search_tree(
             let Ok(file) = options.open(path) else {
                 return WalkState::Continue;
             };
+            if exclude_secrets && super::file::check_opened_secret(&file).is_err() {
+                return WalkState::Continue;
+            }
             if !file
                 .metadata()
                 .is_ok_and(|meta| meta.is_file() && meta.len() <= FILE_SIZE_CAP)

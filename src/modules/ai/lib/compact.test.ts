@@ -282,6 +282,34 @@ describe("compactModelMessagesDetailed", () => {
     },
   );
 
+  it("claims denied approvals across split assistant messages", () => {
+    const first = writeCall("denied", "/repo/target");
+    const second = {
+      role: "assistant",
+      content: [
+        {
+          type: "tool-approval-request",
+          approvalId: "split-denial",
+        },
+      ],
+    } as unknown as ModelMessage;
+    const messages: ModelMessage[] = [
+      first,
+      second,
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-approval-response",
+            approvalId: "split-denial",
+            approved: false,
+          },
+        ],
+      },
+    ];
+    expect(pendingFileMutations(messages).size).toBe(0);
+  });
+
   it("does not protect a denied approval with no tool result yet", () => {
     const pending = writeCall("denied", "/repo/target");
     if (pending.role !== "assistant" || !Array.isArray(pending.content))

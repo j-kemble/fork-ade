@@ -277,18 +277,22 @@ pub async fn shell_cancel(
     request_id: String,
 ) -> Result<(), String> {
     let id = format!("request:{request_id}");
-    let run = {
+    let (run, evicted) = {
         let mut active = state.active.lock().unwrap();
         let run = active.runs.get(&id).cloned();
-        if run.is_none() {
-            active.early.record(id);
-        }
-        run
+        let evicted = if run.is_none() {
+            active.early.record(id)
+        } else {
+            false
+        };
+        (run, evicted)
     };
     if let Some(run) = run {
         tauri::async_runtime::spawn_blocking(move || run.cancel())
             .await
             .map_err(|error| error.to_string())?;
+    } else if evicted {
+        log::warn!("too many early shell cancellations, dropping the oldest one");
     }
     Ok(())
 }
@@ -602,6 +606,12 @@ struct Drain {
     stop: Arc<AtomicBool>,
     done: mpsc::Receiver<()>,
     capture: Arc<Mutex<Capture>>,
+}
+
+impl Drop for Drain {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
 }
 
 impl Drain {

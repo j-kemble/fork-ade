@@ -47,6 +47,17 @@ export function restoreField<T extends string | readonly unknown[]>(
   return current.length ? current : sent;
 }
 
+/** Merges sent items back ahead of items added while the send was in flight. */
+export function restoreItems<T>(
+  current: readonly T[],
+  sent: readonly T[],
+  key: (item: T) => string,
+): T[] {
+  if (!current.length) return [...sent];
+  const seen = new Set(sent.map(key));
+  return [...sent, ...current.filter((item) => !seen.has(key(item)))];
+}
+
 export async function sendComposerDraft(
   sessionId: string,
   parts: MessagePart[],
@@ -360,9 +371,13 @@ export function AiComposerProvider({ children }: ProviderProps) {
     };
     const restoreDraft = () => {
       setValue((draft) => restoreField(draft, value));
-      setFiles((draft) => restoreField(draft, files));
-      setPickedSnippets((draft) => restoreField(draft, pickedSnippets));
-      setPickedCommands((draft) => restoreField(draft, pickedCommands));
+      setFiles((draft) => restoreItems(draft, files, (file) => file.id));
+      setPickedSnippets((draft) =>
+        restoreItems(draft, pickedSnippets, (snippet) => snippet.id),
+      );
+      setPickedCommands((draft) =>
+        restoreItems(draft, pickedCommands, (command) => command.name),
+      );
     };
     void sendComposerDraft(sessionId, parts, clearDraft, restoreDraft).catch(
       () => toast.error("Could not send the message."),

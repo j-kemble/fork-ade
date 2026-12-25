@@ -22,6 +22,7 @@ vi.mock("@/modules/ai/store/chatRuntime", () => ({
 
 import {
   restoreField,
+  restoreItems,
   sendComposerDraft,
 } from "@/modules/ai/lib/composer";
 
@@ -106,5 +107,12 @@ describe("composer draft submission", () => {
     expect(restoreField([], files)).toBe(files);
     const newer = [{ id: "g" }];
     expect(restoreField(newer, files)).toBe(newer);
+    expect(restoreItems(newer, files, (item) => item.id)).toEqual([
+      { id: "f" },
+      { id: "g" },
+    ]);
+    expect(
+      restoreItems([{ id: "f" }, { id: "g" }], files, (item) => item.id),
+    ).toEqual([{ id: "f" }, { id: "g" }]);
   });
 });

@@ -245,15 +245,23 @@ export function hasProviderKey(prefs: AutocompletePrefs): boolean {
   }
 }
 
+function prefsMatch(a: AutocompletePrefs, b: AutocompletePrefs): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.trigger === b.trigger &&
+    a.provider === b.provider &&
+    a.modelId === b.modelId &&
+    a.apiKey === b.apiKey &&
+    a.lmstudioBaseURL === b.lmstudioBaseURL &&
+    a.mlxBaseURL === b.mlxBaseURL &&
+    a.ollamaBaseURL === b.ollamaBaseURL &&
+    a.openaiCompatibleBaseURL === b.openaiCompatibleBaseURL
+  );
+}
+
 export async function isCompletionPathSafe(path: string, canonicalize: (path: string) => Promise<string>): Promise<boolean> {
-  let resolved = false;
-  const safety = await checkReadableCanonical(path, async (target) => {
-    const canonical = await canonicalize(target);
-    // Resolving only a parent directory means the file itself is missing.
-    if (target === path) resolved = true;
-    return canonical;
-  });
-  return resolved && safety.ok;
+  const safety = await checkReadableCanonical(path, canonicalize);
+  return safety.ok;
 }
 
 function shouldTrigger(
@@ -403,7 +411,7 @@ export class CompletionDriver implements PluginValue {
     if (!safe || this.destroyed || this.ctx.getPath() !== path ||
       workspaceScopeKey(currentWorkspaceEnv()) !== scope || this.view.state !== state) return;
     const current = this.ctx.getPrefs();
-    if (!current.enabled || current.provider !== prefs.provider || current.modelId !== prefs.modelId || current.apiKey !== prefs.apiKey) return;
+    if (!current.enabled || !prefsMatch(current, prefs) || !shouldTrigger(state, current, isManual)) return;
 
     const cursor = state.selection.main.from;
     const doc = state.doc;
@@ -458,7 +466,7 @@ export class CompletionDriver implements PluginValue {
 
     const latest = this.ctx.getPrefs();
     if (!latest.enabled || workspaceScopeKey(currentWorkspaceEnv()) !== scope) return;
-    if (latest.provider !== prefs.provider || latest.modelId !== prefs.modelId || latest.apiKey !== prefs.apiKey) return;
+    if (!prefsMatch(latest, prefs)) return;
 
     const cursorLine = doc.lineAt(cursor);
     const lineSoFar = doc.sliceString(cursorLine.from, cursor);

@@ -93,4 +93,14 @@ describe("aborting a transcription", () => {
       await expect(run()).rejects.toHaveProperty("name", "AbortError");
     },
   );
+
+  it("ignores AudioContext close rejections", async () => {
+    close.mockRejectedValueOnce(new Error("close failed"));
+    decode = async () => audio(1);
+    send.mockReset();
+    send.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    await expect(
+      transcribeAudio(new Blob(["x"]), "whispercpp", keys, {}),
+    ).resolves.toBe("ok");
+  });
 });

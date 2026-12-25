@@ -15,6 +15,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Scoped pending-edit protection to the reviewed files, rejected incomplete provider streams, and covered session recovery after failed switches.
 - Bounded proxied streams, request bodies, DNS lookups, and concurrent requests; refused cross-origin body replays; and widened secret-file, shell-command, and private-key guards.
 - Fixed PowerShell output loss in agent shells, process-group reuse races, Linux secret-store overwrites, and lost chat drafts after failed writes or sends.
+- Refined redaction and secret-path precision, preserved metadata on `Response.clone()`, enforced aggregate stream queue caps, bounded Linux secret-store locking, and hardened opened-file checks across reads, writes, grep, and directory listings.
 - Checked AI file reads against the file actually opened, shared one secret-path guard between Rust and TypeScript, locked the Linux secret store across processes, and capped proxy memory, unread stream data, and stalled DNS lookups.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.

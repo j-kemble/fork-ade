@@ -77,8 +77,15 @@ impl ShellSession {
                     state.cwd.clone()
                 }
             });
-        let canonical = authorize_spawn_cwd(registry, Some(&cwd), &self.workspace)?
-            .ok_or("shell session cwd is required")?;
+        let canonical = match authorize_spawn_cwd(registry, Some(&cwd), &self.workspace) {
+            Ok(Some(canonical)) => canonical,
+            Ok(None) => return Err("shell session cwd is required".into()),
+            Err(_) if !pinned_cwd && cwd != self.initial_cwd => {
+                authorize_spawn_cwd(registry, Some(&self.initial_cwd), &self.workspace)?
+                    .ok_or("shell session cwd is required")?
+            }
+            Err(error) => return Err(error),
+        };
         let canonical_cwd = canonical_display(&canonical, &self.workspace)?;
         if pinned_cwd && canonical_cwd != cwd {
             return Err("conflict: reviewed cwd now resolves elsewhere".into());

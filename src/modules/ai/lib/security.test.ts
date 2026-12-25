@@ -101,11 +101,20 @@ describe("checkReadable - protected directories", () => {
     "/home/me/.config/autostart/app.desktop",
     "/home/me/.config/systemd/user/app.service",
     "/home/me/.local/share/systemd/user/app.service",
+    "C:\\Users\\me\\Start Menu\\Programs\\Startup\\run.cmd",
+    "C:\\Documents and Settings\\me\\Start Menu\\Programs\\Startup\\run.cmd",
+    "\\\\server\\profiles$\\me\\Start Menu\\Programs\\Startup\\run.cmd",
     "D:\\Profiles\\me\\Start Menu\\Programs\\Startup\\run.cmd",
     "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\run.cmd",
   ])("blocks writes but not reads under autostart path %s", (path) => {
     expect(checkWritable(path).ok).toBe(false);
     expect(checkReadable(path).ok).toBe(true);
+  });
+
+  it("allows writes to a repository folder named like the startup folder", () => {
+    expect(
+      checkWritable("/repo/docs/start menu/programs/startup/notes.txt").ok,
+    ).toBe(true);
   });
 
   it("blocks reads under ~/.ssh, .aws, .kube, .git", () => {
@@ -214,6 +223,64 @@ describe("checkReadableCanonical - symlink defense + always-recheck", () => {
 });
 
 describe("canonical checks - unresolved paths", () => {
+  const missingError = "No such file or directory (os error 2)";
+
+  it("leaves no parent segments in the returned path", async () => {
+    const resolve = async (path: string) => {
+      if (path === "/repo") return "/data/repo";
+      if (path === "/data/repo" || path === "/data") return path;
+      throw missingError;
+    };
+    for (const check of [checkReadableCanonical, checkWritableCanonical]) {
+      expect(await check("/repo/gone/../new.txt", resolve)).toEqual({
+        ok: true,
+        canonical: "/data/repo/new.txt",
+      });
+      expect(await check("/repo/gone/../../x/./new.txt", resolve)).toEqual({
+        ok: true,
+        canonical: "/data/x/new.txt",
+      });
+    }
+  });
+
+  it("resolves links that dropping a parent segment uncovers", async () => {
+    const resolve = async (path: string) => {
+      if (path === "/repo") return path;
+      if (path === "/repo/link") return "/home/me/.ssh";
+      throw missingError;
+    };
+    for (const check of [checkReadableCanonical, checkWritableCanonical])
+      expect((await check("/repo/gone/../link/new", resolve)).ok).toBe(false);
+  });
+
+  it("collapses Windows paths and never climbs above the drive", async () => {
+    const resolve = async (path: string) => {
+      if (/^C:[\\/](?:repo)?$/.test(path)) return path.replace("\\", "/");
+      throw missingError;
+    };
+    expect(
+      await checkWritableCanonical("C:\\repo\\gone\\..\\..\\x.txt", resolve),
+    ).toEqual({ ok: true, canonical: "C:/x.txt" });
+    expect(
+      (
+        await checkWritableCanonical(
+          "C:\\repo\\gone\\..\\..\\..\\Windows\\x.dll",
+          resolve,
+        )
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("refuses backslash parent segments that no separator rule resolves", async () => {
+    const resolve = async (path: string) => {
+      if (path === "/repo") return path;
+      throw missingError;
+    };
+    expect(
+      (await checkReadableCanonical("/repo/a\\..\\b.txt", resolve)).ok,
+    ).toBe(false);
+  });
+
   it("judges a missing file by its resolved parent", async () => {
     const resolve = async (path: string) => {
       if (path === "/repo/link") return "/home/me/.ssh";
@@ -344,6 +411,15 @@ describe("checkShellCommand - rm flag forms", () => {
     `rm -rf \${HOME%/}/x`,
     "rm -r ~root/",
     "rm -rf ~root/x",
+    `rm\${IFS}-rf /`,
+    `rm\${IFS}-rf\${IFS}/`,
+    "rm$IFS-rf$IFS/",
+    "rm$IFS$9-rf$IFS$9~",
+    `rm\${IFS%?}-r $HOME`,
+    `rm -r \${HOME:-\${HOME}}`,
+    `rm -r "\${HOME:-\${HOME}}"/`,
+    `rm -r \${HOME:-\${X:-\${HOME}}}/*`,
+    `rm -r \${HOME`,
   ])("refuses %s", (command) => {
     expect(checkShellCommand(command).ok).toBe(false);
   });
@@ -360,6 +436,9 @@ describe("checkShellCommand - rm flag forms", () => {
     "rm -r ~/notes",
     "docker run --rm -r image /",
     "cargo clean && ls /",
+    `rm -r \${HOME:-\${HOME}}/notes`,
+    `rm\${IFS}-rf ./build`,
+    "echo $IFSX -rf /",
   ])("allows %s", (command) => {
     expect(checkShellCommand(command).ok).toBe(true);
   });

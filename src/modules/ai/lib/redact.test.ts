@@ -111,6 +111,99 @@ describe("redactSensitive", () => {
     expect(redactSensitive(text)).toBe(expected);
   });
 
+  it.each([
+    "next_token=abc page_token=def",
+    "continuation_token=abc",
+    "cursor_token=abc nextPageToken: def",
+    '{"next_token":"abc","nextPageToken":"def","page_token":"g"}',
+    "max_tokens=100 prompt_tokens=5 completion_tokens: 7",
+    '{"max_tokens":100,"completion_tokens":"7","token_count":3}',
+    "token_count=3 tokenCount: 4 token_type=bearer",
+    "refresh_token_expires_in=3600",
+    "token_url=https://example.com/oauth",
+    "session_tokens=150000",
+    "tokenizer=bpe bypass=1 compass: north",
+    "pass: 5",
+    "pass: true",
+    "PASS=1",
+    "tests 7 pass: 5 fail: 2",
+    "pass: 5 fail: 2",
+    "pass: 5/10, 98% done",
+    '{"pass": 5, "session": 12, "cookie": true}',
+    "password=true",
+    "  token: null",
+    "DB_PASSWORD= && ls",
+    "GET /items?token=&page=2",
+    "use crate::secrets::load;",
+    "list.map(token => token.id)",
+    "password: |",
+    "secretary=Jane",
+    "secretKeyRef: db",
+  ])("keeps the harmless values in %j", (text) => {
+    expect(redactSensitive(text)).toBe(text);
+  });
+
+  it.each([
+    ["_API_KEY=abc", "_API_KEY=<REDACTED>"],
+    ["_SECRET=abc", "_SECRET=<REDACTED>"],
+    ["__PASSWORD=abc", "__PASSWORD=<REDACTED>"],
+    ["2FA_SECRET=abc", "2FA_SECRET=<REDACTED>"],
+    ["x-_API_KEY=abc", "x-_API_KEY=<REDACTED>"],
+    ["GH_TOKEN_VALUE=abc", "GH_TOKEN_VALUE=<REDACTED>"],
+    ["TOKEN_FOO=abc", "TOKEN_FOO=<REDACTED>"],
+    ["FOO_TOKEN_BAR=abc", "FOO_TOKEN_BAR=<REDACTED>"],
+    ["ACCESS_TOKEN_URL=abc", "ACCESS_TOKEN_URL=<REDACTED>"],
+    ["VIDEOS_TOKEN=abc", "VIDEOS_TOKEN=<REDACTED>"],
+    ["token-a=abc", "token-a=<REDACTED>"],
+    ["mytoken=abc", "mytoken=<REDACTED>"],
+    ["userToken: 'abc'", "userToken='<REDACTED>'"],
+    ["pAssWord=abc", "pAssWord=<REDACTED>"],
+    ["access_tokens=abc", "access_tokens=<REDACTED>"],
+    ["pass: 123456", "pass=<REDACTED>"],
+    ["password=12345", "password=<REDACTED>"],
+    ["password=true story", "password=<REDACTED>"],
+    ['password := "abc"', 'password="<REDACTED>"'],
+    ["DB_PASSWORD=&secret", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=;secret", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=;&secret;ls", "DB_PASSWORD=<REDACTED>;ls"],
+    ["run DB_PASSWORD=&secret now", "run DB_PASSWORD=<REDACTED> now"],
+    ["run DB_PASSWORD=;secret now", "run DB_PASSWORD=<REDACTED> now"],
+    ["DB_PASSWORD=a&b", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=abc&& ls", "DB_PASSWORD=<REDACTED>&& ls"],
+    ["DB_PASSWORD=abc|| ls", "DB_PASSWORD=<REDACTED>|| ls"],
+    ["DB_PASSWORD=a#b c # note", "DB_PASSWORD=<REDACTED> # note"],
+    ["DB_PASSWORD= # note", "DB_PASSWORD= # note"],
+    [
+      "12:01 DB_PASSWORD=abc connected to db",
+      "12:01 DB_PASSWORD=<REDACTED> connected to db",
+    ],
+    [
+      "GET /items?access_token=abc&page=2",
+      "GET /items?access_token=<REDACTED>&page=2",
+    ],
+    [
+      String.raw`{"cmd":"API_KEY=\"two words\" run"}`,
+      String.raw`{"cmd":"API_KEY=\"<REDACTED>\" run"}`,
+    ],
+  ])("redacts the secret in %j", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it.each([
+    ['KEY_SECRET="one\ntwo\nthree"\nMODE=dev', 'KEY_SECRET="<REDACTED>"\nMODE=dev'],
+    ["DB_PASSWORD='\none\r\ntwo\r\n'\r\nok", "DB_PASSWORD='<REDACTED>'\r\nok"],
+    ['run DB_PASSWORD="one\ntwo" now', 'run DB_PASSWORD="<REDACTED>" now'],
+    // The next quote opens another value.
+    ['DB_PASSWORD="one\nMODE="dev"', 'DB_PASSWORD=<REDACTED>\nMODE="dev"'],
+    ['DB_PASSWORD="one\nMODE=""', 'DB_PASSWORD=<REDACTED>\nMODE=""'],
+    [
+      `DB_PASSWORD="one\n${"x\n".repeat(3000)}"`,
+      `DB_PASSWORD=<REDACTED>\n${"x\n".repeat(3000)}"`,
+    ],
+  ])("handles the multiline value in %j", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
   it("redacts nested and hyphenated assignments while keeping their names", () => {
     const text = "OPTIONS=DB_PASSWORD=hunter2 SERVICE_API-KEY='abcdefgh'";
     expect(redactSensitive(text)).toBe(
@@ -163,6 +256,38 @@ describe("redactSensitive", () => {
   });
 });
 
+describe("redaction runtime", () => {
+  it.each([
+    'password="a" ',
+    'password="a ',
+    "password='a\n",
+    'password=\\"\\" ',
+    'password=\\"a ',
+    "pass: 5 ",
+    "pass: 5\n",
+    "password=;",
+    "password: | ",
+    "password= # ",
+    '"password":"a',
+    '"password":5,',
+    '\\"password\\":\\"',
+    "\\",
+    '"a',
+    "TOKEN_",
+    "Aa",
+    "AB",
+    "token-",
+    "-----BEGIN PRIVATE KEY-----\n-_",
+    "-----BEGIN PRIVATE KEY-----\nab-",
+    "-----BEGIN PRIVATE KEY-----\\",
+  ])("handles 400k characters of repeated %j in linear time", (unit) => {
+    const text = `${unit.repeat(Math.ceil(400_000 / unit.length))}=`;
+    const start = performance.now();
+    redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
 describe("private keys", () => {
   const line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
   const marker = "<REDACTED:private-key>";
@@ -208,6 +333,26 @@ describe("private keys", () => {
     ).toBe(`${marker}\nok`);
     expect(redactSensitive(`${begin}\n${body}\nnot armor`)).toBe(
       `${marker}\nnot armor`,
+    );
+  });
+
+  it.each([
+    ["base64url lines", "\nabc-DEF_123\n-_x9\nplain text", "\nplain text"],
+    ["a cut off first line", "\nMIIE", ""],
+    ["a short first line and an ellipsis", "\nMIIE... [cut]", "... [cut]"],
+    ["a short first line and prose", "\nMIIEvQ was cut", " was cut"],
+    ["a base64url tail before prose", `\n${line}\nabCD-1234_efGH567 is the end`, " is the end"],
+    ["a YAML separator", `\n${line}\n---\nkind: x`, "\n---\nkind: x"],
+    ["an error code", `\n${line}\nERR_MODULE_NOT_FOUND_1 x`, "\nERR_MODULE_NOT_FOUND_1 x"],
+    ["a flag", `\n${line}\n--max-old-space-size=4096`, "\n--max-old-space-size=4096"],
+    [
+      "another secret",
+      `\n${line}\nAWS_SECRET_ACCESS_KEY=abc`,
+      "\nAWS_SECRET_ACCESS_KEY=<REDACTED>",
+    ],
+  ])("ends truncated armor at %s", (_label, body, rest) => {
+    expect(redactSensitive(`-----BEGIN PRIVATE KEY-----${body}`)).toBe(
+      `${marker}${rest}`,
     );
   });
 
@@ -310,6 +455,20 @@ describe("credential shapes", () => {
     "secretKey",
     "secret_key",
     "passwd",
+    "dbPassword",
+    "mySecret",
+    "userToken",
+    "newPassword",
+    "myApiKey",
+    "accessKey",
+    "privateKey",
+    "OPENAI_API_KEY",
+    "_token",
+    "tokenValue",
+    "pass",
+    "dbPass",
+    "cookie",
+    "session",
   ])("redacts JSON credentials named %s", (key) => {
     expect(redactSensitive(JSON.stringify({ [key]: "credential text" }))).toBe(
       JSON.stringify({ [key]: "<REDACTED>" }),
@@ -324,6 +483,14 @@ describe("credential shapes", () => {
     [`{"password": 12345, "n": 1}`, `{"password": "<REDACTED>", "n": 1}`],
     [`{'token': -1.5e3}`, `{'token': '<REDACTED>'}`],
     [`{"password": null}`, `{"password": null}`],
+    [`{"password": ""}`, `{"password": ""}`],
+    [`{"pass": 1234567}`, `{"pass": "<REDACTED>"}`],
+    [`{"n":1,"password":"cut off`, `{"n":1,"password":<REDACTED>`],
+    [`['password' => 'abc']`, `['password' => '<REDACTED>']`],
+    [
+      String.raw`{"body":"{\"password\":\"a \\\"b\",\"n\":1}"}`,
+      String.raw`{"body":"{\"password\":\"<REDACTED>\",\"n\":1}"}`,
+    ],
   ])("redacts the JSON-like value in %s", (text, expected) => {
     expect(redactSensitive(text)).toBe(expected);
   });

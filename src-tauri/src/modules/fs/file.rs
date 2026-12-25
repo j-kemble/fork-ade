@@ -110,14 +110,26 @@ fn opened_path(file: &fs::File) -> std::io::Result<PathBuf> {
 }
 
 /// Checks what was really opened, in case a link was swapped in after the
-/// path was resolved. A hard link can have another name than `canonical`, so
-/// the two are compared by identity and not by path.
+/// path was resolved. Note that on Unix a hardlink to a secret inode shares
+/// the same inode as the secret, so checking the opened path rejects symlink
+/// swaps to secret names while comparing `(dev, ino)` detects target replacement.
 #[cfg(unix)]
-fn check_opened(file: &fs::File, canonical: &Path) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
+pub(super) fn check_opened_secret(file: &fs::File) -> Result<(), String> {
     if secret_path(&opened_path(file).map_err(|e| e.to_string())?) {
         return Err(SECRET_REFUSED.into());
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn check_opened_secret(_file: &fs::File) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn check_opened(file: &fs::File, canonical: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    check_opened_secret(file)?;
     let opened = file.metadata().map_err(|e| e.to_string())?;
     let current = fs::metadata(canonical).map_err(|e| e.to_string())?;
     if (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
@@ -237,8 +249,40 @@ fn stage(parent: &Path, content: &[u8], new_file: bool) -> std::io::Result<Named
     Ok(tmp)
 }
 
-fn is_missing(path: &Path) -> bool {
-    fs::metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+fn ensure_writable_non_secret(target: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    if secret_path(target) {
+        return Err(Error::new(ErrorKind::PermissionDenied, SECRET_REFUSED));
+    }
+    let mut ancestor = target;
+    let mut suffix = Vec::new();
+    while !ancestor.as_os_str().is_empty() {
+        match fs::canonicalize(ancestor) {
+            Ok(mut resolved) => {
+                for segment in suffix.into_iter().rev() {
+                    resolved.push(segment);
+                }
+                if secret_path(&resolved) {
+                    return Err(Error::new(ErrorKind::PermissionDenied, SECRET_REFUSED));
+                }
+                return Ok(());
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if let Some(name) = ancestor.file_name() {
+                    suffix.push(name.to_os_string());
+                }
+                match ancestor.parent() {
+                    Some(parent) if parent != ancestor => ancestor = parent,
+                    _ => break,
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(Error::new(
+        ErrorKind::NotFound,
+        "could not resolve parent directory",
+    ))
 }
 
 fn write_atomic(
@@ -246,35 +290,32 @@ fn write_atomic(
     content: &[u8],
     expected_mtime: Option<u64>,
     expected_not_exists: bool,
+    exclude_secrets: bool,
 ) -> std::io::Result<u64> {
     use std::io::{Error, ErrorKind};
 
     let parent = target
         .parent()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "path has no parent"))?;
-    let staged_as_new = is_missing(target);
-    let mut tmp = stage(parent, content, staged_as_new)?;
     let _guard = WRITES
         .lock()
         .map_err(|_| Error::other("file write lock poisoned"))?;
+    if exclude_secrets {
+        ensure_writable_non_secret(target)?;
+    }
     let original = match fs::symlink_metadata(target) {
         Ok(metadata) => Some(metadata),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    match fs::metadata(target) {
-        Ok(metadata) if metadata.is_file() => {
-            tmp.as_file().set_permissions(metadata.permissions())?;
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            // The target was deleted after staging, so this is a new file now.
-            if !staged_as_new {
-                tmp = stage(parent, content, true)?;
-            }
-        }
+    let existing_perms = match fs::metadata(target) {
+        Ok(metadata) if metadata.is_file() => Some(metadata.permissions()),
+        Ok(_) => None,
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error),
-    }
+    };
+    let is_new = existing_perms.is_none() && original.is_none();
+    let tmp = stage(parent, content, is_new)?;
     tmp.as_file().sync_all()?;
     if expected_not_exists && original.is_some() {
         return Err(Error::new(
@@ -290,6 +331,12 @@ fn write_atomic(
         {
             return Err(Error::other("conflict: file changed since it was reviewed"));
         }
+    }
+    if exclude_secrets {
+        ensure_writable_non_secret(target)?;
+    }
+    if let Some(perms) = existing_perms {
+        tmp.as_file().set_permissions(perms)?;
     }
     let file = if expected_not_exists {
         tmp.persist_noclobber(target).map_err(|error| {
@@ -308,6 +355,7 @@ fn write_atomic(
 /// Returns the new mtime so the editor can track disk state for conflict
 /// detection without a follow-up stat.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn fs_write_file(
     path: String,
     content: String,
@@ -315,6 +363,7 @@ pub async fn fs_write_file(
     source: Option<String>,
     expected_mtime: Option<u64>,
     expected_not_exists: Option<bool>,
+    exclude_secrets: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
@@ -325,6 +374,7 @@ pub async fn fs_write_file(
             content.as_bytes(),
             expected_mtime,
             expected_not_exists.unwrap_or(false),
+            exclude_secrets.unwrap_or(false),
         )
         .map_err(|e| e.to_string())
     })
@@ -440,7 +490,7 @@ mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
         symlink(&target, &link).unwrap();
 
-        write_atomic(&link, b"updated", None, false).unwrap();
+        write_atomic(&link, b"updated", None, false, false).unwrap();
         assert_eq!(fs::read(&link).unwrap(), b"updated");
         assert_eq!(
             fs::metadata(&link).unwrap().permissions().mode() & 0o777,
@@ -469,14 +519,14 @@ mod tests {
         };
 
         set_modified(2_000);
-        assert!(write_atomic(&link, b"updated", Some(mtime), false)
+        assert!(write_atomic(&link, b"updated", Some(mtime), false, false)
             .unwrap_err()
             .to_string()
             .contains("conflict"));
         assert_eq!(fs::read(&link).unwrap(), b"original");
 
         set_modified(1_000);
-        write_atomic(&link, b"updated", Some(mtime), false).unwrap();
+        write_atomic(&link, b"updated", Some(mtime), false, false).unwrap();
         assert_eq!(fs::read(&link).unwrap(), b"updated");
     }
 
@@ -484,17 +534,19 @@ mod tests {
     fn detects_version_and_create_conflicts_without_replacing_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("reviewed.txt");
-        let version = write_atomic(&path, b"first", None, true).unwrap();
-        assert!(write_atomic(&path, b"later", None, true)
+        let version = write_atomic(&path, b"first", None, true, false).unwrap();
+        assert!(write_atomic(&path, b"later", None, true, false)
             .unwrap_err()
             .to_string()
             .contains("conflict"));
-        assert!(write_atomic(&path, b"later", Some(version + 1), false)
-            .unwrap_err()
-            .to_string()
-            .contains("conflict"));
+        assert!(
+            write_atomic(&path, b"later", Some(version + 1), false, false)
+                .unwrap_err()
+                .to_string()
+                .contains("conflict")
+        );
         assert_eq!(fs::read(&path).unwrap(), b"first");
-        write_atomic(&path, b"later", Some(version), false).unwrap();
+        write_atomic(&path, b"later", Some(version), false, false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"later");
         #[cfg(unix)]
         {
@@ -649,7 +701,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.txt");
         std::fs::write(&target, b"old").unwrap();
-        write_atomic(&target, b"new", None, false).unwrap();
+        write_atomic(&target, b"new", None, false, false).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
@@ -666,7 +718,7 @@ mod tests {
         let legacy = dir.path().join(".note.txt.fork-ade.tmp");
         symlink(&outside, &legacy).unwrap();
 
-        write_atomic(&target, b"payload", None, false).unwrap();
+        write_atomic(&target, b"payload", None, false, false).unwrap();
 
         assert_eq!(std::fs::read(&target).unwrap(), b"payload");
         // The pre-staged symlink target must not have been written through.

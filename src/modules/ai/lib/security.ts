@@ -15,102 +15,189 @@
  * secrets, and that a single bad approval can't blow up the system.
  *
  * Defense-in-depth notes:
- *  - Comparison surface is lowercased *only for matching*. Original path is
- *    preserved for basename pattern checks and error messages.
+ *  - Comparison surface is case-folded *only for matching*.
  *  - Windows drive prefix (e.g. `C:`) is stripped from the comparison form so
  *    Unix-style root prefix checks behave consistently on both platforms.
- *  - Protected directories match exact-equal-or-descendant, not raw
- *    substring-with-trailing-slash. Bare names (`/Users/me/.ssh`) and
- *    case-variants (`/Users/me/.SSH/config` on macOS/Windows case-insensitive
- *    filesystems) are caught.
+ *  - Every segment is checked, not just the last one, so `.env/settings` is
+ *    refused like `.env`. Protected directories match whole segments, their
+ *    backup copies (`.ssh-backup`) and case-variants (`.SSH`).
  *  - The caller is expected to additionally validate the *canonical* path
  *    (post symlink resolution) via `native.canonicalize` + a second
  *    `checkReadable` pass, since a symlink at an "innocent" path can point
  *    into a protected directory.
  */
 
-// Tail of every pattern below. A backup or copy suffix (`.bak`, `-old`, `~`)
-// keeps the file just as sensitive. Windows also strips trailing dots and
-// spaces at open time, and NTFS exposes streams via `name:stream`.
-const END = String.raw`(?:[._\-~\s:#$]|$)`;
-// `prod.env.local` holds secrets, `config.env.ts` is source code.
-const NOT_SOURCE = String.raw`(?!.*\.(?:[cm]?[jt]sx?|rs|py|go|java|kt|rb|php|cs|swift|cc?|cpp|hh?|hpp|vue|svelte)$)`;
-
-// Mirrored in src-tauri/src/modules/fs/secret_path.rs. Add shared cases to
+// Everything down to `isProfileDir` is mirrored in
+// src-tauri/src/modules/fs/secret_path.rs. Add shared cases to
 // secret_path_cases.json, which the tests on both sides run.
-const SECRET_BASENAME_PATTERNS: RegExp[] = [
-  String.raw`\.(?:env|envrc|git-credentials|vault-token)${END}`,
-  String.raw`(?:\.npmrc|[._]netrc|\.pgpass|\.pypirc)${END}`,
-  String.raw`(?:authorized_keys|known_hosts|\.?htpasswd)${END}`,
-  String.raw`(?:key4\.db|logins\.json)${END}`, // Firefox passwords
-  `id_(?:rsa|dsa|ecdsa|ed25519)${END}`,
-  // Private keys, keystores and Terraform state.
-  String.raw`.*\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|tfvars|tfstate)${END}`,
-  String.raw`${NOT_SOURCE}.*\.env${END}`,
-  `${NOT_SOURCE}credentials${END}`, // .aws/credentials, gcloud, etc.
-  String.raw`(?:.*[-_.])?(?:secrets?|credentials?)\.(?:json|ya?ml|toml|env)${END}`,
-  // GCP service account keys
-  String.raw`(?:.*[-_.])?service[-_]?account.*\.json${END}`,
-].map((pattern) => new RegExp(`^${pattern}`, "i"));
 
-function isSecretBasename(base: string): boolean {
-  // Editor lock and autosave names: `.#name`, `#name#` and `~$name`.
-  const name = base.replace(/^(?:\.?#|~\$)/, "");
-  return SECRET_BASENAME_PATTERNS.some((pattern) => pattern.test(name));
+// A name only ends where no further letter follows, so `.env1`, `.env+bak` and
+// `.env (1)` stay secret while `.environment` does not match.
+const END = "(?![a-z])";
+const START = "(?:^|[^a-z])";
+
+// Secret under any name around them, even with a source file extension.
+const SECRET_NAMES = [
+  String.raw`\.(?:env|envrc|git-credentials|vault-token|npmrc|netrc|pgpass|pypirc)${END}`,
+  // Private keys, keystores and Terraform state.
+  String.raw`\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|tfvars|tfstate)${END}`,
+  // key4.db and logins.json hold Firefox passwords.
+  String.raw`${START}(?:_netrc|key4\.db|logins\.json|id_(?:rsa|dsa|ecdsa|ed25519))${END}`,
+].map((pattern) => new RegExp(pattern));
+
+const BACKUP_WORDS =
+  "backups?|bak|bkp|old|orig|original|copy|saved?|prev|previous|te?mp|archive|swp|tar|t?gz|zip";
+const ENVIRONMENT_WORDS =
+  "production|prod|development|dev|staging|stage|local";
+const BACKUP_SUFFIX = new RegExp(
+  `^(?:[^a-z]+(?:${BACKUP_WORDS})(?![a-z]))*[^a-z]*$`,
+);
+
+// Ordinary words, which also name source files such as `credentials.ts`.
+const GENERIC_NAMES = [
+  `${START}(?:known_hosts|authorized_keys|htpasswd)${END}`,
+  String.raw`(?:credentials|\.secrets?)${END}`,
+  String.raw`(?:secret|credential)s?(?:[^a-z]+(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS})(?![a-z]))*[^a-z]*\.(?:json|ya?ml|toml|env|txt|ini|cfg|conf|csv|xml|properties)${END}`,
+].map((pattern) => new RegExp(pattern));
+
+const SOURCE_FILE =
+  /\.(?:[cm]?[jt]sx?|rs|py|go|java|kt|rb|php|cs|swift|cc?|cpp|hh?|hpp|vue|svelte|css|scss)$/;
+// Files that make a directory called `credentials` a package or its docs.
+const PROJECT_FILE =
+  /\.(?:mdx?|rst)$|^(?:package|tsconfig)\.json$|^cargo\.toml$|^go\.mod$/;
+
+function isSecretName(name: string): boolean {
+  if (SECRET_NAMES.some((pattern) => pattern.test(name))) return true;
+  // GCP service account keys.
+  const account = /service[-_]?account/.exec(name);
+  return (
+    account !== null && /\.json(?![a-z])/.test(name.slice(account.index))
+  );
 }
 
-/**
- * Protected directories. Matched as **exact path** OR **prefix where the next
- * char is a separator** - never raw substring. Listed without trailing slash;
- * the comparator handles separators.
- */
+/** The first segment that names a secret, as in `.env/settings`. */
+function findSecretSegment(segments: string[]): string | undefined {
+  const leaf = segments[segments.length - 1] ?? "";
+  const inProject = SOURCE_FILE.test(leaf) || PROJECT_FILE.test(leaf);
+  return segments.find(
+    (name, index) =>
+      isSecretName(name) ||
+      (GENERIC_NAMES.some((pattern) => pattern.test(name)) &&
+        !SOURCE_FILE.test(name) &&
+        !(inProject && index < segments.length - 1)),
+  );
+}
+
+// Protected wherever they appear, together with copies such as `.ssh-backup`.
 const PROTECTED_DIRS = [
-  "/.ssh",
-  "/.gnupg",
-  "/.aws",
-  "/.azure",
-  "/.kube",
-  "/.docker",
-  "/.codex",
-  "/.config/gh",
-  "/.config/git",
-  "/.config/gcloud",
-  "/.config/op", // 1Password CLI
-  "/.git", // git internals - refusing avoids tools mutating refs/objects
-  "/.terraform.d",
-  "/.mozilla/firefox",
-  "/.config/mozilla/firefox",
-  "/library/keychains",
-  "/library/cookies",
-  "/library/application support/firefox/profiles",
-  // Windows user profile equivalents (post drive-strip + lowercase). Roaming
-  // profiles can live outside AppData, so the Microsoft ones match anywhere.
-  "/microsoft/credentials",
-  "/microsoft/protect",
-  "/appdata/roaming/gcloud",
-  "/appdata/roaming/github cli",
-  "/appdata/roaming/mozilla/firefox/profiles",
+  ".ssh",
+  ".gnupg",
+  ".aws",
+  ".azure",
+  ".kube",
+  ".docker",
+  ".codex",
+  ".config/gh",
+  ".config/git",
+  ".config/gcloud",
+  ".config/op", // 1Password CLI
+  ".git", // git internals - refusing avoids tools mutating refs/objects
+  ".terraform.d",
+  ".mozilla/firefox",
+  ".config/mozilla/firefox",
+  "library/keychains",
+  "library/cookies",
+  "library/application support/firefox/profiles",
+  "library/mozilla/firefox/profiles",
+  "appdata/roaming/gcloud",
 ];
+
+// Common names in ordinary repositories, so they only count below a Windows
+// profile or system directory.
+const PROFILE_DIRS = [
+  "microsoft/credentials",
+  "microsoft/protect",
+  "microsoft/vault",
+  "github cli",
+  "mozilla/firefox/profiles",
+];
+
+// Parents of per-user directories. Roaming profiles are often redirected to
+// another drive or share, such as `D:\Profiles\me`.
+const PROFILE_ROOTS =
+  /^(?:users|documents and settings|profiles?|roaming)\$?$|^home\$$/;
+
+function matchesAt(
+  segments: string[],
+  start: number,
+  dir: string,
+  copies = false,
+): boolean {
+  return dir.split("/").every((name, offset) => {
+    const segment = segments[start + offset];
+    if (!segment?.startsWith(name)) return false;
+    const suffix = segment.slice(name.length);
+    return (
+      !suffix ||
+      (copies && !/^[a-z]/.test(suffix) && BACKUP_SUFFIX.test(suffix))
+    );
+  });
+}
+
+function containsDir(segments: string[], dir: string, copies = false): boolean {
+  return segments.some((_, index) => matchesAt(segments, index, dir, copies));
+}
+
+/** Where application data can start in a path below a Windows profile. */
+function profileDataStarts(path: string[]): number[] {
+  // WSL mounts drives as `/mnt/c`.
+  const offset = path[0] === "mnt" && path[1]?.length === 1 ? 2 : 0;
+  const root = path[offset] ?? "";
+  const starts: number[] = [];
+  path.forEach((segment, index) => {
+    if (segment === "appdata" || segment === "application data")
+      starts.push(index + 1, index + 2, index + 3);
+    if (index > offset && (root === "windows" || root === "programdata"))
+      starts.push(index);
+  });
+  if (PROFILE_ROOTS.test(root)) {
+    starts.push(offset + 2);
+    if (/^(?:roaming|local)$/.test(path[offset + 2] ?? ""))
+      starts.push(offset + 3);
+  }
+  return starts;
+}
+
+function isProfileDir(paths: string[][], dir: string, copies = false): boolean {
+  return paths.some((path) =>
+    profileDataStarts(path).some((start) =>
+      matchesAt(path, start, dir, copies),
+    ),
+  );
+}
 
 // Anything dropped into these per-user directories runs at the next login.
 const AUTOSTART_DIRS = [
-  "/library/launchagents",
-  "/.config/autostart",
-  "/.config/systemd/user",
-  "/.local/share/systemd/user",
-  "/start menu/programs/startup",
+  "library/launchagents",
+  ".config/autostart",
+  ".config/systemd/user",
+  ".local/share/systemd/user",
+];
+const PROFILE_AUTOSTART_DIRS = [
+  "start menu/programs/startup",
+  "microsoft/windows/start menu/programs/startup",
 ];
 
 const SYSTEM_DIRS = [
-  "/etc",
-  "/private/etc",
-  "/proc",
-  "/sys",
-  "/var/db",
-  "/var/root",
-  "/private/var/db",
-  "/private/var/root",
-  "/dev",
+  "etc",
+  "private/etc",
+  "proc",
+  "sys",
+  "var/db",
+  "var/root",
+  "private/var/db",
+  "private/var/root",
+  "dev",
 ];
 
 const WRITE_DENY_PREFIXES = [
@@ -140,64 +227,60 @@ const WRITE_DENY_PREFIXES = [
 
 export type SafetyResult = { ok: true } | { ok: false; reason: string };
 
-function basename(p: string): string {
-  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-  return i >= 0 ? p.slice(i + 1) : p;
+// Case-insensitive filesystems also fold letters such as the long s, which
+// `toLowerCase` alone keeps.
+function foldCase(text: string): string {
+  return text.toUpperCase().toLowerCase();
 }
+
+type PathReadings = {
+  /** Readings that all have to pass, starting at the root. */
+  roots: string[][];
+  /** Readings that may start with a profile, such as `//server/profiles$`. */
+  profiles: string[][];
+  /** The segments as written, without the Windows rules for names. */
+  literal: string[];
+};
 
 /**
- * Normalized readings of a path, all of which have to pass. `//a/b/c` names a
- * network share on Windows but `/a/b/c` on Unix, and a relative path may climb
- * to the root, so `../../etc` is read as `/etc` too.
+ * `//a/b/c` names a network share on Windows but `/a/b/c` on Unix. A relative
+ * path may climb to the root, so `../../etc` is read as `/etc` too.
  */
-function comparisonForms(path: string): string[] {
-  const slashed = path
+function readPath(path: string): PathReadings {
+  const slashed = foldCase(path)
     .replace(/\\/g, "/")
-    .replace(/^\/\/[?.]\/(?:unc\/)?/i, "//")
-    .replace(/^\/\/([a-z]:\/)/i, "$1")
-    .replace(/^[a-z]:/i, "");
-  const withoutShare = slashed.replace(/^\/\/[^/]+\/[^/]+(?=\/|$)/, "");
-  const forms = new Set<string>();
-  for (const reading of [slashed, withoutShare]) {
-    const form = normalizeSegments(reading);
-    forms.add(form);
-    forms.add(form.replace(/^(?:\/\.\.)+(?=\/|$)/, "") || "/");
-  }
-  return [...forms];
+    .replace(/^\/\/[?.]\/(?:unc\/)?/, "//")
+    .replace(/^\/\/([a-z]:\/)/, "$1")
+    .replace(/^[a-z]:/, "");
+  const full = toSegments(slashed, true);
+  const share = /^\/\/[^/]+(\/[^/]+)(\/[\s\S]*)?$/.exec(slashed);
+  const roots = share ? [full, toSegments(share[2] ?? "", true)] : [full];
+  return {
+    roots,
+    profiles: share
+      ? [...roots, toSegments(share[1] + (share[2] ?? ""), true)]
+      : roots,
+    literal: toSegments(slashed, false),
+  };
 }
 
-function normalizeSegments(path: string): string {
+function toSegments(path: string, windowsNames: boolean): string[] {
   const segments: string[] = [];
   for (const raw of path.split("/")) {
-    const segment = raw.split(":")[0].trimEnd();
-    if (!segment || segment === ".") continue;
+    // Windows ignores stream names, trailing dots and trailing spaces.
+    const segment = windowsNames ? raw.split(":")[0].trimEnd() : raw;
     if (segment === "..") {
-      if (segments.length && segments[segments.length - 1] !== "..")
-        segments.pop();
-      else if (!path.startsWith("/")) segments.push(segment);
-    } else {
-      const clean = segment.replace(/[. ]+$/, "");
-      if (clean) segments.push(clean.toLowerCase());
+      segments.pop();
+      continue;
     }
+    const name = windowsNames
+      ? segment.replace(/[. ]+$/, "")
+      : segment === "."
+        ? ""
+        : segment;
+    if (name) segments.push(name);
   }
-  return `/${segments.join("/")}`;
-}
-
-function isUnderProtected(cmp: string, dir: string): boolean {
-  // Protected dirs (`/.ssh`, `/.config/gh`, …) live under the user's home or
-  // somewhere else in the tree - they are NOT root-anchored. Match the dir as
-  // a path-segment substring: append `/` to both sides so we don't match
-  // false positives like `/.sshx` against `/.ssh`.
-  //
-  //   "/users/me/.ssh/config" + "/" → contains "/.ssh/" ✓
-  //   "/users/me/.ssh"        + "/" → contains "/.ssh/" ✓
-  //   "/users/me/.sshx/file"  + "/" → does not contain "/.ssh/" ✓
-  return `${cmp}/`.includes(`${dir}/`);
-}
-
-function describeProtected(dir: string): string {
-  // "/.ssh" -> ".ssh", "/.config/gh" -> ".config/gh"
-  return dir.replace(/^\//, "");
+  return segments;
 }
 
 export function checkReadable(path: string): SafetyResult {
@@ -210,34 +293,31 @@ export function checkReadable(path: string): SafetyResult {
     return { ok: false, reason: "Refused: path contains control bytes." };
   }
 
-  const forms = comparisonForms(path);
-  for (const base of [path, ...forms].map(basename)) {
-    if (isSecretBasename(base)) {
+  const { roots, profiles, literal } = readPath(path);
+  for (const segments of [literal, ...roots]) {
+    const secret = findSecretSegment(segments);
+    if (secret !== undefined) {
       return {
         ok: false,
-        reason: `Refused: "${base}" matches a sensitive-file pattern.`,
+        reason: `Refused: "${secret}" matches a sensitive-file pattern.`,
       };
     }
   }
 
-  for (const dir of SYSTEM_DIRS) {
-    if (forms.some((cmp) => `${cmp}/`.startsWith(`${dir}/`))) {
-      return {
+  const dir =
+    SYSTEM_DIRS.find((dir) =>
+      roots.some((segments) => matchesAt(segments, 0, dir)),
+    ) ??
+    PROTECTED_DIRS.find((dir) =>
+      roots.some((segments) => containsDir(segments, dir, true)),
+    ) ??
+    PROFILE_DIRS.find((dir) => isProfileDir(profiles, dir, true));
+  return dir === undefined
+    ? { ok: true }
+    : {
         ok: false,
-        reason: `Refused: path is inside a protected directory (${describeProtected(dir)}).`,
+        reason: `Refused: path is inside a protected directory (${dir}).`,
       };
-    }
-  }
-  for (const dir of PROTECTED_DIRS) {
-    if (forms.some((cmp) => isUnderProtected(cmp, dir))) {
-      return {
-        ok: false,
-        reason: `Refused: path is inside a protected directory (${describeProtected(dir)}).`,
-      };
-    }
-  }
-
-  return { ok: true };
 }
 
 export function checkWritable(path: string): SafetyResult {
@@ -245,24 +325,21 @@ export function checkWritable(path: string): SafetyResult {
   const r = checkReadable(path);
   if (!r.ok) return r;
 
-  const forms = comparisonForms(path);
-  for (const prefix of WRITE_DENY_PREFIXES) {
-    if (forms.some((cmp) => `${cmp}/`.startsWith(prefix))) {
-      return {
+  const { roots, profiles } = readPath(path);
+  const denied =
+    WRITE_DENY_PREFIXES.find((prefix) =>
+      roots.some((segments) => `/${segments.join("/")}/`.startsWith(prefix)),
+    )?.replace(/\/$/, "") ??
+    AUTOSTART_DIRS.find((dir) =>
+      roots.some((segments) => containsDir(segments, dir)),
+    ) ??
+    PROFILE_AUTOSTART_DIRS.find((dir) => isProfileDir(profiles, dir));
+  return denied === undefined
+    ? { ok: true }
+    : {
         ok: false,
-        reason: `Refused: writes under "${prefix.replace(/\/$/, "")}" are not allowed.`,
+        reason: `Refused: writes under "${denied}" are not allowed.`,
       };
-    }
-  }
-  for (const dir of AUTOSTART_DIRS) {
-    if (forms.some((cmp) => isUnderProtected(cmp, dir))) {
-      return {
-        ok: false,
-        reason: `Refused: writes under "${describeProtected(dir)}" are not allowed.`,
-      };
-    }
-  }
-  return { ok: true };
 }
 
 // Rust reports `io::Error` text, whose message is localized on Windows but
@@ -334,6 +411,42 @@ async function resolveThroughAncestor(
 }
 
 /**
+ * Removes `.` and `..` from a composed path. A backslash only separates names
+ * below a drive or share, on Unix it belongs to the name.
+ */
+function collapseDots(path: string): string {
+  const root = /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.exec(path)?.[0] ?? "";
+  const segments: string[] = [];
+  let changed = false;
+  for (const segment of path.slice(root.length).split(root ? /[\\/]/ : "/")) {
+    if (segment === "..") segments.pop();
+    else if (segment && segment !== ".") segments.push(segment);
+    changed ||= segment === "." || segment === "..";
+  }
+  return changed ? `${root}/${segments.join("/")}` : path;
+}
+
+/**
+ * Resolves until no `..` is left. Dropping one can put a link that was never
+ * resolved back on the path, as in `missing/../link/file`.
+ */
+async function resolveCanonical(
+  path: string,
+  canonicalize: (p: string) => Promise<string>,
+): Promise<CanonicalResult> {
+  let next = path;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const resolved = await resolveThroughAncestor(next, canonicalize);
+    if (!resolved.ok) return resolved;
+    next = collapseDots(resolved.canonical);
+    if (next !== resolved.canonical) continue;
+    if (next.split(/[\\/]/).includes("..")) break;
+    return resolved;
+  }
+  return unresolvedPath("parent segments remain");
+}
+
+/**
  * Two-phase safety check that also defends against symlink traversal: first
  * checks the literal path, then resolves it via the native FS and re-checks
  * the result. A symlink at `./innocent.txt` pointing into `~/.ssh/id_rsa` is
@@ -349,7 +462,7 @@ export async function checkReadableCanonical(
 ): Promise<CanonicalResult> {
   const initial = checkReadable(path);
   if (!initial.ok) return initial;
-  const resolved = await resolveThroughAncestor(path, canonicalize);
+  const resolved = await resolveCanonical(path, canonicalize);
   if (!resolved.ok) return resolved;
   // Always recheck - even when canonicalize returns the same string, the
   // checks themselves can have OS-specific gaps (NTFS streams, trailing
@@ -364,7 +477,7 @@ export async function checkWritableCanonical(
 ): Promise<CanonicalResult> {
   const initial = checkWritable(path);
   if (!initial.ok) return initial;
-  const resolved = await resolveThroughAncestor(path, canonicalize);
+  const resolved = await resolveCanonical(path, canonicalize);
   if (!resolved.ok) return resolved;
   const recheck = checkWritable(resolved.canonical);
   return recheck.ok ? resolved : recheck;
@@ -429,9 +542,21 @@ export function checkTerminalPaste(command: string): SafetyResult {
     : { ok: false, reason: "Refused: empty command." };
 }
 
-// `~`, `~user`, `$HOME`, `${HOME}` and expansions such as `${HOME:-/}`.
-const HOME_TARGET =
-  /^(?:~[\w.-]*(?=\/|$)|\$HOME(?=[/*]|$)|\$\{HOME\b[^}]*(?:\}|$))/;
+/**
+ * Length of a leading `~`, `~user`, `$HOME`, `${HOME}` or an expansion such as
+ * `${HOME:-${HOME}}`, whose braces may nest. 0 for any other target.
+ */
+function homePrefixLength(target: string): number {
+  const plain = /^(?:~[\w.-]*(?=\/|$)|\$HOME(?=[/*]|$))/.exec(target);
+  if (plain) return plain[0].length;
+  if (!/^\$\{HOME\b/.test(target)) return 0;
+  let depth = 0;
+  for (let at = 1; at < target.length; at++) {
+    if (target[at] === "{") depth++;
+    else if (target[at] === "}" && --depth === 0) return at + 1;
+  }
+  return target.length;
+}
 
 /** Drops `.` and resolves `..`, which cannot climb above the start. */
 function normalizeTarget(path: string): string[] {
@@ -454,7 +579,10 @@ const matchesEverything = (segments: string[]) =>
  */
 function destructiveRmTarget(raw: string): "root" | "home" | null {
   // The shell removes quotes and escapes, also inside the command name.
-  const command = raw.replace(/['"\\]/g, "");
+  // `$IFS` expands to blanks, and `$9` after it ends the name with nothing.
+  const command = raw
+    .replace(/['"\\]/g, "")
+    .replace(/(?:\$\{IFS\b[^}]*\}|\$IFS(?!\w))(?:\$\d)?/g, " ");
   // `--rm` flags of other tools are not an rm invocation.
   for (const { 0: match, index } of command.matchAll(/(?:^|[^\w-])rm\s/g)) {
     const args = command.slice(index + match.length).split(/[;&|()`<>]/, 1)[0];
@@ -483,9 +611,9 @@ function destructiveRmTarget(raw: string): "root" | "home" | null {
         if (matchesEverything(normalizeTarget(target))) return "root";
         continue;
       }
-      const home = HOME_TARGET.exec(target);
+      const home = homePrefixLength(target);
       if (!home) continue;
-      const rest = normalizeTarget(target.slice(home[0].length));
+      const rest = normalizeTarget(target.slice(home));
       if (force || matchesEverything(rest)) return "home";
     }
   }

@@ -77,27 +77,60 @@ fn file_stamp(path: &std::path::Path) -> Result<Option<FileStamp>, String> {
 struct FileLock(#[allow(dead_code)] fs::File);
 
 #[cfg(target_os = "linux")]
+const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(target_os = "linux")]
+const MAX_STORE_BYTES: u64 = 2 * 1024 * 1024;
+
+#[cfg(target_os = "linux")]
 impl FileLock {
-    fn acquire(store: &std::path::Path, operation: libc::c_int) -> Result<Self, String> {
+    fn acquire(store: &std::path::Path, operation: libc::c_int) -> Result<Option<Self>, String> {
         use std::os::fd::AsRawFd;
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = fs::OpenOptions::new()
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let lock_path = store.with_extension("json.lock");
+        let is_read = operation == libc::LOCK_SH;
+        let file = match fs::OpenOptions::new()
             .read(true)
-            .write(true)
-            .create(true)
+            .write(!is_read)
+            .create(!is_read)
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(store.with_extension("json.lock"))
-            .map_err(|e| format!("secrets lock: {e}"))?;
-        // Closing the file releases the lock.
-        while unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                return Err(format!("secrets lock: {error}"));
+            .open(&lock_path)
+        {
+            Ok(file) => file,
+            Err(error)
+                if is_read
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound
+                            | std::io::ErrorKind::PermissionDenied
+                            | std::io::ErrorKind::ReadOnlyFilesystem
+                    ) =>
+            {
+                return Ok(None);
             }
+            Err(error) => return Err(format!("secrets lock: {error}")),
+        };
+        if !is_read {
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
-        Ok(Self(file))
+        let deadline = std::time::Instant::now() + LOCK_TIMEOUT;
+        // Closing the file releases the lock. Use LOCK_NB so a hung peer
+        // cannot wedge all secrets IPC indefinitely.
+        while unsafe { libc::flock(file.as_raw_fd(), operation | libc::LOCK_NB) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            if error.kind() == std::io::ErrorKind::WouldBlock
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
+            }
+            return Err(format!("secrets lock: {error}"));
+        }
+        Ok(Some(Self(file)))
     }
 }
 
@@ -139,17 +172,27 @@ fn secure_store_dir(dir: &std::path::Path) -> std::io::Result<()> {
 pub(crate) fn read_store_at(path: &std::path::Path) -> Result<HashMap<String, String>, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
-    let mut bytes = Vec::new();
-    let read = fs::OpenOptions::new()
+    let file = match fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
-        .and_then(|mut file| file.read_to_end(&mut bytes));
-    match read {
-        Ok(_) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
-        Err(error) => Err(error.to_string()),
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("secrets store is not a regular file".into());
     }
+    let mut bytes = Vec::new();
+    file.take(MAX_STORE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_STORE_BYTES {
+        return Err("secrets store exceeds maximum size".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
 // Some filesystems cannot sync a directory at all, which is not a failure.
@@ -193,8 +236,10 @@ impl SecretsState {
         path: &std::path::Path,
         read: impl FnOnce(&HashMap<String, String>) -> R,
     ) -> Result<R, String> {
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        // Acquire the cross-process lock before the in-process mutex so a slow
+        // peer never blocks unrelated cache operations.
         let _lock = FileLock::acquire(path, libc::LOCK_SH)?;
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         // Stamp before reading: a racing edit then looks stale next time.
         let stamp = file_stamp(path)?;
         let cached = match cache.take() {
@@ -210,15 +255,22 @@ impl SecretsState {
     fn update(
         &self,
         path: &std::path::Path,
-        update: impl FnOnce(&mut HashMap<String, String>),
+        mut update: impl FnMut(&mut HashMap<String, String>),
     ) -> Result<(), String> {
+        let _lock = FileLock::acquire(path, libc::LOCK_EX)?;
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         // Never start from the cache: that would undo external edits.
         *cache = None;
-        let _lock = FileLock::acquire(path, libc::LOCK_EX)?;
-        let mut map = read_store_at(path)?;
-        update(&mut map);
-        write_store_at(path, &map)
+        for _ in 0..2 {
+            let before = file_stamp(path)?;
+            let mut map = read_store_at(path)?;
+            update(&mut map);
+            if file_stamp(path)? != before {
+                continue;
+            }
+            return write_store_at(path, &map);
+        }
+        Err("conflict: secrets store modified concurrently".into())
     }
 }
 
@@ -287,7 +339,7 @@ pub async fn secrets_set(
     {
         with_state(app, move |state, path| {
             state.update(path, |m| {
-                m.insert(key(&service, &account), password);
+                m.insert(key(&service, &account), password.clone());
             })
         })
         .await
@@ -386,7 +438,7 @@ mod tests {
         let set = |name: &str, value: &str| {
             let (name, value) = (name.to_owned(), value.to_owned());
             state.update(&p, |m| {
-                m.insert(name, value);
+                m.insert(name.clone(), value.clone());
             })
         };
 

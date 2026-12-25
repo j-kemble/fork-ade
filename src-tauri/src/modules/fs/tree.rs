@@ -1,6 +1,7 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::fs::Metadata;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -153,6 +154,28 @@ pub async fn fs_read_dir(
     .await
 }
 
+/// Metadata for a guarded listing, and whether it describes a broken link.
+/// `None` for secrets and links to them, whose targets are never touched.
+fn non_secret_metadata(path: &Path) -> Option<(Metadata, bool)> {
+    if secret_path(path) {
+        return None;
+    }
+    let own = std::fs::symlink_metadata(path).ok()?;
+    if !own.file_type().is_symlink() {
+        return Some((own, false));
+    }
+    let Ok(target) = std::fs::canonicalize(path) else {
+        let target = path.parent()?.join(std::fs::read_link(path).ok()?);
+        return (!secret_path(&target)).then_some((own, true));
+    };
+    if secret_path(&target) {
+        return None;
+    }
+    // The target may have been swapped for a link since, so do not follow it.
+    let meta = std::fs::symlink_metadata(&target).ok()?;
+    (!meta.file_type().is_symlink()).then_some((meta, false))
+}
+
 fn read_dir_sync(
     path: &Path,
     show_hidden: bool,
@@ -187,19 +210,18 @@ fn read_dir_sync(
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            if exclude_secrets && secret_path(&entry.path()) {
-                return None;
-            }
-
-            // `metadata()` follows symlinks → it returns the target's stat in
-            // one syscall (file_type + size + mtime all derived from it). We
-            // fall back to `symlink_metadata` for broken symlinks so we don't
-            // silently drop them from the listing.
-            let (meta, was_symlink) = match std::fs::metadata(entry.path()) {
-                Ok(m) => (Some(m), false),
-                Err(_) => (entry.metadata().ok(), true),
+            let (meta, was_symlink) = if exclude_secrets {
+                non_secret_metadata(&entry.path())?
+            } else {
+                // `metadata()` follows symlinks → it returns the target's stat
+                // in one syscall (file_type + size + mtime all derived from
+                // it). We fall back to `symlink_metadata` for broken symlinks
+                // so we don't silently drop them from the listing.
+                match std::fs::metadata(entry.path()) {
+                    Ok(meta) => (meta, false),
+                    Err(_) => (entry.metadata().ok()?, true),
+                }
             };
-            let meta = meta?;
 
             let kind = if was_symlink {
                 EntryKind::Symlink
@@ -285,7 +307,7 @@ pub async fn list_subdirs(
 
 #[cfg(test)]
 mod tests {
-    use super::{natural_cmp, read_dir_sync};
+    use super::{natural_cmp, read_dir_sync, EntryKind};
     use std::cmp::Ordering;
 
     #[test]
@@ -310,6 +332,41 @@ mod tests {
             std::os::unix::fs::symlink(&keys, &link).unwrap();
             assert!(names(&link, true).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarded_listings_hide_links_to_secrets() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside = outside.path().canonicalize().unwrap();
+        std::fs::write(outside.join("server.pem"), "secret").unwrap();
+        std::fs::write(outside.join("notes.txt"), "hello").unwrap();
+        std::fs::create_dir(outside.join(".ssh")).unwrap();
+        symlink(outside.join("server.pem"), root.join("key-link")).unwrap();
+        symlink(outside.join(".ssh"), root.join("dir-link")).unwrap();
+        symlink(root.join("key-link"), root.join("chained")).unwrap();
+        symlink("gone/.env", root.join("broken-secret")).unwrap();
+        symlink("gone/notes.txt", root.join("broken")).unwrap();
+        symlink(outside.join("notes.txt"), root.join("plain")).unwrap();
+
+        assert_eq!(read_dir_sync(&root, true, false, false).unwrap().len(), 6);
+        let listed: Vec<_> = read_dir_sync(&root, true, false, true)
+            .unwrap()
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.name,
+                    matches!(entry.kind, EntryKind::Symlink),
+                    entry.size,
+                )
+            })
+            .collect();
+        assert_eq!(listed[0].0, "broken");
+        assert!(listed[0].1);
+        assert_eq!(listed[1..], [("plain".to_string(), false, 5)]);
     }
 
     fn sorted(mut v: Vec<&str>) -> Vec<&str> {

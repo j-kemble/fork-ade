@@ -14,17 +14,18 @@ impl EarlyCancels {
         self.0.retain(|(_, time)| time.elapsed() < TTL);
     }
 
-    pub(crate) fn record(&mut self, id: String) {
+    pub(crate) fn record(&mut self, id: String) -> bool {
         if id.len() > MAX_ID_BYTES {
-            return;
+            return false;
         }
         self.expire();
         self.0.retain(|(pending, _)| *pending != id);
-        if self.0.len() >= CAP {
-            log::warn!("too many early cancellations, dropping the oldest one");
+        let evicted = self.0.len() >= CAP;
+        if evicted {
             self.0.pop_front();
         }
         self.0.push_back((id, Instant::now()));
+        evicted
     }
 
     pub(crate) fn take(&mut self, id: &str) -> bool {

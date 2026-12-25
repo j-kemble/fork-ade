@@ -14,6 +14,7 @@ import {
   decodeBufferedResponse,
   localProxyFetch,
   MAX_REQUEST_BODY_BYTES,
+  MAX_TOTAL_STREAM_QUEUE_BYTES,
   MAX_UNREAD_BYTES,
   proxyFetch,
 } from "@/modules/ai/lib/proxyFetch";
@@ -254,6 +255,142 @@ describe("proxy fetch", () => {
     expect(invoke).toHaveBeenLastCalledWith("ai_http_cancel", {
       requestId: expect.any(String),
     });
+  });
+
+  describe("unread data across responses", () => {
+    const part = new Uint8Array(MAX_UNREAD_BYTES / 4).fill(7);
+    const parts = MAX_TOTAL_STREAM_QUEUE_BYTES / part.length;
+
+    async function open(signal?: AbortSignal) {
+      let send = (_frame: ArrayBuffer) => {};
+      invoke.mockImplementation(async (command, args) => {
+        if (command !== "ai_http_stream") return;
+        send = (data) => args.onEvent.onmessage(data);
+        send(headers());
+      });
+      const response = await proxyFetch("https://example.com", { signal });
+      return { response, send };
+    }
+
+    // Fills the shared limit and returns how to empty it again.
+    async function fill(signal?: AbortSignal) {
+      const streams = [await open(signal), await open(signal)];
+      for (let i = 0; i < parts; i++) streams[i % 2].send(frame(2, part));
+      return streams;
+    }
+
+    async function expectFull() {
+      const { response, send } = await open();
+      send(frame(2, Uint8Array.of(1)));
+      await expect(response.arrayBuffer()).rejects.toThrow("over 32 MiB");
+    }
+
+    it("frees the shared limit when responses are read", async () => {
+      const streams = await fill();
+      await expectFull();
+      for (const { response, send } of streams) {
+        send(frame(3));
+        expect((await response.arrayBuffer()).byteLength).toBe(
+          MAX_UNREAD_BYTES,
+        );
+      }
+      for (const { response } of await fill()) await response.body?.cancel();
+    });
+
+    it("frees the shared limit on cancel, abort and upstream errors", async () => {
+      for (const { response } of await fill()) await response.body?.cancel();
+
+      const abort = new AbortController();
+      await fill(abort.signal);
+      await expectFull();
+      abort.abort();
+
+      for (const { response, send } of await fill()) {
+        send(frame(4, encoder.encode("upstream failed")));
+        await expect(response.text()).rejects.toThrow("upstream failed");
+      }
+      for (const { response } of await fill()) await response.body?.cancel();
+    });
+
+    it("counts a chunk until the reader takes it, also after the end", async () => {
+      const [first, second] = await fill();
+      first.send(frame(3));
+      await expectFull();
+      const reader = first.response.body?.getReader();
+      expect((await reader?.read())?.value?.length).toBe(part.length);
+      const third = await open();
+      third.send(frame(2, part));
+      expect((await reader?.read())?.value?.length).toBe(part.length * 3);
+      expect(await reader?.read()).toEqual({ done: true, value: undefined });
+      await third.response.body?.cancel();
+      await second.response.body?.cancel();
+    });
+  });
+
+  it("delivers each chunk once to a reader that is already waiting", async () => {
+    let send = (_frame: ArrayBuffer) => {};
+    invoke.mockImplementation(async (_command, args) => {
+      send = (data) => args.onEvent.onmessage(data);
+      send(headers());
+    });
+    const response = await proxyFetch("https://example.com");
+    const reader = response.body?.getReader();
+    for (const value of [1, 2, 3]) {
+      const read = reader?.read();
+      await new Promise((resolve) => setTimeout(resolve));
+      send(frame(2, Uint8Array.of(value)));
+      expect([...((await read)?.value ?? [])]).toEqual([value]);
+    }
+    const last = reader?.read();
+    send(frame(3));
+    expect((await last)?.done).toBe(true);
+  });
+
+  it("keeps the origin and body on nested clones", async () => {
+    invoke.mockImplementation(async (_command, args) => {
+      const head = {
+        status: 200,
+        headers: [["x-test", "value"]],
+        finalUrl: "https://example.com/next",
+        redirected: true,
+      };
+      args.onEvent.onmessage(frame(1, encoder.encode(JSON.stringify(head))));
+      args.onEvent.onmessage(frame(2, encoder.encode("body")));
+      args.onEvent.onmessage(frame(3));
+    });
+    const response = await proxyFetch("https://example.com");
+    const clone = response.clone();
+    for (const copy of [clone, clone.clone(), response]) {
+      expect(copy).toBeInstanceOf(Response);
+      expect(copy.url).toBe("https://example.com/next");
+      expect(copy.redirected).toBe(true);
+      expect(copy.headers.get("x-test")).toBe("value");
+      expect(await copy.text()).toBe("body");
+    }
+    expect(() => response.clone()).toThrow(TypeError);
+  });
+
+  it.each([
+    { status: 99, headers: [] },
+    { status: 1000, headers: [] },
+    { status: 200, headers: [["bad name", "value"]] },
+    { status: 200, headers: [["x-test", "a\nb"]] },
+    { status: 200 },
+  ])("rejects once and cancels upstream for the head %j", async (head) => {
+    let send = (_frame: ArrayBuffer) => {};
+    invoke.mockImplementation(async (command, args) => {
+      if (command !== "ai_http_stream") return;
+      send = (data) => args.onEvent.onmessage(data);
+      send(frame(1, encoder.encode(JSON.stringify(head))));
+    });
+    await expect(proxyFetch("https://example.com")).rejects.toThrow(
+      "Invalid HTTP proxy response",
+    );
+    send(frame(2, Uint8Array.of(1)));
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+      "ai_http_stream",
+      "ai_http_cancel",
+    ]);
   });
 
   it("forwards the redirect mode and reports where the response came from", async () => {

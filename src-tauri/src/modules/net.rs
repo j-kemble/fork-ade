@@ -40,7 +40,9 @@ const MAX_IN_FLIGHT_BYTES: usize = 128 * 1024 * 1024;
 const DNS_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 const DNS_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_ORPHAN_CAP: usize = 64;
+const BASE64_QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 static DNS_LOOKUPS: DnsLimits = DnsLimits::new(16);
+static CLIENT_BUILDS: Semaphore = Semaphore::const_new(4);
 const MAX_CLIENTS: usize = 16;
 const CANCELLED: &str = "request cancelled";
 const STREAM_EXPIRED: &str = "HTTP stream exceeded 15 minutes";
@@ -63,11 +65,13 @@ struct ByteReservation {
 
 impl ByteReservation {
     fn grow(&mut self, bytes: usize) -> Result<(), String> {
-        let previous = self.total.fetch_add(bytes, Ordering::AcqRel);
-        if previous + bytes > MAX_IN_FLIGHT_BYTES {
-            self.total.fetch_sub(bytes, Ordering::AcqRel);
-            return Err("HTTP proxy memory budget exceeded".into());
-        }
+        self.total
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |previous| {
+                previous
+                    .checked_add(bytes)
+                    .filter(|&next| next <= MAX_IN_FLIGHT_BYTES)
+            })
+            .map_err(|_| "HTTP proxy memory budget exceeded".to_string())?;
         self.bytes += bytes;
         Ok(())
     }
@@ -146,11 +150,17 @@ impl NetState {
         if id.len() > MAX_ID_BYTES {
             return;
         }
-        let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sender) = flights.active.get(&id) {
-            let _ = sender.send(true);
-        } else {
-            flights.early.record(id);
+        let evicted = {
+            let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(sender) = flights.active.get(&id) {
+                let _ = sender.send(true);
+                false
+            } else {
+                flights.early.record(id)
+            }
+        };
+        if evicted {
+            log::warn!("too many early HTTP cancellations, dropping the oldest one");
         }
     }
 
@@ -176,6 +186,13 @@ impl NetState {
             ips,
             timeout,
         };
+        if let Some(client) = cached_client(
+            &mut self.clients.lock().unwrap_or_else(|e| e.into_inner()),
+            &key,
+        ) {
+            return Ok(client);
+        }
+        let _build = CLIENT_BUILDS.acquire().await.map_err(|e| e.to_string())?;
         if let Some(client) = cached_client(
             &mut self.clients.lock().unwrap_or_else(|e| e.into_inner()),
             &key,
@@ -556,31 +573,18 @@ impl DnsLimits {
     }
 }
 
-/// Counts a lookup thread as orphaned while its caller is gone and it is
-/// still running. Both sides swap the flag, and the later one settles.
-struct LookupOwner(&'static DnsLimits, Arc<AtomicBool>);
-struct LookupThread(&'static DnsLimits, Arc<AtomicBool>);
+/// Holds a reserved lookup slot until the blocking thread exits.
+struct LookupSlot(&'static DnsLimits);
 
-impl Drop for LookupOwner {
+impl Drop for LookupSlot {
     fn drop(&mut self) {
-        // Count first, so the thread can never subtract before the addition.
-        self.0.orphans.fetch_add(1, Ordering::AcqRel);
-        if self.1.swap(true, Ordering::AcqRel) {
-            self.0.orphans.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
-}
-
-impl Drop for LookupThread {
-    fn drop(&mut self) {
-        if self.1.swap(true, Ordering::AcqRel) {
-            self.0.orphans.fetch_sub(1, Ordering::AcqRel);
-        }
+        self.0.orphans.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
 // A hung getaddrinfo call cannot be interrupted. Its permit is released when
-// the caller stops waiting, and a separate cap limits the threads left behind.
+// the caller stops waiting, and a separate atomically reserved slot limits the
+// total threads left behind.
 async fn bounded_lookup(
     name: String,
     lookup: LookupFn,
@@ -591,15 +595,18 @@ async fn bounded_lookup(
         .await
         .map_err(|_| "dns: too many lookups in progress")?
         .map_err(|e| e.to_string())?;
-    if limits.orphans.load(Ordering::Acquire) >= DNS_ORPHAN_CAP {
-        return Err("dns: too many stalled lookups".into());
-    }
-    let settled = Arc::new(AtomicBool::new(false));
-    let thread = LookupThread(limits, settled.clone());
-    let _owner = LookupOwner(limits, settled);
+    limits
+        .orphans
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            (count < DNS_ORPHAN_CAP).then_some(count + 1)
+        })
+        .map_err(|_| "dns: too many stalled lookups".to_string())?;
+    let slot = LookupSlot(limits);
+    let abandoned = SetOnDrop(Arc::default());
+    let flag = abandoned.0.clone();
     let task = tokio::task::spawn_blocking(move || {
-        let thread = thread;
-        if thread.1.load(Ordering::Acquire) {
+        let _slot = slot;
+        if flag.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
         lookup(&name)
@@ -720,9 +727,11 @@ async fn send_vetted(
         {
             return Err("HTTP request must stay on loopback".into());
         }
-        let client = state
-            .client(&req.url, vetted.clone(), policy.total_timeout)
-            .await?;
+        let client = tokio::select! {
+            biased;
+            _ = cancelled(cancel) => return Err(CANCELLED.into()),
+            client = state.client(&req.url, vetted.clone(), policy.total_timeout) => client?,
+        };
         let mut request = client
             .request(req.method.clone(), req.url.clone())
             .headers(req.headers.clone());
@@ -770,9 +779,13 @@ async fn ping(state: &NetState, base_url: &str) -> Result<u16, String> {
         Url::parse(&format!("{trimmed}/models")).map_err(|e| format!("invalid url: {e}"))?;
     let _flight = state.register(None)?;
     let addrs = resolve_vetted(&parsed, true, system_lookup).await?;
-    state
-        .client(&parsed, addrs, Some(Duration::from_secs(5)))
-        .await?
+    let client = tokio::time::timeout(
+        Duration::from_secs(5),
+        state.client(&parsed, addrs, Some(Duration::from_secs(5))),
+    )
+    .await
+    .map_err(|_| "HTTP client build timed out".to_string())??;
+    client
         .get(parsed)
         .send()
         .await
@@ -791,11 +804,25 @@ struct ResponseHead {
 }
 
 fn header_text(value: &HeaderValue) -> String {
-    let bytes = value.as_bytes();
-    std::str::from_utf8(bytes).map_or_else(
-        |_| bytes.iter().copied().map(char::from).collect(),
-        str::to_owned,
-    )
+    let mut out = String::with_capacity(value.len());
+    for chunk in value.as_bytes().utf8_chunks() {
+        out.push_str(chunk.valid());
+        for &byte in chunk.invalid() {
+            out.push(char::from(byte));
+        }
+    }
+    out
+}
+
+fn json_escaped_bound(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .map(|&byte| match byte {
+            b'"' | b'\\' => 2,
+            0..=0x1f | 0x7f..=0xff => 6,
+            _ => 1,
+        })
+        .sum()
 }
 
 fn response_head(
@@ -808,12 +835,14 @@ fn response_head(
     if headers.len() > MAX_RESPONSE_HEADERS {
         return Err("too many HTTP response headers".into());
     }
-    // Refuse an oversized head before copying any of it.
+    // Bound worst-case JSON escaping before copying or serializing any header.
     let size: usize = headers
         .iter()
-        .map(|(name, value)| name.as_str().len() + value.len())
+        .map(|(name, value)| {
+            json_escaped_bound(name.as_str().as_bytes()) + json_escaped_bound(value.as_bytes()) + 8
+        })
         .sum();
-    if size + url.as_str().len() > MAX_HEAD_BYTES {
+    if size + json_escaped_bound(url.as_str().as_bytes()) > MAX_HEAD_BYTES {
         return Err(TOO_LARGE.into());
     }
     let mut final_url = url.clone();
@@ -893,7 +922,10 @@ async fn decode_large(
     encoded: String,
     mut reservation: ByteReservation,
 ) -> Result<(Vec<u8>, ByteReservation), String> {
-    let permit = BASE64_DECODES.acquire().await.map_err(|e| e.to_string())?;
+    let permit = tokio::time::timeout(BASE64_QUEUE_TIMEOUT, BASE64_DECODES.acquire())
+        .await
+        .map_err(|_| "base64 decode queue timed out".to_string())?
+        .map_err(|e| e.to_string())?;
     let abandoned = SetOnDrop(Arc::default());
     let flag = abandoned.0.clone();
     tokio::task::spawn_blocking(move || {
@@ -931,6 +963,9 @@ async fn request_body(
                     decoded = decode_large(encoded, reservation) => decoded?,
                 }
             } else {
+                if *flight.receiver.borrow() {
+                    return Err(CANCELLED.into());
+                }
                 let decoded = decode_base64(&encoded, &AtomicBool::new(false))?;
                 reservation.shrink_to(decoded.len());
                 (decoded, reservation)
@@ -1062,12 +1097,13 @@ fn coalesce(
     }
     let mut merged = Vec::from(first);
     let mut end = None;
-    // Bounded by polls too, since a chunk may be empty.
+    // Stop on empty ready chunks so a stream of empty frames cannot busy-poll.
     for _ in 0..COALESCE_BYTES {
         if merged.len() >= COALESCE_BYTES {
             break;
         }
         match stream.next().now_or_never() {
+            Some(Some(Ok(bytes))) if bytes.is_empty() => break,
             Some(Some(Ok(bytes))) => merged.extend_from_slice(&bytes),
             Some(Some(Err(error))) => end = Some(Err(error)),
             Some(None) => end = Some(Ok(())),
@@ -1086,6 +1122,7 @@ async fn forward_body(
     mut stream: impl Stream<Item = Result<Bytes, String>> + Unpin,
     deadline: tokio::time::Instant,
     cancel: &mut watch::Receiver<bool>,
+    state: &NetState,
     mut emit: impl FnMut(&[u8]) -> bool,
 ) -> Result<bool, String> {
     let mut received = 0;
@@ -1117,8 +1154,14 @@ async fn forward_body(
         if frames > MAX_STREAM_FRAMES {
             return Err("HTTP stream exceeds 500000 frames".into());
         }
-        if !bytes.is_empty() && !emit(&bytes) {
-            return Ok(false);
+        if tokio::time::Instant::now() >= deadline {
+            return Err(STREAM_EXPIRED.into());
+        }
+        if !bytes.is_empty() {
+            let _reservation = state.reserve(bytes.len())?;
+            if !emit(&bytes) {
+                return Ok(false);
+            }
         }
         if let Some(end) = end {
             return end.map(|()| true);
@@ -1147,6 +1190,9 @@ async fn run_stream(
         ),
     )
     .await?;
+    if tokio::time::Instant::now() >= deadline {
+        return Err(STREAM_EXPIRED.into());
+    }
     let head = response_head(
         response.status(),
         response.headers(),
@@ -1156,14 +1202,16 @@ async fn run_stream(
     if tokio::time::Instant::now() >= deadline {
         return Err(STREAM_EXPIRED.into());
     }
+    let _head_reservation = flight.state.reserve(head.len())?;
     if on_event.send(frame(1, &head)).is_err() {
         return Ok(());
     }
+    drop(_head_reservation);
     let body = response
         .bytes_stream()
         .map(|item| item.map_err(|e| e.without_url().to_string()));
     let emit = |bytes: &[u8]| on_event.send(frame(2, bytes)).is_ok();
-    if forward_body(body, deadline, &mut flight.receiver, emit).await? {
+    if forward_body(body, deadline, &mut flight.receiver, flight.state, emit).await? {
         let _ = on_event.send(frame(3, &[]));
     }
     Ok(())
@@ -1188,13 +1236,28 @@ pub async fn ai_http_stream(
 ) -> Result<(), String> {
     // Covers decoding the body as well as the upstream exchange.
     let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
-    let policy = RequestPolicy {
-        redirect: self::redirect_mode(redirect_mode.as_deref())?,
-        loopback_only: loopback_only.unwrap_or(false),
-        header_timeout: header_timeout(header_timeout_ms),
-        ..RequestPolicy::default()
-    };
     let mut flight = state.register(request_id)?;
+    let parsed_redirect = self::redirect_mode(redirect_mode.as_deref());
+    let policy = match parsed_redirect {
+        Ok(redirect) => RequestPolicy {
+            redirect,
+            loopback_only: loopback_only.unwrap_or(false),
+            header_timeout: header_timeout(header_timeout_ms),
+            ..RequestPolicy::default()
+        },
+        Err(error) => {
+            let _ = stream_request(
+                Err(error),
+                false,
+                RequestPolicy::default(),
+                deadline,
+                &mut flight,
+                &on_event,
+            )
+            .await;
+            return Ok(());
+        }
+    };
     let decoded = request_body(body, body_text, body_base64, &mut flight);
     let req = tokio::time::timeout_at(deadline, decoded)
         .await
@@ -2437,13 +2500,20 @@ mod tests {
         let deadline = start + STREAM_TOTAL_TIMEOUT;
         let second = Duration::from_secs(1);
 
-        let dripped = forward_body(drip(60 * second, 1), deadline, &mut cancel, |_| true).await;
+        let state = NetState::default();
+        let dripped = forward_body(drip(60 * second, 1), deadline, &mut cancel, &state, |_| {
+            true
+        })
+        .await;
         assert_eq!(dripped.unwrap_err(), "HTTP stream exceeded 15 minutes");
         assert_eq!(start.elapsed(), STREAM_TOTAL_TIMEOUT);
 
         let start = tokio::time::Instant::now();
         let deadline = start + STREAM_TOTAL_TIMEOUT;
-        let idle = forward_body(drip(121 * second, 1), deadline, &mut cancel, |_| true).await;
+        let idle = forward_body(drip(121 * second, 1), deadline, &mut cancel, &state, |_| {
+            true
+        })
+        .await;
         assert_eq!(idle.unwrap_err(), "HTTP stream timed out waiting for data");
         assert_eq!(start.elapsed(), IDLE_TIMEOUT);
 
@@ -2453,12 +2523,19 @@ mod tests {
             true
         };
         let chunk = 5 * 1024 * 1024;
-        let capped = forward_body(drip(Duration::ZERO, chunk), deadline, &mut cancel, count).await;
+        let capped = forward_body(
+            drip(Duration::ZERO, chunk),
+            deadline,
+            &mut cancel,
+            &state,
+            count,
+        )
+        .await;
         assert_eq!(capped.unwrap_err(), "HTTP stream exceeds 64 MiB");
         assert_eq!(received, STREAM_BODY_CAP / chunk * chunk);
 
         sender.send(true).unwrap();
-        let stopped = forward_body(drip(second, 1), deadline, &mut cancel, |_| true).await;
+        let stopped = forward_body(drip(second, 1), deadline, &mut cancel, &state, |_| true).await;
         assert_eq!(stopped, Ok(false));
     }
 
@@ -2466,6 +2543,7 @@ mod tests {
     async fn small_chunks_are_merged_and_frames_are_capped() {
         type Item = Result<Bytes, String>;
         let (_sender, mut cancel) = watch::channel(false);
+        let state = NetState::default();
         let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
         let byte = || Ok(Bytes::from_static(b"a"));
 
@@ -2476,7 +2554,7 @@ mod tests {
             let items = std::iter::repeat_with(byte).take(COALESCE_BYTES + 5);
             let ready = futures_util::stream::iter(items.chain(last).collect::<Vec<Item>>());
             let mut sizes = Vec::new();
-            let result = forward_body(ready, deadline, &mut cancel, |bytes| {
+            let result = forward_body(ready, deadline, &mut cancel, &state, |bytes| {
                 sizes.push(bytes.len());
                 true
             })
@@ -2491,7 +2569,7 @@ mod tests {
             Some((Ok(Bytes::from_static(b"a")), ()))
         }));
         let mut frames = 0;
-        let result = forward_body(flood, deadline, &mut cancel, |bytes| {
+        let result = forward_body(flood, deadline, &mut cancel, &state, |bytes| {
             assert_eq!(bytes.len(), 1);
             frames += 1;
             true
@@ -2499,6 +2577,15 @@ mod tests {
         .await;
         assert_eq!(result.unwrap_err(), "HTTP stream exceeds 500000 frames");
         assert_eq!(frames, MAX_STREAM_FRAMES);
+
+        let mut empty = futures_util::stream::iter(vec![
+            Ok(Bytes::new()),
+            Ok(Bytes::new()),
+            Ok(Bytes::from_static(b"ok")),
+        ]);
+        let (merged, end) = coalesce(Bytes::new(), &mut empty);
+        assert!(merged.is_empty());
+        assert!(end.is_none());
     }
 
     fn fake_lookup(name: &str) -> io::Result<Vec<IpAddr>> {

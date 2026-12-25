@@ -169,6 +169,8 @@ export const native = {
       excludeSecrets: true,
       workspace,
     }),
+  // Only AI features write through here. The editor invokes `fs_write_file`
+  // itself, so users can still save their own secret files.
   writeFile: (path: string, content: string, options?: {
     expectedMtime?: number;
     expectedNotExists?: boolean;
@@ -178,6 +180,7 @@ export const native = {
       path,
       content,
       ...options,
+      excludeSecrets: true,
       workspace: options?.workspace ?? currentWorkspaceEnv(),
     }),
   canonicalize: (path: string, workspace = currentWorkspaceEnv()) =>

@@ -117,7 +117,10 @@ async function toWav(blob: Blob, signal: AbortSignal): Promise<Blob> {
     for (let i = 0; i < length; i++) {
       if (i && i % WAV_SLICE_SAMPLES === 0) {
         // An abort or timeout can only arrive while the loop is paused.
-        await new Promise((resolve) => setTimeout(resolve));
+        await raceAbort(
+          new Promise<void>((resolve) => setTimeout(resolve)),
+          signal,
+        );
         signal.throwIfAborted();
       }
       const s = Math.max(-1, Math.min(1, channel[i]));
@@ -127,7 +130,7 @@ async function toWav(blob: Blob, signal: AbortSignal): Promise<Blob> {
 
     return new Blob([buffer], { type: "audio/wav" });
   } finally {
-    void ctx.close();
+    void Promise.resolve(ctx.close()).catch(() => {});
   }
 }
 

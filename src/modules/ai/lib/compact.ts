@@ -116,12 +116,12 @@ function indexFileMutations(messages: readonly ModelMessage[]) {
   const pending = new Map<string, string>();
   const completed = new Map<string, number>();
   const approvals = new Map<string, string>();
+  // Keep unclaimed calls across messages so a call and its approval request
+  // split across adjacent assistant messages still pair up in order.
+  const unclaimed: string[] = [];
 
   for (const [index, message] of messages.entries()) {
     if (!Array.isArray(message.content)) continue;
-    // Requests come in the order of their calls, which identifies the call
-    // when a request does not name it.
-    const unclaimed: string[] = [];
     for (const part of message.content as ToolPart[]) {
       const callId = part.toolCallId;
       if (
@@ -133,7 +133,7 @@ function indexFileMutations(messages: readonly ModelMessage[]) {
       if (part.type === "tool-approval-request" && part.approvalId) {
         const requested = callId ?? unclaimed[0];
         if (requested) approvals.set(part.approvalId, requested);
-        const claimed = unclaimed.indexOf(requested);
+        const claimed = requested ? unclaimed.indexOf(requested) : -1;
         if (claimed >= 0) unclaimed.splice(claimed, 1);
       }
       if (

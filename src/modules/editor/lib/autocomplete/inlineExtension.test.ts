@@ -73,7 +73,60 @@ describe("autocomplete guards", () => {
         if (path === "/repo") return path;
         throw "No such file or directory (os error 2)";
       }),
+    ).resolves.toBe(true);
+    await expect(
+      isCompletionPathSafe("/repo/missing.env", async (path) => {
+        if (path === "/repo") return path;
+        throw "No such file or directory (os error 2)";
+      }),
     ).resolves.toBe(false);
+  });
+
+  it("drops a result when an endpoint base URL changes mid-flight", async () => {
+    const localPrefs: AutocompletePrefs = {
+      ...prefs,
+      lmstudioBaseURL: "http://localhost:1234",
+    };
+    let current = localPrefs;
+    const context = {
+      getPrefs: () => current,
+      getPath: () => "/repo/main.ts",
+      getLanguage: () => "typescript",
+    };
+    const doc = "const value = ";
+    let state = EditorState.create({
+      doc,
+      selection: { anchor: doc.length },
+      extensions: [inlineCompletion(context)],
+    });
+    const dispatch = vi.fn((spec: TransactionSpec) => {
+      state = state.update(spec).state;
+    });
+    const view = {
+      get state() {
+        return state;
+      },
+      dispatch,
+    } as unknown as EditorView;
+    const driver = new CompletionDriver(view, context);
+    vi.useFakeTimers();
+    try {
+      mock.canonicalize.mockResolvedValue("/repo/main.ts");
+      let finish = (_text: string) => {};
+      mock.request.mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      driver.manualTrigger();
+      await vi.advanceTimersByTimeAsync(0);
+      current = { ...localPrefs, lmstudioBaseURL: "http://localhost:9999" };
+      finish("compute();");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
