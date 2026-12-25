@@ -52,14 +52,13 @@ Auto-send after approval uses `lastAssistantMessageIsCompleteWithApprovalRespons
 
 ## SSRF and DNS rebinding defense
 
-`src-tauri/src/modules/net.rs` proxies AI provider requests and local-model pings. Before connecting:
+`src-tauri/src/modules/net.rs` validates every AI request hop before connecting, including redirects. It accepts HTTP and HTTPS URLs without userinfo, rejects known metadata hostnames, and resolves each hostname once per hop. It vets every returned IP or the literal IP in the URL. Any blocked address, including metadata, link-local, and reserved ranges, rejects the entire destination. Private and loopback addresses require explicit opt-in. If any vetted address on a hop is public, the remaining hops lose that opt-in.
 
-1. Resolve the hostname once (`resolve_and_classify`).
-2. Classify every resolved IP as public, private, loopback, or blocked metadata.
-3. Block cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`, AWS IPv6 metadata, etc.).
-4. Pin reqwest to the resolved IPs so a second DNS lookup cannot return a different address (DNS rebinding).
+Each hop gets its own reqwest client. `PinnedResolver` supplies only vetted addresses to prevent DNS rebinding, and `.no_proxy()` ensures the client connects directly. Local-model pings use the same URL, address, and connection checks with private and loopback access enabled and redirects disabled.
 
-Local LLM endpoints are explicitly allowed because the user opted in by pointing Fork ADE at them, but they are still classified and logged.
+The AI proxy follows up to ten redirects and rejects HTTPS-to-HTTP downgrades. On a change of scheme, host, or port, it keeps only `Accept`, `Accept-Language`, `Content-Type`, `Content-Encoding`, and `User-Agent` from the current request headers. Stripped headers stay removed for the rest of the chain. The proxy never generates a `Referer` header.
+
+The proxy replays the current method and body on 307 and 308 redirects, and on 301 and 302 redirects for non-POST methods, including across origins. On every 303 and on 301 or 302 after POST, the proxy drops the body and removes `Content-Type`, `Content-Encoding`, `Content-Language`, and `Content-Location`. It switches the method to GET in those cases and preserves HEAD on 303.
 
 ## Secret storage
 
@@ -85,7 +84,7 @@ The agent detector (`src-tauri/src/modules/pty/agent_detect.rs`) is armed by `OS
 
 - The deny-list in `security.ts` applies on both read and write. Never bypass it.
 - New file-system-touching commands must respect the workspace authorization registry.
-- New network-facing commands must go through the `net.rs` proxy or reimplement the same classification and DNS pinning.
+- New network-facing commands must go through the `net.rs` proxy or enforce the same IP classification, DNS pinning, per-hop redirect validation, and proxy bypass.
 - New plugin APIs must be added to `src-tauri/capabilities/default.json`.
 - Keys, tokens, and credentials stay in the keychain / Linux secrets file.
 

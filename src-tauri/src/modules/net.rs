@@ -1,14 +1,18 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use reqwest::Method;
+use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
+
+const MAX_REDIRECTS: usize = 10;
 
 const HEADER_BLOCKLIST: &[&str] = &[
     "host",
@@ -23,151 +27,134 @@ const HEADER_BLOCKLIST: &[&str] = &[
     "expect",
 ];
 
-fn is_blocked_host_name(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    matches!(
-        host.as_str(),
-        "metadata.google.internal" | "metadata" | "metadata.azure.com"
-    )
-}
-
-fn ip_kind(ip: IpAddr) -> IpKind {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            // Cloud metadata IPv4: 169.254.169.254
-            if v.is_link_local() {
-                return IpKind::BlockedMetadata;
-            }
-            if v.is_loopback() || v.is_unspecified() || v.is_broadcast() || v.is_multicast() {
-                return IpKind::Loopback;
-            }
-            // RFC1918 + CGNAT + benchmarking + IETF
-            if o[0] == 10
-                || (o[0] == 172 && (16..=31).contains(&o[1]))
-                || (o[0] == 192 && o[1] == 168)
-                || (o[0] == 100 && (64..=127).contains(&o[1]))
-                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
-            {
-                return IpKind::Private;
-            }
-            IpKind::Public
-        }
-        IpAddr::V6(v) => {
-            if v.is_loopback() || v.is_unspecified() || v.is_multicast() {
-                return IpKind::Loopback;
-            }
-            // Cloud metadata IPv6 (AWS): fd00:ec2::254
-            let segs = v.segments();
-            if segs[0] == 0xfd00 && segs[1] == 0xec2 {
-                return IpKind::BlockedMetadata;
-            }
-            // fe80::/10 link-local
-            if segs[0] & 0xffc0 == 0xfe80 {
-                return IpKind::BlockedMetadata;
-            }
-            // fc00::/7 unique-local (private)
-            if segs[0] & 0xfe00 == 0xfc00 {
-                return IpKind::Private;
-            }
-            IpKind::Public
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum IpKind {
     Public,
     Private,
     Loopback,
-    BlockedMetadata,
+    Blocked,
 }
 
-/// Resolve `host` once and return both its safety classification and the
-/// concrete IPs we resolved. Callers can pin reqwest to these IPs to defeat
-/// DNS rebinding (where a second lookup returns a different address).
-async fn resolve_and_classify(host: &str) -> Result<(IpKind, Vec<IpAddr>), String> {
-    // Direct literal? Skip DNS.
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok((ip_kind(ip), vec![ip]));
+fn ip_kind(ip: IpAddr) -> IpKind {
+    use IpKind::{Blocked, Loopback, Private, Public};
+
+    match ip {
+        IpAddr::V4(ip) => match ip.octets() {
+            [0, 0, 0, 0] | [127, ..] => Loopback,
+            [0, ..] | [169, 254, ..] => Blocked,
+            // Private opt-in must still block Alibaba metadata and Azure WireServer.
+            [100, 100, 100, 200] | [168, 63, 129, 16] => Blocked,
+            [10, ..]
+            | [172, 16..=31, ..]
+            | [192, 168, ..]
+            | [100, 64..=127, ..]
+            | [198, 18..=19, ..] => Private,
+            [192, 0, 0 | 2, _]
+            | [198, 51, 100, _]
+            | [203, 0, 113, _]
+            | [192, 88, 99, _]
+            | [224..=255, ..] => Blocked,
+            _ => Public,
+        },
+        IpAddr::V6(ip) => {
+            if ip.is_unspecified() || ip.is_loopback() {
+                return Loopback;
+            }
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return ip_kind(mapped.into());
+            }
+            match ip.segments() {
+                [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+                    let [a, b] = high.to_be_bytes();
+                    let [c, d] = low.to_be_bytes();
+                    ip_kind(Ipv4Addr::new(a, b, c, d).into())
+                }
+                [0x64, 0xff9b, 1, ..] | [0xfe80..=0xfebf, ..] => Blocked,
+                // Private opt-in must still block AWS, GCP, Oracle, and Scaleway metadata.
+                [0xfd00, 0xec2, ..]
+                | [0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254]
+                | [0xfd00, 0xc1, 0, 0, 0, 0, 0xa9fe, 0xa9fe]
+                | [0xfd00, 0x42, 0, 0, 0, 0, 0, 0x42] => Blocked,
+                [0xfc00..=0xfdff, ..] | [0xfec0..=0xfeff, ..] => Private,
+                [0x2001, 0..=0x1ff | 0xdb8, ..] | [0x3fff, 0..=0xfff, ..] | [0x2002, ..] => Blocked,
+                [first, ..] if first & 0xe000 == 0x2000 => Public,
+                _ => Blocked,
+            }
+        }
     }
-    let host_owned = host.to_string();
-    let lookup = tokio::task::spawn_blocking(move || {
-        (host_owned.as_str(), 0u16)
-            .to_socket_addrs()
-            .map(|it| it.map(|a| a.ip()).collect::<Vec<_>>())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("dns: {e}"))?;
-    if lookup.is_empty() {
-        return Err("dns: no addresses".into());
-    }
-    let mut worst = IpKind::Public;
-    for ip in &lookup {
-        let k = ip_kind(*ip);
-        worst = match (worst, k) {
-            (_, IpKind::BlockedMetadata) => IpKind::BlockedMetadata,
-            (IpKind::BlockedMetadata, _) => IpKind::BlockedMetadata,
-            (IpKind::Public, x) => x,
-            (x, IpKind::Public) => x,
-            (a, _) => a,
-        };
-    }
-    Ok((worst, lookup))
 }
 
-use std::net::ToSocketAddrs;
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Name(String),
+    Ip(IpAddr),
+}
 
-fn validate_url(url: &str, allow_private: bool) -> Result<reqwest::Url, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid url: {e}"))?;
-    match parsed.scheme() {
-        "http" | "https" => {}
-        s => return Err(format!("scheme not allowed: {s}")),
+fn extract_target(url: &Url) -> Result<Target, String> {
+    if let Some(domain) = url.domain() {
+        return Ok(Target::Name(domain.to_string()));
     }
-    if parsed.username() != "" || parsed.password().is_some() {
+    let host = url.host_str().ok_or("missing host")?;
+    let literal = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    literal
+        .parse()
+        .map(Target::Ip)
+        .map_err(|_| "invalid IP literal".into())
+}
+
+fn is_blocked_host_name(host: &str) -> bool {
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "" | "metadata"
+            | "metadata.google.internal"
+            | "metadata.goog"
+            | "metadata.azure.com"
+            | "instance-data"
+            | "instance-data.ec2.internal"
+    )
+}
+
+fn validate_url(url: &Url) -> Result<Target, String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("scheme not allowed".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
         return Err("userinfo in url is not allowed".into());
     }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "missing host".to_string())?;
-    if is_blocked_host_name(host) {
-        return Err(format!("host not allowed: {host}"));
+    let target = extract_target(url)?;
+    if let Target::Name(name) = &target {
+        if is_blocked_host_name(name) {
+            return Err(format!("host not allowed: {name}"));
+        }
     }
-    // The actual IP classification has to be async — caller does it.
-    let _ = allow_private;
-    Ok(parsed)
+    Ok(target)
 }
 
-/// Classify the host AND return safe IPs to pin reqwest's resolver to.
-/// Defeats DNS rebinding (second-lookup-returns-different-IP) by reusing
-/// exactly the addresses that passed `ip_kind`.
-async fn classify_and_collect_safe_ips(
-    host: &str,
+fn vet_addresses(
+    ips: Vec<IpAddr>,
+    host_label: &str,
     allow_private: bool,
 ) -> Result<Vec<IpAddr>, String> {
-    let (worst, ips) = resolve_and_classify(host).await?;
-    match worst {
-        IpKind::BlockedMetadata => return Err(format!("host not allowed: {host}")),
-        IpKind::Loopback | IpKind::Private if !allow_private => {
-            return Err(format!(
-                "host {host} resolves to a private/loopback address; this endpoint requires explicit opt-in",
-            ));
-        }
-        _ => {}
+    if ips.is_empty() {
+        return Err("dns: no addresses".into());
     }
-    let safe: Vec<IpAddr> = ips
-        .into_iter()
-        .filter(|ip| match ip_kind(*ip) {
-            IpKind::BlockedMetadata => false,
-            IpKind::Loopback | IpKind::Private => allow_private,
-            IpKind::Public => true,
-        })
-        .collect();
-    if safe.is_empty() {
-        return Err(format!("host {host}: no safe IPs"));
+    if ips.iter().any(|&ip| ip_kind(ip) == IpKind::Blocked) {
+        return Err(format!("host not allowed: {host_label}"));
     }
-    Ok(safe)
+    if !allow_private
+        && ips
+            .iter()
+            .any(|&ip| matches!(ip_kind(ip), IpKind::Loopback | IpKind::Private))
+    {
+        return Err(format!(
+            "host {host_label} resolves to a private/loopback address; this endpoint requires explicit opt-in"
+        ));
+    }
+    Ok(ips)
 }
 
 fn sanitize_headers(headers: Option<HashMap<String, String>>) -> Result<HeaderMap, String> {
@@ -178,7 +165,6 @@ fn sanitize_headers(headers: Option<HashMap<String, String>>) -> Result<HeaderMa
         if HEADER_BLOCKLIST.contains(&lower.as_str()) {
             return Err(format!("header not allowed: {k}"));
         }
-        // CRLF injection: header value must not contain CR / LF / NUL.
         if v.as_bytes().iter().any(|b| matches!(b, 0 | b'\r' | b'\n')) {
             return Err(format!("header value contains control bytes: {k}"));
         }
@@ -189,114 +175,187 @@ fn sanitize_headers(headers: Option<HashMap<String, String>>) -> Result<HeaderMa
     Ok(map)
 }
 
+struct OutboundRequest {
+    method: Method,
+    url: Url,
+    headers: HeaderMap,
+    body: Option<Bytes>,
+}
+
+fn parse_request(
+    url: &str,
+    method: &str,
+    headers: Option<HashMap<String, String>>,
+    body: Option<Vec<u8>>,
+) -> Result<OutboundRequest, String> {
+    Ok(OutboundRequest {
+        url: Url::parse(url).map_err(|e| format!("invalid url: {e}"))?,
+        method: Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?,
+        headers: sanitize_headers(headers)?,
+        body: body.map(Bytes::from),
+    })
+}
+
+fn redirect_target(
+    status: StatusCode,
+    headers: &HeaderMap,
+    current: &Url,
+) -> Result<Option<Url>, String> {
+    if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return Ok(None);
+    }
+    let Some(location) = headers.get("location") else {
+        return Ok(None);
+    };
+    let location =
+        std::str::from_utf8(location.as_bytes()).map_err(|_| "invalid redirect location")?;
+    current
+        .join(location)
+        .map(Some)
+        .map_err(|_| "invalid redirect location".into())
+}
+
+fn check_redirect(current: &Url, next: &Url) -> Result<(), String> {
+    if current.scheme() == "https" && next.scheme() == "http" {
+        return Err("https to http redirect is not allowed".into());
+    }
+    validate_url(next)?;
+    Ok(())
+}
+
+fn next_allow_private(allow_private: bool, vetted_ips: &[IpAddr]) -> bool {
+    allow_private && vetted_ips.iter().all(|&ip| ip_kind(ip) != IpKind::Public)
+}
+
+fn apply_redirect(req: &mut OutboundRequest, status: StatusCode, next: Url) {
+    if req.url.origin() != next.origin() {
+        req.headers.retain(|name, _| {
+            matches!(
+                name.as_str(),
+                "accept" | "accept-language" | "content-type" | "content-encoding" | "user-agent"
+            )
+        });
+    }
+    if status == StatusCode::SEE_OTHER
+        || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND)
+            && req.method == Method::POST)
+    {
+        if req.method != Method::HEAD {
+            req.method = Method::GET;
+        }
+        req.body = None;
+        for name in [
+            "content-type",
+            "content-encoding",
+            "content-language",
+            "content-location",
+        ] {
+            req.headers.remove(name);
+        }
+    }
+    req.url = next;
+}
+
+struct PinnedResolver(Vec<IpAddr>);
+
+impl Resolve for PinnedResolver {
+    fn resolve(&self, _: Name) -> Resolving {
+        let ips = self.0.clone().into_iter();
+        Box::pin(async move { Ok(Box::new(ips.map(|ip| SocketAddr::new(ip, 0))) as Addrs) })
+    }
+}
+
+fn hop_client(addrs: Vec<IpAddr>, total_timeout: Option<Duration>) -> Result<Client, String> {
+    let mut builder = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .dns_resolver(Arc::new(PinnedResolver(addrs)));
+    if let Some(timeout) = total_timeout {
+        builder = builder.timeout(timeout);
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+type LookupFn = fn(&str) -> std::io::Result<Vec<IpAddr>>;
+
+fn system_lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
+    (host, 0u16)
+        .to_socket_addrs()
+        .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+}
+
+async fn resolve_vetted(
+    url: &Url,
+    allow_private: bool,
+    lookup: LookupFn,
+) -> Result<Vec<IpAddr>, String> {
+    let target = validate_url(url)?;
+    let ips = match target {
+        Target::Ip(ip) => vec![ip],
+        Target::Name(name) => tokio::task::spawn_blocking(move || lookup(&name))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("dns: {e}"))?,
+    };
+    vet_addresses(ips, url.host_str().ok_or("missing host")?, allow_private)
+}
+
+async fn send_following(
+    mut req: OutboundRequest,
+    mut allow_private: bool,
+    lookup: LookupFn,
+) -> Result<Response, String> {
+    let mut redirects = 0;
+    loop {
+        let vetted = resolve_vetted(&req.url, allow_private, lookup).await?;
+        let client = hop_client(vetted.clone(), None)?;
+        let mut request = client
+            .request(req.method.clone(), req.url.clone())
+            .headers(req.headers.clone());
+        if let Some(body) = &req.body {
+            request = request.body(body.clone());
+        }
+        let resp = request
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        let status = resp.status();
+        let Some(next) = redirect_target(status, resp.headers(), &req.url)? else {
+            return Ok(resp);
+        };
+        if redirects >= MAX_REDIRECTS {
+            return Err("too many redirects".into());
+        }
+        check_redirect(&req.url, &next)?;
+        allow_private = next_allow_private(allow_private, &vetted);
+        apply_redirect(&mut req, status, next);
+        redirects += 1;
+    }
+}
+
 #[tauri::command]
 pub async fn lm_ping(base_url: String) -> Result<u16, String> {
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err("empty base url".into());
     }
-    let probe = format!("{trimmed}/models");
-    let parsed = validate_url(&probe, true)?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "missing host".to_string())?
-        .to_string();
-    let safe_ips = classify_and_collect_safe_ips(&host, true).await?;
-
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none());
-    let addrs: Vec<SocketAddr> = safe_ips.iter().map(|ip| SocketAddr::new(*ip, 0)).collect();
-    builder = builder.resolve_to_addrs(&host, &addrs);
-    let client = builder.build().map_err(|e| e.to_string())?;
-    client
+    let parsed =
+        Url::parse(&format!("{trimmed}/models")).map_err(|e| format!("invalid url: {e}"))?;
+    let addrs = resolve_vetted(&parsed, true, system_lookup).await?;
+    hop_client(addrs, Some(Duration::from_secs(5)))?
         .get(parsed)
         .send()
         .await
-        .map(|r| r.status().as_u16())
-        .map_err(|e| e.to_string())
+        .map(|resp| resp.status().as_u16())
+        .map_err(|e| e.without_url().to_string())
 }
-// AI HTTP proxy — bypasses webview CORS / Mixed-Content / PNA so local-network
-// model servers (LM Studio, Ollama, vLLM) work in the production bundle.
 
 #[derive(Debug, Serialize)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
-}
-
-fn build_request(
-    client: &reqwest::Client,
-    method: &str,
-    url: reqwest::Url,
-    headers: Option<HashMap<String, String>>,
-    body: Option<Vec<u8>>,
-) -> Result<reqwest::RequestBuilder, String> {
-    let method = Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
-    let mut req = client.request(method, url);
-    let map = sanitize_headers(headers)?;
-    req = req.headers(map);
-    if let Some(b) = body {
-        req = req.body(b);
-    }
-    Ok(req)
-}
-
-fn build_safe_client(
-    allow_private: bool,
-    pinned: &[(String, Vec<IpAddr>)],
-) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(10));
-    // Pin reqwest's resolver to the IPs we just classified. Without this,
-    // reqwest's own DNS lookup could return a different (private/metadata) IP
-    // for the same hostname between classify and connect — classic DNS
-    // rebinding attack. We pin port 0 because reqwest fills in the actual
-    // port from the URL when wiring up the override map.
-    for (host, ips) in pinned {
-        let addrs: Vec<SocketAddr> = ips.iter().map(|ip| SocketAddr::new(*ip, 0)).collect();
-        if !addrs.is_empty() {
-            builder = builder.resolve_to_addrs(host, &addrs);
-        }
-    }
-    builder
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() > 10 {
-                return attempt.error("too many redirects");
-            }
-            let next = attempt.url();
-            match next.scheme() {
-                "http" | "https" => {}
-                _ => return attempt.stop(),
-            }
-            if next.username() != "" || next.password().is_some() {
-                return attempt.stop();
-            }
-            let Some(host) = next.host_str() else {
-                return attempt.stop();
-            };
-            if is_blocked_host_name(host) {
-                return attempt.stop();
-            }
-            if let Ok(ip) = host.parse::<IpAddr>() {
-                let k = ip_kind(ip);
-                if k == IpKind::BlockedMetadata {
-                    return attempt.stop();
-                }
-                if !allow_private && matches!(k, IpKind::Loopback | IpKind::Private) {
-                    return attempt.stop();
-                }
-            } else if !allow_private {
-                if let Some(prev) = attempt.previous().last() {
-                    if prev.host_str() != Some(host) {
-                        return attempt.stop();
-                    }
-                }
-            }
-            attempt.follow()
-        }))
-        .build()
-        .map_err(|e| e.to_string())
 }
 
 fn header_map_to_strings(headers: &HeaderMap) -> HashMap<String, String> {
@@ -317,22 +376,15 @@ pub async fn ai_http_request(
     body: Option<Vec<u8>>,
     allow_private_network: Option<bool>,
 ) -> Result<HttpResponse, String> {
-    let allow_private = allow_private_network.unwrap_or(false);
-    let parsed = validate_url(&url, allow_private)?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "missing host".to_string())?
-        .to_string();
-    let safe_ips = classify_and_collect_safe_ips(&host, allow_private).await?;
-
-    let client = build_safe_client(allow_private, &[(host, safe_ips)])?;
-
-    let req = build_request(&client, &method, parsed, headers, body)?;
-    let resp = req.send().await.map_err(|e| e.to_string())?;
-
+    let req = parse_request(&url, &method, headers, body)?;
+    let resp = send_following(req, allow_private_network.unwrap_or(false), system_lookup).await?;
     let status = resp.status().as_u16();
     let headers = header_map_to_strings(resp.headers());
-    let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+    let body = resp
+        .bytes()
+        .await
+        .map_err(|e| e.without_url().to_string())?
+        .to_vec();
     Ok(HttpResponse {
         status,
         headers,
@@ -356,6 +408,36 @@ pub enum AiStreamEvent {
     },
 }
 
+async fn run_stream(
+    req: OutboundRequest,
+    allow_private: bool,
+    on_event: &Channel<AiStreamEvent>,
+) -> Result<(), String> {
+    let resp = send_following(req, allow_private, system_lookup).await?;
+    let status = resp.status().as_u16();
+    let headers = header_map_to_strings(resp.headers());
+    if on_event
+        .send(AiStreamEvent::Headers { status, headers })
+        .is_err()
+    {
+        return Ok(());
+    }
+    let mut stream = resp.bytes_stream();
+    while let Some(item) = stream.next().await {
+        let chunk = item.map_err(|e| e.without_url().to_string())?;
+        if on_event
+            .send(AiStreamEvent::Chunk {
+                bytes: chunk.to_vec(),
+            })
+            .is_err()
+        {
+            return Ok(());
+        }
+    }
+    let _ = on_event.send(AiStreamEvent::End);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ai_http_stream(
     url: String,
@@ -365,181 +447,1217 @@ pub async fn ai_http_stream(
     allow_private_network: Option<bool>,
     on_event: Channel<AiStreamEvent>,
 ) -> Result<(), String> {
-    let allow_private = allow_private_network.unwrap_or(false);
-    let parsed = match validate_url(&url, allow_private) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = on_event.send(AiStreamEvent::Error { message: e.clone() });
-            return Err(e);
-        }
+    let result = match parse_request(&url, &method, headers, body) {
+        Ok(req) => run_stream(req, allow_private_network.unwrap_or(false), &on_event).await,
+        Err(e) => Err(e),
     };
-    let host = match parsed.host_str() {
-        Some(h) => h.to_string(),
-        None => {
-            let e = "missing host".to_string();
-            let _ = on_event.send(AiStreamEvent::Error { message: e.clone() });
-            return Err(e);
-        }
-    };
-    let safe_ips = match classify_and_collect_safe_ips(&host, allow_private).await {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = on_event.send(AiStreamEvent::Error { message: e.clone() });
-            return Err(e);
-        }
-    };
-
-    let client = build_safe_client(allow_private, &[(host, safe_ips)])?;
-
-    let req = build_request(&client, &method, parsed, headers, body)?;
-    let resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = on_event.send(AiStreamEvent::Error {
-                message: e.to_string(),
-            });
-            return Err(e.to_string());
-        }
-    };
-
-    let status = resp.status().as_u16();
-    let headers = header_map_to_strings(resp.headers());
-    let _ = on_event.send(AiStreamEvent::Headers { status, headers });
-
-    let mut stream = resp.bytes_stream();
-    while let Some(item) = stream.next().await {
-        match item {
-            Ok(chunk) => {
-                let bytes: Bytes = chunk;
-                if on_event
-                    .send(AiStreamEvent::Chunk {
-                        bytes: bytes.to_vec(),
-                    })
-                    .is_err()
-                {
-                    // Channel dropped (frontend aborted) — stop streaming.
-                    return Ok(());
-                }
-            }
-            Err(e) => {
-                let _ = on_event.send(AiStreamEvent::Error {
-                    message: e.to_string(),
-                });
-                return Err(e.to_string());
-            }
-        }
+    if let Err(message) = &result {
+        let _ = on_event.send(AiStreamEvent::Error {
+            message: message.clone(),
+        });
     }
-
-    let _ = on_event.send(AiStreamEvent::End);
-    Ok(())
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::io::{self, BufRead, BufReader, Read, Write};
+    use std::net::{Ipv6Addr, TcpListener, TcpStream};
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{self, Receiver};
+    use std::thread::{self, JoinHandle};
+    use std::time::Instant;
+    use tauri::async_runtime::block_on;
+    use IpKind::{Blocked, Loopback, Private, Public};
 
     #[test]
-    fn metadata_ips_classified_as_blocked() {
-        // AWS / Google / Azure all share the IPv4 169.254.169.254 link-local.
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))),
-            IpKind::BlockedMetadata
-        );
-        // AWS IPv6 metadata
-        assert_eq!(
-            ip_kind("fd00:ec2::254".parse().unwrap()),
-            IpKind::BlockedMetadata
-        );
-        // Any link-local IPv4 (169.254/16) — same network range, still blocked.
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1))),
-            IpKind::BlockedMetadata
-        );
-        // IPv6 link-local fe80::/10
-        assert_eq!(ip_kind("fe80::1".parse().unwrap()), IpKind::BlockedMetadata);
+    fn ipv4_ranges_and_adjacent_addresses() {
+        let ranges = [
+            ("0.0.0.0", "0.0.0.0", Loopback, None, Some(Blocked)),
+            (
+                "0.0.0.1",
+                "0.255.255.255",
+                Blocked,
+                Some(Loopback),
+                Some(Public),
+            ),
+            (
+                "127.0.0.0",
+                "127.255.255.255",
+                Loopback,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "169.254.0.0",
+                "169.254.255.255",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "100.100.100.200",
+                "100.100.100.200",
+                Blocked,
+                Some(Private),
+                Some(Private),
+            ),
+            (
+                "168.63.129.16",
+                "168.63.129.16",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "10.0.0.0",
+                "10.255.255.255",
+                Private,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "172.16.0.0",
+                "172.31.255.255",
+                Private,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "192.168.0.0",
+                "192.168.255.255",
+                Private,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "100.64.0.0",
+                "100.127.255.255",
+                Private,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "198.18.0.0",
+                "198.19.255.255",
+                Private,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "192.0.0.0",
+                "192.0.0.255",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "192.0.2.0",
+                "192.0.2.255",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "198.51.100.0",
+                "198.51.100.255",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "203.0.113.0",
+                "203.0.113.255",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "192.88.99.0",
+                "192.88.99.255",
+                Blocked,
+                Some(Public),
+                Some(Public),
+            ),
+            (
+                "224.0.0.0",
+                "239.255.255.255",
+                Blocked,
+                Some(Public),
+                Some(Blocked),
+            ),
+            ("240.0.0.0", "255.255.255.255", Blocked, Some(Blocked), None),
+        ];
+        for (first, last, kind, before, after) in ranges {
+            let first: Ipv4Addr = first.parse().unwrap();
+            let last: Ipv4Addr = last.parse().unwrap();
+            assert_eq!(ip_kind(first.into()), kind, "{first}");
+            assert_eq!(ip_kind(last.into()), kind, "{last}");
+            if let Some(kind) = before {
+                let ip = Ipv4Addr::from_bits(first.to_bits() - 1);
+                assert_eq!(ip_kind(ip.into()), kind, "{ip}");
+            }
+            if let Some(kind) = after {
+                let ip = Ipv4Addr::from_bits(last.to_bits() + 1);
+                assert_eq!(ip_kind(ip.into()), kind, "{ip}");
+            }
+        }
+        assert_eq!(ip_kind("192.0.0.192".parse().unwrap()), Blocked);
     }
 
     #[test]
-    fn private_ips_classified_correctly() {
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
-            IpKind::Private
-        );
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1))),
-            IpKind::Private
-        );
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))),
-            IpKind::Private
-        );
-        // CGNAT 100.64/10
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))),
-            IpKind::Private
-        );
-    }
-
-    #[test]
-    fn loopback_classified_as_loopback() {
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
-            IpKind::Loopback
-        );
-        assert_eq!(ip_kind("::1".parse().unwrap()), IpKind::Loopback);
-    }
-
-    #[test]
-    fn public_ips_classified_as_public() {
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
-            IpKind::Public
-        );
-        assert_eq!(
-            ip_kind(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))),
-            IpKind::Public
-        );
-    }
-
-    #[test]
-    fn validate_url_blocks_userinfo_and_metadata_hostnames() {
-        // URLs with userinfo can confuse browsers / leak creds in redirects.
-        assert!(validate_url("http://user:pass@example.com/", true).is_err());
-        // Cloud metadata-by-name.
-        assert!(validate_url("http://metadata.google.internal/", true).is_err());
-        assert!(validate_url("http://metadata/", true).is_err());
-        assert!(validate_url("http://metadata.azure.com/", true).is_err());
-    }
-
-    #[test]
-    fn validate_url_rejects_non_http_schemes() {
-        assert!(validate_url("ftp://example.com/", true).is_err());
-        assert!(validate_url("file:///etc/passwd", true).is_err());
-        assert!(validate_url("javascript:alert(1)", true).is_err());
-    }
-
-    #[test]
-    fn sanitize_headers_blocks_crlf_injection() {
-        let mut h = HashMap::new();
-        h.insert("X-Foo".to_string(), "bar\r\nX-Evil: yes".to_string());
-        assert!(sanitize_headers(Some(h)).is_err());
-    }
-
-    #[test]
-    fn sanitize_headers_blocks_hop_by_hop_headers() {
-        for hop in [
-            "host",
-            "content-length",
-            "connection",
-            "proxy-authorization",
+    fn ipv6_ranges_and_adjacent_addresses() {
+        let ranges = [
+            ("::", "::1", Loopback, None, Blocked),
+            (
+                "64:ff9b:1::",
+                "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Blocked),
+                Blocked,
+            ),
+            (
+                "fd00:ec2::",
+                "fd00:ec2:ffff:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Private),
+                Private,
+            ),
+            (
+                "fd20:ce::254",
+                "fd20:ce::254",
+                Blocked,
+                Some(Private),
+                Private,
+            ),
+            (
+                "fd00:c1::a9fe:a9fe",
+                "fd00:c1::a9fe:a9fe",
+                Blocked,
+                Some(Private),
+                Private,
+            ),
+            (
+                "fd00:42::42",
+                "fd00:42::42",
+                Blocked,
+                Some(Private),
+                Private,
+            ),
+            (
+                "fe80::",
+                "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Blocked),
+                Private,
+            ),
+            (
+                "fc00::",
+                "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Private,
+                Some(Blocked),
+                Blocked,
+            ),
+            (
+                "fec0::",
+                "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Private,
+                Some(Blocked),
+                Blocked,
+            ),
+            (
+                "2001::",
+                "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Public),
+                Public,
+            ),
+            (
+                "2001:db8::",
+                "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Public),
+                Public,
+            ),
+            (
+                "3fff::",
+                "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Public),
+                Public,
+            ),
+            (
+                "2002::",
+                "2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Blocked,
+                Some(Public),
+                Public,
+            ),
+            (
+                "2000::",
+                "3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                Public,
+                Some(Blocked),
+                Blocked,
+            ),
+        ];
+        for (first, last, kind, before, after) in ranges {
+            let first: Ipv6Addr = first.parse().unwrap();
+            let last: Ipv6Addr = last.parse().unwrap();
+            assert_eq!(ip_kind(first.into()), kind, "{first}");
+            assert_eq!(ip_kind(last.into()), kind, "{last}");
+            if let Some(kind) = before {
+                let ip = Ipv6Addr::from_bits(first.to_bits() - 1);
+                assert_eq!(ip_kind(ip.into()), kind, "{ip}");
+            }
+            let ip = Ipv6Addr::from_bits(last.to_bits() + 1);
+            assert_eq!(ip_kind(ip.into()), after, "{ip}");
+        }
+        for literal in [
+            "::8.8.8.8",
+            "::ffff:0:8.8.8.8",
+            "100::1",
+            "5f00::1",
+            "ff02::1",
         ] {
-            let mut h = HashMap::new();
-            h.insert(hop.to_string(), "value".to_string());
-            assert!(
-                sanitize_headers(Some(h)).is_err(),
-                "expected {hop} to be rejected"
+            assert_eq!(ip_kind(literal.parse().unwrap()), Blocked, "{literal}");
+        }
+    }
+
+    #[test]
+    fn ipv6_embedded_ipv4_addresses() {
+        for (literal, kind) in [
+            ("0.0.0.0", Loopback),
+            ("127.0.0.1", Loopback),
+            ("10.0.0.1", Private),
+            ("100.64.0.1", Private),
+            ("169.254.169.254", Blocked),
+            ("100.100.100.200", Blocked),
+            ("168.63.129.16", Blocked),
+            ("192.0.0.192", Blocked),
+            ("8.8.8.8", Public),
+            ("255.255.255.255", Blocked),
+        ] {
+            for prefix in ["::ffff:", "64:ff9b::"] {
+                let ip = format!("{prefix}{literal}").parse().unwrap();
+                assert_eq!(ip_kind(ip), kind, "{ip}");
+            }
+            let ip = format!("64:ff9b:1::{literal}").parse().unwrap();
+            assert_eq!(ip_kind(ip), Blocked, "{ip}");
+        }
+        for literal in [
+            "::fffe:ffff:ffff",
+            "::1:0:0:0",
+            "64:ff9a:ffff:ffff:ffff:ffff:ffff:ffff",
+            "64:ff9b::1:0:0",
+        ] {
+            assert_eq!(ip_kind(literal.parse().unwrap()), Blocked, "{literal}");
+        }
+    }
+
+    #[test]
+    fn url_literals_are_extracted_as_ips() {
+        for (host, canonical) in [
+            ("[fd00:ec2::254]", "fd00:ec2::254"),
+            ("[::ffff:169.254.169.254]", "::ffff:169.254.169.254"),
+            ("[::1]", "::1"),
+            ("127.1", "127.0.0.1"),
+            ("0x7f000001", "127.0.0.1"),
+            ("2130706433", "127.0.0.1"),
+            ("169.254.169.254.", "169.254.169.254"),
+        ] {
+            let url = Url::parse(&format!("http://{host}/")).unwrap();
+            assert_eq!(
+                validate_url(&url),
+                Ok(Target::Ip(canonical.parse().unwrap()))
             );
         }
+        let url = Url::parse("http://EXAMPLE.com./").unwrap();
+        assert_eq!(validate_url(&url), Ok(Target::Name("example.com.".into())));
+    }
+
+    #[test]
+    fn url_validation_refuses_metadata_names_schemes_and_userinfo() {
+        for name in [
+            "MeTaDaTa",
+            "MeTaDaTa.Google.Internal",
+            "MeTaDaTa.Goog",
+            "MeTaDaTa.Azure.Com",
+            "Instance-Data",
+            "Instance-Data.EC2.Internal",
+        ] {
+            for suffix in ["", ".", "..."] {
+                let url = Url::parse(&format!("http://{name}{suffix}/")).unwrap();
+                assert!(validate_url(&url).is_err(), "{url}");
+            }
+        }
+        assert!(is_blocked_host_name(""));
+        assert!(validate_url(&Url::parse("http://.../").unwrap()).is_err());
+        for literal in [
+            "http://user@example.com/",
+            "http://:password@example.com/",
+            "ftp://example.com/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                validate_url(&Url::parse(literal).unwrap()).is_err(),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn vetting_rejects_any_disallowed_address() {
+        let public = "8.8.8.8".parse().unwrap();
+        let private = "192.168.1.1".parse().unwrap();
+        let loopback = "127.0.0.1".parse().unwrap();
+        let blocked = "169.254.169.254".parse().unwrap();
+        for opted_in in [false, true] {
+            assert!(vet_addresses(vec![], "test", opted_in).is_err());
+            assert_eq!(
+                vet_addresses(vec![public, private, blocked], "test", opted_in),
+                Err("host not allowed: test".into())
+            );
+            assert_eq!(
+                vet_addresses(vec![public], "test", opted_in),
+                Ok(vec![public])
+            );
+        }
+        for ip in [private, loopback] {
+            assert!(vet_addresses(vec![public, ip], "test", false).is_err());
+            assert_eq!(
+                vet_addresses(vec![public, ip], "test", true),
+                Ok(vec![public, ip])
+            );
+        }
+    }
+
+    const PAYLOAD_HEADERS: [&str; 4] = [
+        "content-type",
+        "content-encoding",
+        "content-language",
+        "content-location",
+    ];
+    const CROSS_ORIGIN_HEADERS: [&str; 5] = [
+        "accept",
+        "accept-language",
+        "content-type",
+        "content-encoding",
+        "user-agent",
+    ];
+    const SENSITIVE_HEADERS: [&str; 8] = [
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "api-key",
+        "x-goog-api-key",
+        "x-custom-token",
+        "referer",
+    ];
+
+    #[test]
+    fn redirect_method_and_payload_transitions() {
+        for status in [301, 302, 303, 307, 308] {
+            for method in ["POST", "PUT", "GET", "HEAD"] {
+                let headers = PAYLOAD_HEADERS
+                    .map(|name| (name.into(), "value".into()))
+                    .into();
+                let mut req = parse_request(
+                    "https://a.test/old",
+                    method,
+                    Some(headers),
+                    Some(b"payload".to_vec()),
+                )
+                .unwrap();
+                let next = req.url.join("/new").unwrap();
+                apply_redirect(
+                    &mut req,
+                    StatusCode::from_u16(status).unwrap(),
+                    next.clone(),
+                );
+                let drop_payload =
+                    status == 303 || (matches!(status, 301 | 302) && method == "POST");
+                let expected = if drop_payload && method != "HEAD" {
+                    "GET"
+                } else {
+                    method
+                };
+                assert_eq!(req.method, expected, "{status} {method}");
+                assert_eq!(
+                    req.body.as_deref(),
+                    (!drop_payload).then_some(b"payload".as_slice())
+                );
+                for name in PAYLOAD_HEADERS {
+                    assert_eq!(
+                        req.headers.contains_key(name),
+                        !drop_payload,
+                        "{status} {method} {name}"
+                    );
+                }
+                assert_eq!(req.url, next);
+            }
+        }
+    }
+
+    #[test]
+    fn cross_origin_redirects_keep_only_allowlisted_headers() {
+        for (destination, same_origin) in [
+            ("http://a.test:80/other", true),
+            ("https://a.test/other", false),
+            ("http://b.test/other", false),
+            ("http://a.test:8080/other", false),
+        ] {
+            let mut req = parse_request("http://a.test/start", "GET", None, None).unwrap();
+            for name in CROSS_ORIGIN_HEADERS.into_iter().chain(SENSITIVE_HEADERS) {
+                req.headers.append(name, HeaderValue::from_static("first"));
+                req.headers.append(name, HeaderValue::from_static("second"));
+            }
+            apply_redirect(
+                &mut req,
+                StatusCode::TEMPORARY_REDIRECT,
+                Url::parse(destination).unwrap(),
+            );
+            for name in CROSS_ORIGIN_HEADERS {
+                assert_eq!(
+                    req.headers.get_all(name).iter().count(),
+                    2,
+                    "{destination} {name}"
+                );
+            }
+            for name in SENSITIVE_HEADERS {
+                assert_eq!(
+                    req.headers.get_all(name).iter().count(),
+                    if same_origin { 2 } else { 0 },
+                    "{destination} {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn redirect_security_and_location_handling() {
+        let current = Url::parse("https://a.test/base/start?token=old").unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            redirect_target(StatusCode::FOUND, &headers, &current),
+            Ok(None)
+        );
+        for (location, expected) in [
+            ("", current.as_str()),
+            ("../next", "https://a.test/next"),
+            ("https://b.test/next", "https://b.test/next"),
+            ("//b.test/next", "https://b.test/next"),
+            ("/caf\u{e9}", "https://a.test/caf%C3%A9"),
+        ] {
+            headers.insert(
+                "location",
+                HeaderValue::from_bytes(location.as_bytes()).unwrap(),
+            );
+            for code in [301, 302, 303, 307, 308] {
+                let next = redirect_target(StatusCode::from_u16(code).unwrap(), &headers, &current)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(next.as_str(), expected);
+                assert_eq!(check_redirect(&current, &next), Ok(()));
+            }
+        }
+        headers.insert(
+            "location",
+            HeaderValue::from_static("https://metadata.google.internal/first"),
+        );
+        headers.append(
+            "location",
+            HeaderValue::from_static("https://b.test/second"),
+        );
+        let next = redirect_target(StatusCode::FOUND, &headers, &current)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.as_str(), "https://metadata.google.internal/first");
+        assert_eq!(
+            check_redirect(&current, &next),
+            Err("host not allowed: metadata.google.internal".into())
+        );
+        for location in [b"https://[broken?token=secret".as_slice(), b"/\xff"] {
+            headers.insert("location", HeaderValue::from_bytes(location).unwrap());
+            assert_eq!(
+                redirect_target(StatusCode::FOUND, &headers, &current),
+                Err("invalid redirect location".into())
+            );
+        }
+        for code in [200, 300, 304, 305, 306, 399] {
+            assert_eq!(
+                redirect_target(StatusCode::from_u16(code).unwrap(), &headers, &current),
+                Ok(None)
+            );
+        }
+        for location in [
+            "https://user:secret@b.test/?token=secret",
+            "ftp://b.test/?token=secret",
+            "http://b.test/?token=secret",
+            "http://127.0.0.1/?token=secret",
+        ] {
+            headers.insert("location", HeaderValue::from_static(location));
+            let next = redirect_target(StatusCode::FOUND, &headers, &current)
+                .unwrap()
+                .unwrap();
+            assert!(!check_redirect(&current, &next)
+                .unwrap_err()
+                .contains("secret"));
+        }
+        let http = Url::parse("http://a.test/").unwrap();
+        assert_eq!(check_redirect(&http, &current), Ok(()));
+    }
+
+    #[test]
+    fn private_opt_in_is_lost_after_any_public_address() {
+        let private = "10.0.0.1".parse().unwrap();
+        let loopback = "::1".parse().unwrap();
+        let public = "8.8.8.8".parse().unwrap();
+        assert!(next_allow_private(true, &[private, loopback]));
+        assert!(!next_allow_private(true, &[public]));
+        assert!(!next_allow_private(true, &[private, public]));
+        assert!(!next_allow_private(false, &[private, loopback]));
+    }
+
+    #[test]
+    fn pinned_resolver_preserves_address_order_and_uses_port_zero() {
+        let ips: Vec<IpAddr> = ["127.0.0.1", "::1", "192.0.2.1", "2001:db8::1"]
+            .map(|ip| ip.parse().unwrap())
+            .into();
+        let resolver = PinnedResolver(ips.clone());
+        let resolved: Vec<_> =
+            block_on(Resolve::resolve(&resolver, "unused.test".parse().unwrap()))
+                .unwrap()
+                .collect();
+        let expected: Vec<_> = ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect();
+        assert_eq!(resolved, expected);
+    }
+
+    #[test]
+    fn sanitize_headers_refuses_control_bytes_and_forbidden_headers() {
+        for value in ["bar\r\nX-Evil: yes", "foo\0bar"] {
+            assert!(sanitize_headers(Some([("x-foo".into(), value.into())].into())).is_err());
+        }
+        for name in HEADER_BLOCKLIST {
+            assert!(
+                sanitize_headers(Some([(name.to_ascii_uppercase(), "value".into())].into()))
+                    .is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+    struct WireRequest {
+        line: String,
+        headers: HashMap<String, String>,
+        body: Vec<u8>,
+    }
+
+    struct Server {
+        worker: JoinHandle<()>,
+        requests: Receiver<WireRequest>,
+    }
+
+    impl Server {
+        fn finish(self) -> Vec<WireRequest> {
+            self.worker.join().unwrap();
+            self.requests.into_iter().collect()
+        }
+    }
+
+    fn listener() -> TcpListener {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        listener
+    }
+
+    fn url(listener: &TcpListener, host: &str, path: &str) -> String {
+        format!(
+            "http://{host}:{}{path}",
+            listener.local_addr().unwrap().port()
+        )
+    }
+
+    fn assert_untouched(listener: &TcpListener) {
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+
+    fn read_request(socket: &mut TcpStream) -> WireRequest {
+        let mut reader = BufReader::new(socket);
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        let mut headers = HashMap::new();
+        loop {
+            let mut header = String::new();
+            assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+            if header == "\r\n" {
+                break;
+            }
+            let (name, value) = header.split_once(':').unwrap();
+            headers.insert(name.to_ascii_lowercase(), value.trim().to_string());
+        }
+        let len = headers
+            .get("content-length")
+            .map_or(0, |len| len.parse().unwrap());
+        let mut body = vec![0; len];
+        reader.read_exact(&mut body).unwrap();
+        WireRequest {
+            line: line.trim_end().into(),
+            headers,
+            body,
+        }
+    }
+
+    fn serve(listener: TcpListener, responses: Vec<String>) -> Server {
+        let (sender, requests) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            for response in responses {
+                let deadline = Instant::now() + IO_TIMEOUT;
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline, "timed out waiting for request");
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(e) => panic!("accept failed: {e}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+                socket.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+                sender.send(read_request(&mut socket)).unwrap();
+                socket.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        Server { worker, requests }
+    }
+
+    fn reply(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn redirect(status: &str, destination: &str) -> String {
+        reply(status, &format!("Location: {destination}\r\n"), "")
+    }
+
+    fn event_channel() -> (Channel<AiStreamEvent>, Receiver<AiStreamEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let channel = Channel::new(move |payload| {
+            tx.send(payload.deserialize::<AiStreamEvent>()?)
+                .map_err(|e| tauri::Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, e)))
+        });
+        (channel, rx)
+    }
+
+    fn fake_lookup(name: &str) -> io::Result<Vec<IpAddr>> {
+        let ip = match name {
+            "a.test" | "b.test" => "127.0.0.1",
+            "meta.test" => "169.254.169.254",
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "unknown test hostname",
+                ))
+            }
+        };
+        Ok(vec![ip.parse().unwrap()])
+    }
+
+    #[test]
+    fn buffered_and_streamed_commands_succeed() {
+        let local = listener();
+        let url = url(&local, "127.0.0.1", "/");
+        let response = reply("201 Created", "X-Test: sent\r\n", "x");
+        let server = serve(local, vec![response.clone(), response]);
+
+        let buffered = block_on(ai_http_request(
+            url.clone(),
+            "GET".into(),
+            None,
+            None,
+            Some(true),
+        ))
+        .unwrap();
+        assert_eq!(buffered.status, 201);
+        assert_eq!(buffered.headers["x-test"], "sent");
+        assert_eq!(buffered.body, b"x");
+
+        let (channel, events) = event_channel();
+        block_on(ai_http_stream(
+            url,
+            "GET".into(),
+            None,
+            None,
+            Some(true),
+            channel,
+        ))
+        .unwrap();
+        let events: Vec<_> = events.try_iter().collect();
+        match events.as_slice() {
+            [AiStreamEvent::Headers { status, headers }, AiStreamEvent::Chunk { bytes }, AiStreamEvent::End] =>
+            {
+                assert_eq!(*status, 201);
+                assert_eq!(headers["x-test"], "sent");
+                assert_eq!(bytes, b"x");
+            }
+            _ => panic!("unexpected events: {events:?}"),
+        }
+        assert_eq!(server.finish().len(), 2);
+    }
+
+    #[test]
+    fn loopback_requires_opt_in_without_connecting() {
+        let local = listener();
+        let url = url(&local, "127.0.0.1", "/");
+        let err = block_on(ai_http_request(url, "GET".into(), None, None, None)).unwrap_err();
+        assert!(err.contains("requires explicit opt-in"));
+        assert_untouched(&local);
+    }
+
+    #[test]
+    fn fake_dns_is_pinned_and_runs_once_per_hop() {
+        static FIRST_LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        static SECOND_LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        fn counting_lookup(name: &str) -> io::Result<Vec<IpAddr>> {
+            match name {
+                "a.test" => &FIRST_LOOKUPS,
+                "b.test" => &SECOND_LOOKUPS,
+                _ => panic!("unexpected lookup: {name}"),
+            }
+            .fetch_add(1, Ordering::Relaxed);
+            fake_lookup(name)
+        }
+
+        let local = listener();
+        let first = url(&local, "a.test", "/first");
+        let second = url(&local, "b.test", "/second");
+        let server = serve(
+            local,
+            vec![redirect("302 Found", &second), reply("200 OK", "", "done")],
+        );
+        let req = parse_request(&first, "GET", None, None).unwrap();
+        let response = block_on(send_following(req, true, counting_lookup)).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(FIRST_LOOKUPS.load(Ordering::Relaxed), 1);
+        assert_eq!(SECOND_LOOKUPS.load(Ordering::Relaxed), 1);
+        let requests = server.finish();
+        assert!(requests[0].headers["host"].starts_with("a.test:"));
+        assert!(requests[1].headers["host"].starts_with("b.test:"));
+        assert_eq!(requests[1].line, "GET /second HTTP/1.1");
+    }
+
+    #[test]
+    fn mixed_dns_answers_revoke_private_opt_in_for_redirects() {
+        fn mixed_lookup(name: &str) -> io::Result<Vec<IpAddr>> {
+            let mut ips = fake_lookup(name)?;
+            if name == "a.test" {
+                ips.push("8.8.8.8".parse().unwrap());
+            }
+            Ok(ips)
+        }
+
+        let local = listener();
+        let untouched = listener();
+        let first = url(&local, "a.test", "/first");
+        let second = url(&untouched, "b.test", "/second");
+        let server = serve(local, vec![redirect("302 Found", &second)]);
+        let req = parse_request(&first, "GET", None, None).unwrap();
+        let err = block_on(send_following(req, true, mixed_lookup)).unwrap_err();
+        assert!(
+            err.contains("host b.test") && err.contains("requires explicit opt-in"),
+            "{err}"
+        );
+        let requests = server.finish();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].line, "GET /first HTTP/1.1");
+        assert_untouched(&untouched);
+    }
+
+    #[test]
+    fn redirects_vet_dns_and_ipv6_literals() {
+        for (destination, blocked_host) in [
+            ("http://meta.test/", "meta.test"),
+            ("http://[fd00:ec2::254]/", "[fd00:ec2::254]"),
+            ("http://[::ffff:169.254.169.254]/", "[::ffff:a9fe:a9fe]"),
+        ] {
+            let local = listener();
+            let first = url(&local, "127.0.0.1", "/first");
+            let server = serve(local, vec![redirect("302 Found", destination)]);
+            let req = parse_request(&first, "GET", None, None).unwrap();
+            assert_eq!(
+                block_on(send_following(req, true, fake_lookup)).unwrap_err(),
+                format!("host not allowed: {blocked_host}")
+            );
+            assert_eq!(server.finish().len(), 1);
+        }
+    }
+
+    #[test]
+    fn cross_origin_redirects_strip_credentials_permanently_on_wire() {
+        let local = listener();
+        let first = url(&local, "a.test", "/first");
+        let second = url(&local, "b.test", "/second");
+        let third = url(&local, "a.test", "/third");
+        let server = serve(
+            local,
+            vec![
+                redirect("302 Found", &second),
+                redirect("302 Found", &third),
+                reply("200 OK", "", ""),
+            ],
+        );
+        let credentials = [
+            "authorization",
+            "cookie",
+            "x-api-key",
+            "api-key",
+            "x-goog-api-key",
+            "x-custom-token",
+        ];
+        let headers = credentials
+            .into_iter()
+            .chain(["accept"])
+            .map(|name| (name.into(), "test-value".into()))
+            .collect();
+        let req = parse_request(&first, "GET", Some(headers), None).unwrap();
+        assert_eq!(
+            block_on(send_following(req, true, fake_lookup))
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        let requests = server.finish();
+        for name in credentials {
+            assert_eq!(requests[0].headers[name], "test-value");
+        }
+        for request in &requests[1..] {
+            for name in credentials {
+                assert!(
+                    !request.headers.contains_key(name),
+                    "{} sent {name}",
+                    request.line
+                );
+            }
+            assert_eq!(request.headers["accept"], "test-value");
+            assert!(!request.headers.contains_key("referer"));
+        }
+        assert!(requests[1].headers["host"].starts_with("b.test:"));
+        assert!(requests[2].headers["host"].starts_with("a.test:"));
+        assert_eq!(requests[2].line, "GET /third HTTP/1.1");
+    }
+
+    #[test]
+    fn redirect_replays_or_drops_post_body_on_wire() {
+        for (status, preserves_body) in [("307 Temporary Redirect", true), ("302 Found", false)] {
+            let local = listener();
+            let first = url(&local, "127.0.0.1", "/first");
+            let server = serve(
+                local,
+                vec![redirect(status, "/second"), reply("200 OK", "", "")],
+            );
+            let headers = PAYLOAD_HEADERS
+                .map(|name| (name.into(), "test-value".into()))
+                .into();
+            let response = block_on(ai_http_request(
+                first,
+                "POST".into(),
+                Some(headers),
+                Some(b"payload".to_vec()),
+                Some(true),
+            ))
+            .unwrap();
+            assert_eq!(response.status, 200);
+            let requests = server.finish();
+            assert_eq!(requests[0].body, b"payload");
+            if preserves_body {
+                assert_eq!(requests[1].line, "POST /second HTTP/1.1");
+                assert_eq!(requests[1].body, b"payload");
+            } else {
+                assert_eq!(requests[1].line, "GET /second HTTP/1.1");
+                assert!(requests[1].body.is_empty());
+            }
+            for name in PAYLOAD_HEADERS {
+                assert_eq!(requests[1].headers.contains_key(name), preserves_body);
+            }
+        }
+    }
+
+    #[test]
+    fn redirect_limit_allows_ten_and_refuses_the_eleventh() {
+        for last_hop_redirects in [false, true] {
+            let local = listener();
+            let untouched = listener();
+            let first = url(&local, "127.0.0.1", "/0");
+            let mut responses: Vec<_> = (1..=10)
+                .map(|hop| redirect("302 Found", &format!("/{hop}")))
+                .collect();
+            if last_hop_redirects {
+                responses.push(redirect("302 Found", &url(&untouched, "127.0.0.1", "/")));
+            } else {
+                responses.push(reply("200 OK", "", ""));
+            }
+            let server = serve(local, responses);
+            let result = block_on(ai_http_request(first, "GET".into(), None, None, Some(true)));
+            if last_hop_redirects {
+                assert_eq!(result.unwrap_err(), "too many redirects");
+            } else {
+                assert_eq!(result.unwrap().status, 200);
+            }
+            let requests = server.finish();
+            assert_eq!(requests.len(), 11);
+            for (hop, request) in requests.iter().enumerate() {
+                assert_eq!(request.line, format!("GET /{hop} HTTP/1.1"));
+            }
+            assert_untouched(&untouched);
+        }
+    }
+
+    fn assert_stream_error(
+        url: String,
+        headers: Option<HashMap<String, String>>,
+        received_headers: bool,
+    ) -> String {
+        let (channel, events) = event_channel();
+        let error = block_on(ai_http_stream(
+            url,
+            "GET".into(),
+            headers,
+            None,
+            Some(true),
+            channel,
+        ))
+        .unwrap_err();
+        let events: Vec<_> = events.try_iter().collect();
+        let mut events = events.as_slice();
+        if received_headers {
+            let [AiStreamEvent::Headers { status: 200, .. }, rest @ ..] = events else {
+                panic!("expected response headers before failure: {events:?}");
+            };
+            events = rest;
+            while let [AiStreamEvent::Chunk { .. }, rest @ ..] = events {
+                events = rest;
+            }
+        }
+        assert!(
+            matches!(events, [AiStreamEvent::Error { message }] if message == &error),
+            "{events:?}"
+        );
+        error
+    }
+
+    #[test]
+    fn stream_failures_emit_one_matching_error() {
+        assert_stream_error("not a url".into(), None, false);
+        assert_stream_error("http://metadata./".into(), None, false);
+        assert_stream_error("http://[fd00:ec2::254]/".into(), None, false);
+
+        let untouched = listener();
+        let headers = [("x-test".into(), "injected\r\n".into())].into();
+        assert_stream_error(url(&untouched, "127.0.0.1", "/"), Some(headers), false);
+        assert_untouched(&untouched);
+
+        let local = listener();
+        let first = url(&local, "127.0.0.1", "/");
+        let server = serve(
+            local,
+            vec![redirect("302 Found", "http://user:secret@127.0.0.1/")],
+        );
+        assert_stream_error(first, None, false);
+        assert_eq!(server.finish().len(), 1);
+    }
+
+    #[test]
+    fn outbound_send_and_model_ping_errors_redact_urls() {
+        let local = listener();
+        let endpoint = url(&local, "127.0.0.1", "/ai?token=secret");
+        let base = url(&local, "127.0.0.1", "/secret");
+        let server = serve(local, vec![String::new(), String::new()]);
+
+        let req = parse_request(&endpoint, "GET", None, None).unwrap();
+        let send_error = block_on(send_following(req, true, system_lookup)).unwrap_err();
+        let ping_error = block_on(lm_ping(base)).unwrap_err();
+        for error in [send_error, ping_error] {
+            assert!(error.starts_with("error sending request"), "{error}");
+            assert!(!error.contains("secret"), "{error}");
+        }
+        let requests = server.finish();
+        assert_eq!(requests[0].line, "GET /ai?token=secret HTTP/1.1");
+        assert_eq!(requests[1].line, "GET /secret/models HTTP/1.1");
+    }
+
+    #[test]
+    fn truncated_body_errors_redact_buffered_and_streamed_urls() {
+        let local = listener();
+        let endpoint = url(&local, "127.0.0.1", "/?token=secret");
+        let response = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 10\r\n\r\nx";
+        let server = serve(local, vec![response.into(), response.into()]);
+
+        let buffered_error = block_on(ai_http_request(
+            endpoint.clone(),
+            "GET".into(),
+            None,
+            None,
+            Some(true),
+        ))
+        .unwrap_err();
+        let stream_error = assert_stream_error(endpoint, None, true);
+        for error in [buffered_error, stream_error] {
+            assert!(error.starts_with("error decoding response body"), "{error}");
+            assert!(!error.contains("secret"), "{error}");
+        }
+        assert_eq!(server.finish().len(), 2);
+    }
+
+    #[test]
+    fn stream_stops_sending_when_the_channel_rejects_headers_or_a_chunk() {
+        for fail_on_headers in [true, false] {
+            let local = listener();
+            let endpoint = url(&local, "127.0.0.1", "/");
+            let server = serve(local, vec![reply("200 OK", "", "x")]);
+            let (tx, rx) = mpsc::channel();
+            let channel = Channel::new(move |payload| {
+                let event = payload.deserialize::<AiStreamEvent>()?;
+                let reject = matches!(
+                    (&event, fail_on_headers),
+                    (AiStreamEvent::Headers { .. }, true) | (AiStreamEvent::Chunk { .. }, false)
+                );
+                tx.send(event).unwrap();
+                if reject {
+                    return Err(tauri::Error::Io(io::ErrorKind::BrokenPipe.into()));
+                }
+                Ok(())
+            });
+
+            let result = block_on(ai_http_stream(
+                endpoint,
+                "GET".into(),
+                None,
+                None,
+                Some(true),
+                channel,
+            ));
+            assert_eq!(result, Ok(()));
+            let events: Vec<_> = rx.try_iter().collect();
+            assert!(
+                matches!(
+                    (fail_on_headers, events.as_slice()),
+                    (true, [AiStreamEvent::Headers { .. }])
+                        | (
+                            false,
+                            [AiStreamEvent::Headers { .. }, AiStreamEvent::Chunk { .. }]
+                        )
+                ),
+                "{events:?}"
+            );
+            assert_eq!(server.finish().len(), 1);
+        }
+    }
+
+    #[test]
+    fn model_ping_does_not_follow_redirects_and_refuses_metadata() {
+        let local = listener();
+        let untouched = listener();
+        let base = url(&local, "127.0.0.1", "/v1/");
+        let destination = url(&untouched, "127.0.0.1", "/");
+        let server = serve(local, vec![redirect("302 Found", &destination)]);
+        assert_eq!(block_on(lm_ping(base)), Ok(302));
+        assert_eq!(server.finish()[0].line, "GET /v1/models HTTP/1.1");
+        assert_untouched(&untouched);
+        for base in ["http://169.254.169.254", "http://[fd00:ec2::254]"] {
+            assert!(block_on(lm_ping(base.into()))
+                .unwrap_err()
+                .starts_with("host not allowed:"));
+        }
+    }
+
+    #[test]
+    fn proxy_environment_is_bypassed() {
+        const CHILD_MARKER: &str = "FORK_ADE_PROXY_TEST_CHILD";
+
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let local = listener();
+            let base = url(&local, "127.0.0.1", "");
+            let server = serve(
+                local,
+                vec![
+                    reply("200 OK", "", "direct"),
+                    reply("204 No Content", "", ""),
+                ],
+            );
+            block_on(async {
+                tokio::time::timeout(IO_TIMEOUT, async {
+                    let control = Client::new()
+                        .get(format!("{base}/control"))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(control.text().await.unwrap(), "proxy");
+                    let req = parse_request(&format!("{base}/ai"), "GET", None, None).unwrap();
+                    let response = send_following(req, true, system_lookup).await.unwrap();
+                    assert_eq!(response.text().await.unwrap(), "direct");
+                    assert_eq!(lm_ping(base).await, Ok(204));
+                })
+                .await
+                .unwrap();
+            });
+            let requests = server.finish();
+            assert_eq!(requests[0].line, "GET /ai HTTP/1.1");
+            assert_eq!(requests[1].line, "GET /models HTTP/1.1");
+            return;
+        }
+
+        let trap = listener();
+        let proxy = url(&trap, "127.0.0.1", "");
+        let server = serve(
+            trap.try_clone().unwrap(),
+            vec![reply("200 OK", "", "proxy")],
+        );
+        let (_, module_name) = module_path!().split_once("::").unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args([
+            "--exact",
+            &format!("{module_name}::proxy_environment_is_bypassed"),
+            "--nocapture",
+        ]);
+        child.env(CHILD_MARKER, "1");
+        for name in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            child.env(name, &proxy);
+        }
+        for name in ["NO_PROXY", "no_proxy", "REQUEST_METHOD"] {
+            child.env_remove(name);
+        }
+        let output = child.output().unwrap();
+        assert!(
+            output.status.success(),
+            "proxy test child failed ({})\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let requests = server.finish();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].line.starts_with("GET http://127.0.0.1:"));
+        assert!(requests[0].line.ends_with("/control HTTP/1.1"));
+        assert_untouched(&trap);
     }
 }
