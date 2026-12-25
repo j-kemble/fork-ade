@@ -148,7 +148,17 @@ export const usePlanStore = create<PlanState>((set, get) => ({
     const succeeded = new Set<string>();
     const failures = new Map<string, string>();
     try {
-      for (const item of composePlan(get().queue)) {
+      let composed: QueuedEdit[] = [];
+      try {
+        composed = composePlan(get().queue);
+      } catch (cause) {
+        const error = String(cause);
+        for (const { id } of get().queue) {
+          failures.set(id, error);
+          results.push({ id, ok: false, error });
+        }
+      }
+      for (const item of composed) {
         const key = targetKey(item);
         const group = groups.get(key);
         if (group) group.push(item);

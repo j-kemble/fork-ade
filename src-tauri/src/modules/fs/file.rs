@@ -1,5 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use std::{
@@ -11,6 +11,7 @@ use serde::Serialize;
 use tauri::Emitter;
 use tempfile::NamedTempFile;
 
+use super::secret_path::secret_path;
 use crate::modules::workspace::{resolve_path, WorkspaceEnv};
 
 const MAX_READ_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
@@ -64,15 +65,88 @@ pub async fn fs_read_file(
     path: String,
     workspace: Option<WorkspaceEnv>,
     force: Option<bool>,
+    exclude_secrets: Option<bool>,
 ) -> Result<ReadResult, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
     super::blocking(move || {
-        read_file_sync(&resolve_path(&path, &workspace), force.unwrap_or(false))
+        read_guarded_file(
+            &resolve_path(&path, &workspace),
+            force.unwrap_or(false),
+            exclude_secrets.unwrap_or(false),
+        )
     })
     .await
 }
 
-fn read_file_sync(p: &Path, force: bool) -> Result<ReadResult, String> {
+const SECRET_REFUSED: &str = "refused: the path is a sensitive file or a protected directory";
+
+/// Resolves a path for an AI tool, refusing secrets on either side of a link.
+pub(super) fn non_secret_path(path: &Path) -> Result<PathBuf, String> {
+    if secret_path(path) {
+        return Err(SECRET_REFUSED.into());
+    }
+    let canonical = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    if secret_path(&canonical) {
+        return Err(SECRET_REFUSED.into());
+    }
+    Ok(canonical)
+}
+
+#[cfg(target_os = "macos")]
+fn opened_path(file: &fs::File) -> std::io::Result<PathBuf> {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let len = buf.iter().position(|&byte| byte == 0).unwrap_or(buf.len());
+    Ok(std::ffi::OsStr::from_bytes(&buf[..len]).into())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn opened_path(file: &fs::File) -> std::io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// Checks what was really opened, in case a link was swapped in after the
+/// path was resolved. A hard link can have another name than `canonical`, so
+/// the two are compared by identity and not by path.
+#[cfg(unix)]
+fn check_opened(file: &fs::File, canonical: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if secret_path(&opened_path(file).map_err(|e| e.to_string())?) {
+        return Err(SECRET_REFUSED.into());
+    }
+    let opened = file.metadata().map_err(|e| e.to_string())?;
+    let current = fs::metadata(canonical).map_err(|e| e.to_string())?;
+    if (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
+        return Err("conflict: file changed while it was opened".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn check_opened(_file: &fs::File, canonical: &Path) -> Result<(), String> {
+    if non_secret_path(canonical)? != canonical {
+        return Err("conflict: file changed while it was opened".into());
+    }
+    Ok(())
+}
+
+fn read_guarded_file(p: &Path, force: bool, exclude_secrets: bool) -> Result<ReadResult, String> {
+    if !exclude_secrets {
+        return read_file_sync(p, force, |_| Ok(()));
+    }
+    let canonical = non_secret_path(p)?;
+    read_file_sync(&canonical, force, |file| check_opened(file, &canonical))
+}
+
+fn read_file_sync(
+    p: &Path,
+    force: bool,
+    check: impl FnOnce(&fs::File) -> Result<(), String>,
+) -> Result<ReadResult, String> {
     let meta = std::fs::metadata(p).map_err(|e| {
         log::debug!("fs_read_file stat({}) failed: {e}", p.display());
         e.to_string()
@@ -99,6 +173,7 @@ fn read_file_sync(p: &Path, force: bool) -> Result<ReadResult, String> {
         options.custom_flags(libc::O_NONBLOCK);
     }
     let file = options.open(p).map_err(|e| e.to_string())?;
+    check(&file)?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("path is not a regular file".into());
@@ -144,6 +219,28 @@ struct FileWrittenEvent {
 
 static WRITES: Mutex<()> = Mutex::new(());
 
+/// Writes `content` next to the target. A new file gets the permissions the
+/// umask allows, applied by the kernel when it is created. The replacement of
+/// an existing file stays private until that file's permissions are copied.
+fn stage(parent: &Path, content: &[u8], new_file: bool) -> std::io::Result<NamedTempFile> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    if new_file {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    #[cfg(not(unix))]
+    let _ = new_file;
+    let mut tmp = builder.tempfile_in(parent)?;
+    tmp.write_all(content)?;
+    Ok(tmp)
+}
+
+fn is_missing(path: &Path) -> bool {
+    fs::metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn write_atomic(
     target: &Path,
     content: &[u8],
@@ -155,8 +252,8 @@ fn write_atomic(
     let parent = target
         .parent()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "path has no parent"))?;
-    let mut tmp = NamedTempFile::new_in(parent)?;
-    tmp.write_all(content)?;
+    let staged_as_new = is_missing(target);
+    let mut tmp = stage(parent, content, staged_as_new)?;
     let _guard = WRITES
         .lock()
         .map_err(|_| Error::other("file write lock poisoned"))?;
@@ -171,11 +268,9 @@ fn write_atomic(
         }
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                tmp.as_file()
-                    .set_permissions(fs::Permissions::from_mode(0o644))?;
+            // The target was deleted after staging, so this is a new file now.
+            if !staged_as_new {
+                tmp = stage(parent, content, true)?;
             }
         }
         Err(error) => return Err(error),
@@ -369,7 +464,7 @@ mod tests {
         };
         set_modified(1_000);
         symlink(&target, &link).unwrap();
-        let ReadResult::Text { mtime, .. } = read_file_sync(&link, false).unwrap() else {
+        let ReadResult::Text { mtime, .. } = read_guarded_file(&link, false, false).unwrap() else {
             panic!("expected text");
         };
 
@@ -404,11 +499,77 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o644
-            );
+            // The kernel applied the process umask to both files.
+            let plain = dir.path().join("plain.txt");
+            fs::write(&plain, b"").unwrap();
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), mode(&plain));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacements_stay_private_while_staged() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let staged = stage(dir.path(), b"text", false).unwrap();
+        let mode = staged.as_file().metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarded_reads_refuse_secrets_behind_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join(".env");
+        let public = dir.path().join("notes.txt");
+        let link = dir.path().join("link.txt");
+        fs::write(&secret, "KEY=1").unwrap();
+        fs::write(&public, "text").unwrap();
+        symlink(&secret, &link).unwrap();
+
+        for path in [&secret, &link] {
+            assert!(read_guarded_file(path, false, false).is_ok());
+            let error = read_guarded_file(path, false, true).err().unwrap();
+            assert_eq!(error, SECRET_REFUSED);
+        }
+        assert!(read_guarded_file(&public, false, true).is_ok());
+        let missing = read_guarded_file(&dir.path().join("none"), false, true);
+        assert!(missing.err().unwrap().contains("os error 2"));
+
+        // Hard links share an identity, whichever name the system reports.
+        let other = dir.path().join("other.txt");
+        fs::hard_link(&public, &other).unwrap();
+        assert!(read_guarded_file(&public, false, true).is_ok());
+        assert!(read_guarded_file(&other, false, true).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_target_swapped_after_resolution_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let inner = root.join("inner");
+        let secrets = root.join(".ssh");
+        for dir in [&inner, &secrets] {
+            fs::create_dir(dir).unwrap();
+            fs::write(dir.join("config"), "text").unwrap();
+        }
+        let resolved = non_secret_path(&inner.join("config")).unwrap();
+        fs::rename(&inner, root.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&secrets, &inner).unwrap();
+        let opened = fs::File::open(&resolved).unwrap();
+        assert_eq!(
+            check_opened(&opened, &resolved).unwrap_err(),
+            SECRET_REFUSED
+        );
+
+        let first = fs::File::open(root.join("moved/config")).unwrap();
+        fs::write(root.join("other"), "text").unwrap();
+        assert!(check_opened(&first, &root.join("other"))
+            .unwrap_err()
+            .contains("conflict"));
     }
 
     #[cfg(unix)]
@@ -420,7 +581,7 @@ mod tests {
         let path = dir.path().join("pipe");
         let name = CString::new(path.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(read_file_sync(&path, false)
+        assert!(read_guarded_file(&path, false, false)
             .err()
             .unwrap()
             .contains("regular file"));
@@ -431,7 +592,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("a.txt");
         std::fs::write(&f, b"hello world").unwrap();
-        match read_file_sync(&f, false).unwrap() {
+        match read_guarded_file(&f, false, false).unwrap() {
             ReadResult::Text {
                 content,
                 size,
@@ -451,7 +612,7 @@ mod tests {
         let f = dir.path().join("a.bin");
         std::fs::write(&f, b"PNG\0\x89image").unwrap();
         assert!(matches!(
-            read_file_sync(&f, false).unwrap(),
+            read_guarded_file(&f, false, false).unwrap(),
             ReadResult::Binary { .. }
         ));
     }
@@ -463,7 +624,7 @@ mod tests {
         // Invalid UTF-8 with no null byte: must still classify as binary.
         std::fs::write(&f, [0xff, 0xfe, 0xfd, 0xfc]).unwrap();
         assert!(matches!(
-            read_file_sync(&f, false).unwrap(),
+            read_guarded_file(&f, false, false).unwrap(),
             ReadResult::Binary { .. }
         ));
     }
@@ -474,11 +635,11 @@ mod tests {
         let f = dir.path().join("big.txt");
         std::fs::write(&f, vec![b'a'; (MAX_READ_BYTES + 1) as usize]).unwrap();
         assert!(matches!(
-            read_file_sync(&f, false).unwrap(),
+            read_guarded_file(&f, false, false).unwrap(),
             ReadResult::TooLarge { .. }
         ));
         assert!(matches!(
-            read_file_sync(&f, true).unwrap(),
+            read_guarded_file(&f, true, false).unwrap(),
             ReadResult::Text { .. }
         ));
     }

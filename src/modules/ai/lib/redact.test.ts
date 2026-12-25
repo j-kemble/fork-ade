@@ -80,7 +80,34 @@ describe("redactSensitive", () => {
     ["my-client-secret=credential", "my-client-secret=<REDACTED>"],
     ["a-b-c-d-e-api-key=credential", "a-b-c-d-e-api-key=<REDACTED>"],
     ["run --log-level=debug", "run --log-level=debug"],
+    ["GH_TOKEN=credential", "GH_TOKEN=<REDACTED>"],
+    ["API_TOKEN=credential", "API_TOKEN=<REDACTED>"],
+    ["NPM_TOKEN=credential", "NPM_TOKEN=<REDACTED>"],
+    ["BEARER_TOKEN=credential", "BEARER_TOKEN=<REDACTED>"],
+    ["my_token=credential", "my_token=<REDACTED>"],
+    ["_token=credential", "_token=<REDACTED>"],
+    ["my-token=credential", "my-token=<REDACTED>"],
+    ["token-a-b-c-d-e-f-g=credential", "token-a-b-c-d-e-f-g=<REDACTED>"],
+    ["pass=credential", "pass=<REDACTED>"],
+    ["DB_PASS=credential", "DB_PASS=<REDACTED>"],
+    ["bypass=1 compass=2 tokens=3", "bypass=1 compass=2 tokens=3"],
+    ["max-tokens=100 token-count=3", "max-tokens=100 token-count=3"],
   ])("handles token assignments in %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it.each([
+    ["DB_PASSWORD=two words", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=it's a secret\nMODE=dev", "DB_PASSWORD=<REDACTED>\nMODE=dev"],
+    ["  export DB_PASSWORD=two words;ls", "  export DB_PASSWORD=<REDACTED>;ls"],
+    ["MODE=dev\r\npassword: two words | cat", "MODE=dev\r\npassword=<REDACTED>| cat"],
+    ["run DB_PASSWORD=two words", "run DB_PASSWORD=<REDACTED> words"],
+    ["run DB_PASSWORD=it's words", "run DB_PASSWORD=<REDACTED> words"],
+    ["echo 'API_KEY=abc'", "echo 'API_KEY=<REDACTED>'"],
+    ["echo 'MODE=dev API_KEY=abc' done", "echo 'MODE=dev API_KEY=<REDACTED>' done"],
+    ["['API_KEY=abc','MODE=dev']", "['API_KEY=<REDACTED>','MODE=dev']"],
+    ["reexport DB_PASSWORD=two words", "reexport DB_PASSWORD=<REDACTED> words"],
+  ])("redacts unquoted values with spaces and apostrophes in %j", (text, expected) => {
     expect(redactSensitive(text)).toBe(expected);
   });
 
@@ -102,6 +129,8 @@ describe("redactSensitive", () => {
     ["secret-name fragments", "SECRET".repeat(13_334)],
     ["JWT-like fragments", "eyJabcdefgh-".repeat(6_667)],
     ["hyphenated fragments", "a-".repeat(40_000)],
+    ["blank-separated names", "token ".repeat(13_334)],
+    ["quoted fragments", "'token.".repeat(11_429)],
   ])(
     "leaves a long unbroken token of %s unchanged and returns quickly",
     (_label, text) => {
@@ -195,7 +224,33 @@ describe("private keys", () => {
   });
 
   it.each([
+    ["an adjacent short chunk", "MIIabc trailing words", " trailing words"],
+    ["a short chunk on the same line", " MIIEvQIBAD trailing words", " trailing words"],
+    ["a medium chunk", "\nMIIEvQIBADANBgkqhk trailing words", " trailing words"],
+    ["lowercase PGP headers", `\nversion: 2\ncomment: my key\n\n${line}\nplain text`, "\nplain text"],
+    ["prose after the marker", " is the first line", " is the first line"],
+    ["a long lowercase word", "\ninternationalization matters", "\ninternationalization matters"],
+  ])("handles %s after a marker without an end", (_label, body, rest) => {
+    expect(redactSensitive(`-----BEGIN PRIVATE KEY-----${body}`)).toBe(
+      `${marker}${rest}`,
+    );
+  });
+
+  it("accepts lowercase markers and irregular spacing", () => {
+    const text = `-----begin  rsa\tprivate  key-----\n${line}\n-----end rsa private key-----\nok`;
+    expect(redactSensitive(text)).toBe(`${marker}\nok`);
+  });
+
+  it("skips markers nested in a header line", () => {
+    const text = `-----BEGIN PRIVATE KEY-----\nVersion: -----BEGIN PRIVATE KEY----- x\n${line}\nplain text`;
+    expect(redactSensitive(text)).toBe(`${marker}\nplain text`);
+  });
+
+  it.each([
     "-----BEGIN PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY-----Version:",
+    "-----BEGIN PRIVATE KEY-----\nVersion:",
+    "-----BEGIN A          ",
     "-----BEGIN PRIVATE KEY-----\nA A",
     "-----BEGIN ",
   ])("handles 160k characters of repeated %j in linear time", (unit) => {
@@ -259,6 +314,18 @@ describe("credential shapes", () => {
     expect(redactSensitive(JSON.stringify({ [key]: "credential text" }))).toBe(
       JSON.stringify({ [key]: "<REDACTED>" }),
     );
+  });
+
+  it.each([
+    [`{'password': 'it\\'s me'}`, `{'password': '<REDACTED>'}`],
+    [`{"auth.token": "a b"}`, `{"auth.token": "<REDACTED>"}`],
+    [`{"db.password":"a","n":1}`, `{"db.password":"<REDACTED>","n":1}`],
+    [`{"aws.secret_access_key":"a"}`, `{"aws.secret_access_key":"<REDACTED>"}`],
+    [`{"password": 12345, "n": 1}`, `{"password": "<REDACTED>", "n": 1}`],
+    [`{'token': -1.5e3}`, `{'token': '<REDACTED>'}`],
+    [`{"password": null}`, `{"password": null}`],
+  ])("redacts the JSON-like value in %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
   });
 
   it.each(["max_tokens", "tokenizer", "secretKeyRef"])(

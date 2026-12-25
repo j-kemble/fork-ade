@@ -69,9 +69,10 @@ export async function runSubagent({
     abortSignal,
     stopWhen: stepCountIs(SUBAGENT_MAX_STEPS),
     onStepFinish: ({ toolCalls, usage }) => {
-      const last = toolCalls[toolCalls.length - 1];
+      const last = toolCalls?.[toolCalls.length - 1];
       if (last) onStep?.(`${type}: ${last.toolName}`);
       // Per step, so a later failure cannot lose tokens already spent.
+      if (!usage) return;
       onUsage?.({
         inputTokens: usage.inputTokens ?? 0,
         outputTokens: usage.outputTokens ?? 0,

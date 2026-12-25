@@ -1,7 +1,7 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::io;
-use std::process::{Command, ExitStatus};
-use std::sync::{Arc, Mutex};
+use std::process::{ChildStderr, ChildStdout, Command, ExitStatus};
+use std::sync::Mutex;
 
 use shared_child::SharedChild;
 
@@ -16,7 +16,9 @@ enum Termination {
 }
 
 pub struct ProcessGroup {
-    pub child: Arc<SharedChild>,
+    // Private, because a reap that bypasses `termination` frees the PGID while
+    // it can still be signalled.
+    child: SharedChild,
     #[cfg(unix)]
     termination: Mutex<Termination>,
     #[cfg(windows)]
@@ -38,7 +40,7 @@ impl ProcessGroup {
                 });
             }
         }
-        let child = Arc::new(SharedChild::spawn(cmd)?);
+        let child = SharedChild::spawn(cmd)?;
         #[cfg(windows)]
         let job = match super::job::ProcessJob::create_for(child.id()) {
             Ok(job) => Some(job),
@@ -46,8 +48,12 @@ impl ProcessGroup {
                 if matches!(child.try_wait(), Ok(Some(_))) {
                     None
                 } else {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(e) = child.kill() {
+                        log::warn!("could not stop a process without a job object: {e}");
+                    }
+                    if let Err(e) = child.wait() {
+                        log::warn!("could not reap a process without a job object: {e}");
+                    }
                     return Err(error);
                 }
             }
@@ -59,6 +65,19 @@ impl ProcessGroup {
             #[cfg(windows)]
             job: Mutex::new(job),
         })
+    }
+
+    pub fn take_stdout(&self) -> Option<ChildStdout> {
+        self.child.take_stdout()
+    }
+
+    pub fn take_stderr(&self) -> Option<ChildStderr> {
+        self.child.take_stderr()
+    }
+
+    #[cfg(all(test, unix))]
+    fn id(&self) -> libc::pid_t {
+        self.child.id() as libc::pid_t
     }
 
     fn begin_termination(&self) -> bool {
@@ -146,15 +165,27 @@ impl ProcessGroup {
     fn has_survivors(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
+            use std::io::Read;
             let leader = self.child.id();
             let Ok(entries) = std::fs::read_dir("/proc") else {
                 return true;
             };
+            let mut path = String::with_capacity(32);
             entries.flatten().any(|entry| {
-                let pid = entry.file_name().to_str().and_then(|n| n.parse().ok());
-                pid.is_some_and(|pid: u32| pid != leader)
-                    && std::fs::read(entry.path().join("stat"))
-                        .is_ok_and(|stat| is_live_member(&String::from_utf8_lossy(&stat), leader))
+                let name = entry.file_name();
+                let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else {
+                    return false;
+                };
+                if pid == leader {
+                    return false;
+                }
+                path.clear();
+                let _ = std::fmt::Write::write_fmt(&mut path, format_args!("/proc/{pid}/stat"));
+                // The fields needed here come right after the short name.
+                let mut stat = [0u8; 256];
+                std::fs::File::open(&path)
+                    .and_then(|mut file| file.read(&mut stat))
+                    .is_ok_and(|len| is_live_member(&stat[..len], leader))
             })
         }
         #[cfg(not(target_os = "linux"))]
@@ -178,9 +209,12 @@ impl ProcessGroup {
 }
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
-fn is_live_member(stat: &str, group: u32) -> bool {
-    // The command name may itself contain spaces and parentheses.
-    let Some((_, fields)) = stat.rsplit_once(')') else {
+fn is_live_member(stat: &[u8], group: u32) -> bool {
+    // The command name may itself contain spaces, parentheses and any bytes.
+    let Some(name_end) = stat.iter().rposition(|&byte| byte == b')') else {
+        return false;
+    };
+    let Ok(fields) = std::str::from_utf8(&stat[name_end + 1..]) else {
         return false;
     };
     let mut fields = fields.split_ascii_whitespace();
@@ -198,6 +232,7 @@ impl Drop for ProcessGroup {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn terminates_multiple_live_groups_in_one_batch() {
@@ -229,9 +264,9 @@ mod tests {
                 .stdout(std::process::Stdio::piped()),
         )
         .unwrap();
-        let mut stdout = group.child.take_stdout().unwrap();
+        let mut stdout = group.take_stdout().unwrap();
         group.wait_exit().unwrap();
-        assert!(alive(group.child.id() as libc::pid_t), "leader was reaped");
+        assert!(alive(group.id()), "leader was reaped");
         assert_eq!(group.wait_and_cleanup().unwrap().code(), Some(7));
         assert!(*group.termination.lock().unwrap() == Termination::Finished);
 
@@ -272,9 +307,10 @@ mod tests {
 
     #[test]
     fn parses_live_group_members_from_proc_stat() {
-        assert!(is_live_member("12 (a) b) S 1 77 77 0", 77));
-        assert!(!is_live_member("12 (sh) Z 1 77 77 0", 77));
-        assert!(!is_live_member("12 (sh) S 77 78 77 0", 77));
-        assert!(!is_live_member("garbage", 77));
+        assert!(is_live_member(b"12 (a) b) S 1 77 77 0", 77));
+        assert!(!is_live_member(b"12 (sh) Z 1 77 77 0", 77));
+        assert!(!is_live_member(b"12 (sh) S 77 78 77 0", 77));
+        assert!(is_live_member(b"12 (\xff\xfe) S 1 77 77 0", 77));
+        assert!(!is_live_member(b"garbage", 77));
     }
 }

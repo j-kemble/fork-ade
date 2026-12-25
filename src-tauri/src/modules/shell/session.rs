@@ -71,7 +71,7 @@ impl ShellSession {
         let cwd = cwd_hint
             .filter(|hint| !hint.is_empty() && (state.pristine || pinned_cwd))
             .unwrap_or_else(|| {
-                if !pinned_cwd && is_missing(&resolve_path(&state.cwd, &self.workspace)) {
+                if !pinned_cwd && !is_usable_dir(&resolve_path(&state.cwd, &self.workspace)) {
                     self.initial_cwd.clone()
                 } else {
                     state.cwd.clone()
@@ -125,8 +125,8 @@ impl ShellSession {
     }
 }
 
-fn is_missing(path: &Path) -> bool {
-    std::fs::metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+fn is_usable_dir(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 fn cwd_side_channel(workspace: &WorkspaceEnv) -> Result<tempfile::TempPath, String> {
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_to_the_initial_cwd_after_the_tracked_one_is_deleted() {
+    fn falls_back_to_the_initial_cwd_when_the_tracked_one_is_unusable() {
         let root = tempfile::tempdir().unwrap();
         let inner = root.path().join("inner");
         std::fs::create_dir(&inner).unwrap();
@@ -310,6 +310,14 @@ mod tests {
         let moved = run("cd inner", None, false).unwrap().cwd_after;
         std::fs::remove_dir(&inner).unwrap();
         assert!(run("pwd", Some(moved), true).is_err());
+        assert!(run("pwd", None, true).is_err());
+        let recovered = run("pwd", None, false).unwrap();
+        assert_eq!(recovered.cwd_after, to_canon(&root_path));
+
+        std::fs::create_dir(&inner).unwrap();
+        run("cd inner", None, false).unwrap();
+        std::fs::remove_dir(&inner).unwrap();
+        std::fs::write(&inner, "now a file").unwrap();
         assert!(run("pwd", None, true).is_err());
         let recovered = run("pwd", None, false).unwrap();
         assert_eq!(recovered.cwd_after, to_canon(&root_path));

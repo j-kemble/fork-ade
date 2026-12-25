@@ -72,6 +72,74 @@ function isElided(message: ModelMessage): boolean {
   return outputOf(message).__elided === true;
 }
 
+describe("denied approvals that do not name their call", () => {
+  const call = (toolCallId: string, toolName: string) => ({
+    type: "tool-call",
+    toolCallId,
+    toolName,
+    input: { path: `/repo/${toolCallId}` },
+  });
+  const request = (approvalId: string) => ({
+    type: "tool-approval-request",
+    approvalId,
+  });
+  const pending = (content: object[], denied: string) => {
+    const messages = [
+      { role: "assistant", content },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-approval-response",
+            approvalId: denied,
+            approved: false,
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    return [...pendingFileMutations(messages).keys()];
+  };
+
+  it("matches requests to calls in order", () => {
+    const grouped = [
+      call("read", "read_file"),
+      call("a", "edit"),
+      call("shell", "bash_run"),
+      call("b", "write_file"),
+      request("r1"),
+      request("r2"),
+      request("r3"),
+    ];
+    expect(pending(grouped, "r1")).toEqual(["b"]);
+    expect(pending(grouped, "r2")).toEqual(["a", "b"]);
+    expect(pending(grouped, "r3")).toEqual(["a"]);
+    const interleaved = [
+      call("a", "edit"),
+      request("r1"),
+      call("b", "edit"),
+      request("r2"),
+    ];
+    expect(pending(interleaved, "r2")).toEqual(["a"]);
+  });
+});
+
+describe("message sizes", () => {
+  it("measures a message once and still counts new ones", () => {
+    let reads = 0;
+    const message = {
+      role: "assistant",
+      get content() {
+        reads++;
+        return BIG;
+      },
+    } as unknown as ModelMessage;
+    compactModelMessages([message], 100_000);
+    const first = reads;
+    compactModelMessages([message], 100_000);
+    expect(reads).toBe(first);
+  });
+});
+
 describe("compactModelMessagesDetailed", () => {
   it("returns the input untouched when it fits the context budget", () => {
     const messages = [{ role: "user", content: "hi" }] as ModelMessage[];

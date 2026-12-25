@@ -56,6 +56,22 @@ describe("pending edit paths", () => {
     );
   });
 
+  it("moves a known path to its pin once the approval is pinned", async () => {
+    const known = new Map([["edit", "/work/guess.ts"]]);
+    pinApproval("current", "edit", {
+      approvalId: "review",
+      workspace: { kind: "local" },
+      absPath: "/repo/reviewed.ts",
+    });
+    const calls = new Map([["edit", "./guess.ts"]]);
+    await resolveNewPendingEditPaths(known, calls, context);
+    expect(known.get("edit")).toBe("/repo/reviewed.ts");
+    clearApprovals("current");
+    await resolveNewPendingEditPaths(known, calls, context);
+    expect(known.get("edit")).toBe("/repo/reviewed.ts");
+    expect(mock.canonicalize).not.toHaveBeenCalled();
+  });
+
   it("resolves only calls that are not known yet", async () => {
     const known = new Map([["first", "/repo/first.ts"]]);
     await resolveNewPendingEditPaths(
@@ -102,6 +118,11 @@ describe("approval payloads", () => {
 
   it.each([
     [{ command: "ls" }, { command: "ls -a" }],
+    [{ command: "ls" }, { command: "ls", timeout_secs: 300 }],
+    [
+      { command: "ls", timeout_secs: 5 },
+      { command: "ls", timeout_secs: 300 },
+    ],
     [{ content: "a" }, { content: "b" }],
     [
       { old_string: "a", new_string: "b" },

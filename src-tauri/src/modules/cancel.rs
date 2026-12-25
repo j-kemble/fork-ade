@@ -2,8 +2,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-const TTL: Duration = Duration::from_secs(30);
-const CAP: usize = 256;
+const TTL: Duration = Duration::from_secs(120);
+const CAP: usize = 1024;
+pub(crate) const MAX_ID_BYTES: usize = 128;
 
 #[derive(Default)]
 pub(crate) struct EarlyCancels(VecDeque<(String, Instant)>);
@@ -14,9 +15,13 @@ impl EarlyCancels {
     }
 
     pub(crate) fn record(&mut self, id: String) {
+        if id.len() > MAX_ID_BYTES {
+            return;
+        }
         self.expire();
         self.0.retain(|(pending, _)| *pending != id);
         if self.0.len() >= CAP {
+            log::warn!("too many early cancellations, dropping the oldest one");
             self.0.pop_front();
         }
         self.0.push_back((id, Instant::now()));
@@ -57,6 +62,15 @@ mod tests {
         assert_eq!(cancellations.0.len(), 2);
         assert!(cancellations.take("other"));
         assert!(cancellations.take("noisy"));
+    }
+
+    #[test]
+    fn oversized_ids_are_ignored() {
+        let mut cancellations = EarlyCancels::default();
+        cancellations.record("a".repeat(MAX_ID_BYTES + 1));
+        assert!(cancellations.0.is_empty());
+        cancellations.record("a".repeat(MAX_ID_BYTES));
+        assert_eq!(cancellations.0.len(), 1);
     }
 
     #[test]

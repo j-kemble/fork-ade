@@ -7,6 +7,8 @@ use std::time::UNIX_EPOCH;
 use ignore::WalkBuilder;
 use serde::Serialize;
 
+use super::file::non_secret_path;
+use super::secret_path::secret_path;
 use crate::modules::workspace::{resolve_path, WorkspaceEnv};
 
 #[derive(Serialize)]
@@ -136,85 +138,112 @@ pub async fn fs_read_dir(
     path: String,
     show_hidden: bool,
     git_decorations: Option<bool>,
+    exclude_secrets: Option<bool>,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<Vec<DirEntry>, String> {
     super::blocking(move || {
         let workspace = WorkspaceEnv::from_option(workspace);
-        let root = resolve_path(&path, &workspace);
-        let read = std::fs::read_dir(&root).map_err(|e| {
-            log::debug!("fs_read_dir({}) failed: {e}", root.display());
-            e.to_string()
-        })?;
-
-        // Gate on a real repo: outside one the walk is pointless and would probe
-        // each child for a nested `.git`, which trips macOS folder-access prompts.
-        let git_decorations = git_decorations.unwrap_or(false) && in_git_repo(&root);
-        let git_visible = if git_decorations {
-            git_non_ignored_names(&root, show_hidden)
-        } else {
-            HashSet::new()
-        };
-
-        let mut entries: Vec<DirEntry> = read
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-
-                // `metadata()` follows symlinks → it returns the target's stat in
-                // one syscall (file_type + size + mtime all derived from it). We
-                // fall back to `symlink_metadata` for broken symlinks so we don't
-                // silently drop them from the listing.
-                let (meta, was_symlink) = match std::fs::metadata(entry.path()) {
-                    Ok(m) => (Some(m), false),
-                    Err(_) => (entry.metadata().ok(), true),
-                };
-                let meta = meta?;
-
-                let kind = if was_symlink {
-                    EntryKind::Symlink
-                } else if meta.is_dir() {
-                    EntryKind::Dir
-                } else {
-                    EntryKind::File
-                };
-
-                if name.starts_with('.') && !show_hidden {
-                    return None;
-                }
-
-                let size = meta.len();
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
-
-                let gitignored = git_decorations && !git_visible.contains(&name);
-                Some(DirEntry {
-                    name,
-                    kind,
-                    size,
-                    mtime,
-                    gitignored,
-                })
-            })
-            .collect();
-
-        entries.sort_by(|a, b| {
-            let rank = |k: &EntryKind| match k {
-                EntryKind::Dir => 0,
-                EntryKind::Symlink => 1,
-                EntryKind::File => 2,
-            };
-            rank(&a.kind)
-                .cmp(&rank(&b.kind))
-                .then_with(|| natural_cmp(&a.name, &b.name))
-        });
-
-        Ok(entries)
+        read_dir_sync(
+            &resolve_path(&path, &workspace),
+            show_hidden,
+            git_decorations.unwrap_or(false),
+            exclude_secrets.unwrap_or(false),
+        )
     })
     .await
+}
+
+fn read_dir_sync(
+    path: &Path,
+    show_hidden: bool,
+    git_decorations: bool,
+    exclude_secrets: bool,
+) -> Result<Vec<DirEntry>, String> {
+    let root = if exclude_secrets {
+        non_secret_path(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let read = std::fs::read_dir(&root).map_err(|e| {
+        log::debug!("fs_read_dir({}) failed: {e}", root.display());
+        e.to_string()
+    })?;
+
+    // The directory may have been swapped for a link before it was opened.
+    if exclude_secrets && non_secret_path(&root)? != root {
+        return Err("conflict: directory changed while it was opened".into());
+    }
+
+    // Gate on a real repo: outside one the walk is pointless and would probe
+    // each child for a nested `.git`, which trips macOS folder-access prompts.
+    let git_decorations = git_decorations && in_git_repo(&root);
+    let git_visible = if git_decorations {
+        git_non_ignored_names(&root, show_hidden)
+    } else {
+        HashSet::new()
+    };
+
+    let mut entries: Vec<DirEntry> = read
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if exclude_secrets && secret_path(&entry.path()) {
+                return None;
+            }
+
+            // `metadata()` follows symlinks → it returns the target's stat in
+            // one syscall (file_type + size + mtime all derived from it). We
+            // fall back to `symlink_metadata` for broken symlinks so we don't
+            // silently drop them from the listing.
+            let (meta, was_symlink) = match std::fs::metadata(entry.path()) {
+                Ok(m) => (Some(m), false),
+                Err(_) => (entry.metadata().ok(), true),
+            };
+            let meta = meta?;
+
+            let kind = if was_symlink {
+                EntryKind::Symlink
+            } else if meta.is_dir() {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            };
+
+            if name.starts_with('.') && !show_hidden {
+                return None;
+            }
+
+            let size = meta.len();
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+
+            let gitignored = git_decorations && !git_visible.contains(&name);
+            Some(DirEntry {
+                name,
+                kind,
+                size,
+                mtime,
+                gitignored,
+            })
+        })
+        .collect();
+
+    entries.sort_by(|a, b| {
+        let rank = |k: &EntryKind| match k {
+            EntryKind::Dir => 0,
+            EntryKind::Symlink => 1,
+            EntryKind::File => 2,
+        };
+        rank(&a.kind)
+            .cmp(&rank(&b.kind))
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    });
+
+    Ok(entries)
 }
 
 /// Lists immediate subdirectories of `path`. Kept for the CwdBreadcrumb.
@@ -256,8 +285,32 @@ pub async fn list_subdirs(
 
 #[cfg(test)]
 mod tests {
-    use super::natural_cmp;
+    use super::{natural_cmp, read_dir_sync};
     use std::cmp::Ordering;
+
+    #[test]
+    fn guarded_listings_hide_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["notes.txt", "server.pem", ".env"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let keys = dir.path().join(".ssh");
+        std::fs::create_dir(&keys).unwrap();
+        let names = |path: &std::path::Path, exclude_secrets| {
+            read_dir_sync(path, true, false, exclude_secrets)
+                .map(|entries| entries.into_iter().map(|e| e.name).collect::<Vec<_>>())
+        };
+        assert_eq!(names(dir.path(), false).unwrap().len(), 4);
+        assert_eq!(names(dir.path(), true).unwrap(), ["notes.txt"]);
+        assert!(names(&keys, false).is_ok());
+        assert!(names(&keys, true).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&keys, &link).unwrap();
+            assert!(names(&link, true).is_err());
+        }
+    }
 
     fn sorted(mut v: Vec<&str>) -> Vec<&str> {
         v.sort_by(|a, b| natural_cmp(a, b));

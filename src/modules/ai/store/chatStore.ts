@@ -586,7 +586,8 @@ export const useChatStore = create<StoreState>((set, get) => ({
       latest: messages,
       firstAt,
       timer,
-      attempts: existing?.attempts ?? 0,
+      // Earlier failures must not use up the retries of a newer draft.
+      attempts: 0,
     });
 
     const sessions = get().sessions;

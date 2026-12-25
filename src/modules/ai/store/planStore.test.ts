@@ -95,13 +95,17 @@ describe("plan review", () => {
     expect(conflict()).toBeUndefined();
   });
 
-  it("does not stay locked when composing the queue throws", async () => {
+  it("reports every queued item when composing the queue throws", async () => {
     const store = usePlanStore.getState();
     store.enqueue(operation("a", "first", "second"));
     usePlanStore.setState(({ queue }) => ({
       queue: queue.map((item) => ({ ...item, edits: [null as never] })),
     }));
-    await expect(store.applyAll()).rejects.toThrow(TypeError);
-    expect(usePlanStore.getState().applying).toBe(false);
+    await expect(store.applyAll()).resolves.toEqual([
+      { id: "a", ok: false, error: expect.stringContaining("TypeError") },
+    ]);
+    const { applying, queue } = usePlanStore.getState();
+    expect(applying).toBe(false);
+    expect(queue[0].applyError).toContain("TypeError");
   });
 });

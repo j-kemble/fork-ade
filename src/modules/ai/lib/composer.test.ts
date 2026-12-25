@@ -21,8 +21,7 @@ vi.mock("@/modules/ai/store/chatRuntime", () => ({
 }));
 
 import {
-  canRestoreDraft,
-  type ComposerDraft,
+  restoreField,
   sendComposerDraft,
 } from "@/modules/ai/lib/composer";
 
@@ -100,25 +99,12 @@ describe("composer draft submission", () => {
     );
   });
 
-  it("restores only over a composer the user has not touched", () => {
-    const empty: ComposerDraft = {
-      value: "",
-      files: [],
-      pickedSnippets: [],
-      pickedCommands: [],
-    };
-    const sent: ComposerDraft = {
-      ...empty,
-      value: "draft",
-      files: [
-        { id: "f", name: "f", kind: "text", mediaType: "text/plain", size: 1 },
-      ],
-    };
-    expect(canRestoreDraft(empty, sent)).toBe(true);
-    expect(canRestoreDraft(sent, sent)).toBe(true);
-    expect(canRestoreDraft({ ...empty, value: "new" }, sent)).toBe(false);
-    expect(canRestoreDraft({ ...empty, files: [...sent.files] }, sent)).toBe(
-      false,
-    );
+  it("restores each field unless the user filled it meanwhile", () => {
+    const files = [{ id: "f" }];
+    expect(restoreField("", "draft")).toBe("draft");
+    expect(restoreField("new", "draft")).toBe("new");
+    expect(restoreField([], files)).toBe(files);
+    const newer = [{ id: "g" }];
+    expect(restoreField(newer, files)).toBe(newer);
   });
 });

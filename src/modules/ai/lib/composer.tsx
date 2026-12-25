@@ -39,30 +39,12 @@ type MessagePart =
   | { type: "text"; text: string }
   | { type: "file"; mediaType: string; url: string; filename?: string };
 
-export type ComposerDraft = {
-  value: string;
-  files: FileAttachment[];
-  pickedSnippets: Snippet[];
-  pickedCommands: SlashCommandMeta[];
-};
-
-/** A failed send may only restore its draft over an untouched composer. */
-export function canRestoreDraft(
-  current: ComposerDraft,
-  sent: ComposerDraft,
-): boolean {
-  const cleared =
-    !current.value &&
-    !current.files.length &&
-    !current.pickedSnippets.length &&
-    !current.pickedCommands.length;
-  return (
-    cleared ||
-    (current.value === sent.value &&
-      current.files === sent.files &&
-      current.pickedSnippets === sent.pickedSnippets &&
-      current.pickedCommands === sent.pickedCommands)
-  );
+/** A failed send gives a field back unless the user filled it meanwhile. */
+export function restoreField<T extends string | readonly unknown[]>(
+  current: T,
+  sent: T,
+): T {
+  return current.length ? current : sent;
 }
 
 export async function sendComposerDraft(
@@ -147,15 +129,6 @@ export function AiComposerProvider({ children }: ProviderProps) {
   const [pickedSnippets, setPickedSnippets] = useState<Snippet[]>([]);
   const [pickedCommands, setPickedCommands] = useState<SlashCommandMeta[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const draftRef = useRef<ComposerDraft>({
-    value,
-    files,
-    pickedSnippets,
-    pickedCommands,
-  });
-  useEffect(() => {
-    draftRef.current = { value, files, pickedSnippets, pickedCommands };
-  }, [value, files, pickedSnippets, pickedCommands]);
 
   const focusSignal = useChatStore((s) => s.focusSignal);
   const pendingPrefill = useChatStore((s) => s.pendingPrefill);
@@ -386,12 +359,10 @@ export function AiComposerProvider({ children }: ProviderProps) {
       requestAnimationFrame(() => textareaRef.current?.focus());
     };
     const restoreDraft = () => {
-      const sent = { value, files, pickedSnippets, pickedCommands };
-      if (!canRestoreDraft(draftRef.current, sent)) return;
-      setValue(value);
-      setFiles(files);
-      setPickedSnippets(pickedSnippets);
-      setPickedCommands(pickedCommands);
+      setValue((draft) => restoreField(draft, value));
+      setFiles((draft) => restoreField(draft, files));
+      setPickedSnippets((draft) => restoreField(draft, pickedSnippets));
+      setPickedCommands((draft) => restoreField(draft, pickedCommands));
     };
     void sendComposerDraft(sessionId, parts, clearDraft, restoreDraft).catch(
       () => toast.error("Could not send the message."),

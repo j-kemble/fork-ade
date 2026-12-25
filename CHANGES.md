@@ -15,6 +15,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Scoped pending-edit protection to the reviewed files, rejected incomplete provider streams, and covered session recovery after failed switches.
 - Bounded proxied streams, request bodies, DNS lookups, and concurrent requests; refused cross-origin body replays; and widened secret-file, shell-command, and private-key guards.
 - Fixed PowerShell output loss in agent shells, process-group reuse races, Linux secret-store overwrites, and lost chat drafts after failed writes or sends.
+- Checked AI file reads against the file actually opened, shared one secret-path guard between Rust and TypeScript, locked the Linux secret store across processes, and capped proxy memory, unread stream data, and stalled DNS lookups.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
@@ -38,6 +39,7 @@ symlinks), so this list is their notice:
 - `public/logo.png`
 - `src-tauri/Cargo.lock`
 - `src-tauri/capabilities/desktop.json`
+- `src-tauri/src/modules/fs/secret_path_cases.json`
 - `src-tauri/icons/128x128.png`
 - `src-tauri/icons/128x128@2x.png`
 - `src-tauri/icons/32x32.png`
@@ -417,6 +419,7 @@ symlinks), so this list is their notice:
 - `src-tauri/src/modules/fs/mod.rs`
 - `src-tauri/src/modules/fs/mutate.rs`
 - `src-tauri/src/modules/fs/search.rs`
+- `src-tauri/src/modules/fs/secret_path.rs`
 - `src-tauri/src/modules/fs/tree.rs`
 - `src-tauri/src/modules/proc/group.rs`
 - `src-tauri/src/modules/proc/mod.rs`
@@ -456,6 +459,7 @@ symlinks), so this list is their notice:
 - `src/modules/ai/lib/security.test.ts`
 - `src/modules/ai/lib/security.ts`
 - `src/modules/ai/lib/sessions.test.ts`
+- `src/modules/ai/lib/stt.test.ts`
 - `src/modules/ai/lib/stt.ts`
 - `src/modules/ai/store/chatStore.test.ts`
 - `src/modules/ai/store/planStore.test.ts`

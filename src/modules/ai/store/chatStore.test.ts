@@ -351,6 +351,22 @@ describe("session hydration and persistence", () => {
       expect(disk.toast).not.toHaveBeenCalled();
     });
 
+    it("gives a newer draft its own retries", async () => {
+      open("a");
+      disk.save.mockRejectedValue(new Error("disk full"));
+      const state = useChatStore.getState();
+      state.persistMessages("a", draft("1"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(disk.save).toHaveBeenCalledTimes(3);
+      state.persistMessages("a", draft("2"));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(disk.save).toHaveBeenCalledTimes(4);
+      disk.save.mockResolvedValue(undefined);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(disk.save).toHaveBeenCalledTimes(5);
+      expect(disk.save).toHaveBeenLastCalledWith("a", draft("2"));
+    });
+
     it("does not let a failed write replace a newer draft", async () => {
       open("a");
       let fail = (_error: Error) => {};

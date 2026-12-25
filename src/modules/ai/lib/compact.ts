@@ -9,7 +9,10 @@ const MUTATIONS = new Set([
   "write_file",
   "create_directory",
 ]);
+const NEEDS_APPROVAL = new Set([...MUTATIONS, "bash_run", "bash_background"]);
 const encoder = new TextEncoder();
+// Messages are never changed in place, so every step can reuse their sizes.
+const measured = new WeakMap<ModelMessage, number>();
 
 type ToolPart = {
   type: string;
@@ -41,6 +44,15 @@ function sizeof(text: string): number {
 }
 
 function messageBytes(message: ModelMessage): number {
+  let bytes = measured.get(message);
+  if (bytes === undefined) {
+    bytes = measureMessage(message);
+    measured.set(message, bytes);
+  }
+  return bytes;
+}
+
+function measureMessage(message: ModelMessage): number {
   if (typeof message.content === "string") return sizeof(message.content);
   return message.content.reduce((sum, part) => {
     switch (part.type) {
@@ -107,10 +119,22 @@ function indexFileMutations(messages: readonly ModelMessage[]) {
 
   for (const [index, message] of messages.entries()) {
     if (!Array.isArray(message.content)) continue;
+    // Requests come in the order of their calls, which identifies the call
+    // when a request does not name it.
+    const unclaimed: string[] = [];
     for (const part of message.content as ToolPart[]) {
       const callId = part.toolCallId;
-      if (part.type === "tool-approval-request" && part.approvalId && callId) {
-        approvals.set(part.approvalId, callId);
+      if (
+        part.type === "tool-call" &&
+        callId &&
+        NEEDS_APPROVAL.has(part.toolName ?? "")
+      )
+        unclaimed.push(callId);
+      if (part.type === "tool-approval-request" && part.approvalId) {
+        const requested = callId ?? unclaimed[0];
+        if (requested) approvals.set(part.approvalId, requested);
+        const claimed = unclaimed.indexOf(requested);
+        if (claimed >= 0) unclaimed.splice(claimed, 1);
       }
       if (
         part.type === "tool-approval-response" &&

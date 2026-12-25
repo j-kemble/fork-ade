@@ -199,7 +199,6 @@ const CACHE_TAIL = 512;
 const CACHE_HEAD = 128;
 const PREFIX_WINDOW = 4000;
 const SUFFIX_WINDOW = 2000;
-const SAFETY_TTL_MS = 5000;
 
 class LRU<K, V> {
   private map = new Map<K, V>();
@@ -250,7 +249,8 @@ export async function isCompletionPathSafe(path: string, canonicalize: (path: st
   let resolved = false;
   const safety = await checkReadableCanonical(path, async (target) => {
     const canonical = await canonicalize(target);
-    resolved = true;
+    // Resolving only a parent directory means the file itself is missing.
+    if (target === path) resolved = true;
     return canonical;
   });
   return resolved && safety.ok;
@@ -292,9 +292,7 @@ export class CompletionDriver implements PluginValue {
   private controller: AbortController | null = null;
   private inflightKey: string | null = null;
   private cache = new LRU<string, string>(CACHE_SIZE);
-  private safety:
-    | { key: string; checkedAt: number; allowed: Promise<boolean> }
-    | undefined;
+  private target = "";
   private destroyed = false;
 
   constructor(
@@ -393,21 +391,14 @@ export class CompletionDriver implements PluginValue {
     if (!path) return;
     const workspace = currentWorkspaceEnv();
     const scope = workspaceScopeKey(workspace);
-    const safetyKey = JSON.stringify([scope, path]);
-    if (this.safety?.key !== safetyKey) {
+    const target = JSON.stringify([scope, path]);
+    if (this.target !== target) {
       this.cancelInFlight();
       this.cache.clear();
-      this.safety = undefined;
+      this.target = target;
     }
-    // Expires so that a file later swapped for a symlink is noticed.
-    if (!this.safety || Date.now() - this.safety.checkedAt >= SAFETY_TTL_MS) {
-      this.safety = {
-        key: safetyKey,
-        checkedAt: Date.now(),
-        allowed: isCompletionPathSafe(path, (target) => native.canonicalize(target, workspace)),
-      };
-    }
-    const safe = await this.safety.allowed;
+    // Never cached, so a file swapped for a symlink is noticed right away.
+    const safe = await isCompletionPathSafe(path, (target) => native.canonicalize(target, workspace));
     if (!safe) this.cancelInFlight();
     if (!safe || this.destroyed || this.ctx.getPath() !== path ||
       workspaceScopeKey(currentWorkspaceEnv()) !== scope || this.view.state !== state) return;
@@ -466,6 +457,7 @@ export class CompletionDriver implements PluginValue {
     }
 
     const latest = this.ctx.getPrefs();
+    if (!latest.enabled || workspaceScopeKey(currentWorkspaceEnv()) !== scope) return;
     if (latest.provider !== prefs.provider || latest.modelId !== prefs.modelId || latest.apiKey !== prefs.apiKey) return;
 
     const cursorLine = doc.lineAt(cursor);

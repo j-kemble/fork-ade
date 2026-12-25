@@ -29,6 +29,7 @@ export const useApprovalStore = create<ApprovalState>(() => ({
 
 type ToolPayload = {
   command?: unknown;
+  timeout_secs?: unknown;
   content?: unknown;
   edits?: unknown;
   old_string?: unknown;
@@ -41,6 +42,7 @@ export function approvalPayload(input: ToolPayload): string {
   const edits = input.old_string === undefined ? input.edits : [input];
   return JSON.stringify([
     input.command,
+    input.timeout_secs ?? null,
     input.content,
     Array.isArray(edits)
       ? edits.map((edit: ToolPayload | null) => [

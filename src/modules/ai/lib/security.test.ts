@@ -1,4 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   checkReadable,
@@ -74,40 +75,19 @@ describe("checkReadable - secret basenames", () => {
   });
 });
 
-describe("checkReadable - secret file variants", () => {
-  // Keep in sync with secret_file_names_match_the_frontend_guard in grep.rs.
-  it.each([
-    "prod.env.local",
-    "app.env.bak",
-    ".envrc.local",
-    ".envrc.bak",
-    "terraform.tfvars.backup",
-    "prod.auto.tfvars.json",
-    "terraform.tfstate.1700000000.backup",
-    "terraform.tfstate.old",
-    "secret.json.bak",
-    "secret.yaml.old",
-    "my-secrets.json",
-    "client_secret.json",
-    ".git-credentials.bak",
-    "server.pem.old",
-  ])("blocks %s", (name) => {
-    expect(checkReadable(`/repo/${name}`).ok).toBe(false);
-    expect(checkWritable(`/repo/${name}`).ok).toBe(false);
+// The Rust guard in secret_path.rs runs the same cases.
+const sharedCases = JSON.parse(
+  readFileSync("src-tauri/src/modules/fs/secret_path_cases.json", "utf8"),
+) as { blocked: string[]; allowed: string[] };
+
+describe("checkReadable - cases shared with Rust", () => {
+  it.each(sharedCases.blocked)("blocks %s", (path) => {
+    expect(checkReadable(path).ok).toBe(false);
+    expect(checkWritable(path).ok).toBe(false);
   });
 
-  it.each([
-    "src-tauri/src/modules/lsp/env.rs",
-    "src-tauri/src/modules/secrets.rs",
-    "src/modules/ai/lib/secrets.ts",
-    "src/vite-env.d.ts",
-    "src/config.env.ts",
-    "src/environment.json",
-    "docs/secrets.md",
-    "src/secretary.json",
-    "infra/main.tf",
-  ])("allows %s", (path) => {
-    expect(checkReadable(`/repo/${path}`).ok).toBe(true);
+  it.each(sharedCases.allowed)("allows %s", (path) => {
+    expect(checkReadable(path)).toEqual({ ok: true });
   });
 
   it("does not let a stream suffix disguise an env file as source", () => {
@@ -116,16 +96,12 @@ describe("checkReadable - secret file variants", () => {
 });
 
 describe("checkReadable - protected directories", () => {
-  it("blocks the Windows GitHub CLI credentials directory", () => {
-    expect(
-      checkReadable("C:\\Users\\me\\AppData\\Roaming\\GitHub CLI\\hosts.yml").ok,
-    ).toBe(false);
-  });
-
   it.each([
     "/Users/me/Library/LaunchAgents/job.plist",
     "/home/me/.config/autostart/app.desktop",
     "/home/me/.config/systemd/user/app.service",
+    "/home/me/.local/share/systemd/user/app.service",
+    "D:\\Profiles\\me\\Start Menu\\Programs\\Startup\\run.cmd",
     "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\run.cmd",
   ])("blocks writes but not reads under autostart path %s", (path) => {
     expect(checkWritable(path).ok).toBe(false);
@@ -178,6 +154,21 @@ describe("checkReadable - protected directories", () => {
 });
 
 describe("checkReadable - path normalization", () => {
+  it("reads leading parent segments as a climb to the root", () => {
+    for (const path of ["../../usr/bin/tool", "..\\..\\Windows\\x.dll"])
+      expect(checkWritable(path).ok).toBe(false);
+    expect(checkWritable("../../src/main.rs").ok).toBe(true);
+  });
+
+  it("checks doubled slashes and network shares for writes", () => {
+    for (const path of [
+      "//usr/bin/tool",
+      "//server/c$/Windows/x.dll",
+      "\\\\server\\c$\\Windows\\x.dll",
+    ])
+      expect(checkWritable(path).ok).toBe(false);
+  });
+
   it("normalizes UNC and extended-length prefixes", () => {
     expect(checkReadable("\\\\?\\C:\\Users\\me\\.ssh\\id_rsa")).toMatchObject({
       ok: false,
@@ -223,6 +214,39 @@ describe("checkReadableCanonical - symlink defense + always-recheck", () => {
 });
 
 describe("canonical checks - unresolved paths", () => {
+  it("judges a missing file by its resolved parent", async () => {
+    const resolve = async (path: string) => {
+      if (path === "/repo/link") return "/home/me/.ssh";
+      if (path === "/repo") return "/data/repo";
+      throw "No such file or directory (os error 2)";
+    };
+    expect((await checkReadableCanonical("/repo/link/new", resolve)).ok).toBe(
+      false,
+    );
+    expect(await checkReadableCanonical("/repo/a/new.txt", resolve)).toEqual({
+      ok: true,
+      canonical: "/data/repo/a/new.txt",
+    });
+  });
+
+  it("resolves bare relative names against the current directory", async () => {
+    const resolve = async (path: string) => {
+      if (path === ".") return "/repo";
+      throw "No such file or directory (os error 2)";
+    };
+    for (const check of [checkReadableCanonical, checkWritableCanonical]) {
+      expect(await check("new.txt", resolve)).toEqual({
+        ok: true,
+        canonical: "/repo/new.txt",
+      });
+      expect(await check("a/new.txt", resolve)).toEqual({
+        ok: true,
+        canonical: "/repo/a/new.txt",
+      });
+      expect((await check("C:new.txt", resolve)).ok).toBe(false);
+    }
+  });
+
   const missing = [
     "No such file or directory (os error 2)",
     "The system cannot find the path specified. (os error 3)",
@@ -305,6 +329,21 @@ describe("checkShellCommand - rm flag forms", () => {
     "rm / -rf",
     'sudo sh -c "rm -r -f /"',
     "(rm -r -f /)",
+    "'rm' -rf /",
+    '"rm" -rf /',
+    "\\rm -rf /",
+    "r'm' -rf /",
+    "/bin/rm -rf ~",
+    "rm -r /home/../",
+    "rm -r /home/me/../..",
+    "rm -r /*/",
+    "rm -r /*/*",
+    "rm -r ~/projects/..",
+    "rm -r $HOME*",
+    `rm -rf \${HOME:-/}`,
+    `rm -rf \${HOME%/}/x`,
+    "rm -r ~root/",
+    "rm -rf ~root/x",
   ])("refuses %s", (command) => {
     expect(checkShellCommand(command).ok).toBe(false);
   });
@@ -315,6 +354,10 @@ describe("checkShellCommand - rm flag forms", () => {
     "rm -f ~/notes.txt",
     "rm -rf -- -r",
     "rm -r $HOMEBREW_TMP/cache",
+    `rm -rf \${HOMEBREW_TMP}/cache`,
+    "rm -rf /home/me/a/../b",
+    "rm -rf /tmp/*",
+    "rm -r ~/notes",
     "docker run --rm -r image /",
     "cargo clean && ls /",
   ])("allows %s", (command) => {

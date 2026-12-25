@@ -114,14 +114,8 @@ pub fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let process = ProcessGroup::spawn(&mut cmd).map_err(|e| e.to_string())?;
-    let stdout_pipe = process.child.take_stdout().ok_or("no stdout pipe")?;
-    let stderr_pipe = process.child.take_stderr().ok_or("no stderr pipe")?;
-
-    #[cfg(unix)]
-    {
-        super::set_nonblocking(&stdout_pipe)?;
-        super::set_nonblocking(&stderr_pipe)?;
-    }
+    let stdout_pipe = super::nonblocking(process.take_stdout().ok_or("no stdout pipe")?)?;
+    let stderr_pipe = super::nonblocking(process.take_stderr().ok_or("no stderr pipe")?)?;
 
     let started_at_ms = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

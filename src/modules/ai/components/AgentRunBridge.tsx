@@ -84,7 +84,12 @@ async function preflight(
     approvalId,
     workspace,
     planMode,
-    payload: approvalPayload(input),
+    // Only `bash_run` takes a timeout. Elsewhere the tool never sees one.
+    payload: approvalPayload(
+      part.type === "tool-bash_run"
+        ? input
+        : { ...input, timeout_secs: undefined },
+    ),
   };
   try {
     if (SHELL_TOOLS.has(part.type)) {

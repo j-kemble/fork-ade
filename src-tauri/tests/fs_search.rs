@@ -285,7 +285,7 @@ async fn read_dir_orders_dirs_before_files_then_alpha() {
     fx.write("file10.txt", "");
     fx.write("file2.txt", "");
 
-    let entries = fs_read_dir(fx.root_str(), false, None, None)
+    let entries = fs_read_dir(fx.root_str(), false, None, None, None)
         .await
         .expect("read_dir");
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
@@ -312,13 +312,13 @@ async fn read_dir_hides_dotfiles_by_default() {
     fx.write(".secret", "");
     fx.write("visible.txt", "");
 
-    let hidden_off = fs_read_dir(fx.root_str(), false, None, None)
+    let hidden_off = fs_read_dir(fx.root_str(), false, None, None, None)
         .await
         .expect("read_dir");
     let names: Vec<&str> = hidden_off.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, vec!["visible.txt"]);
 
-    let hidden_on = fs_read_dir(fx.root_str(), true, None, None)
+    let hidden_on = fs_read_dir(fx.root_str(), true, None, None, None)
         .await
         .expect("read_dir");
     let names: Vec<&str> = hidden_on.iter().map(|e| e.name.as_str()).collect();
@@ -336,7 +336,7 @@ async fn read_dir_flags_gitignored_entries_only_when_requested() {
     fx.write_file("ignored.txt", "");
     fx.write_file("build/out.o", "");
 
-    let entries = fs_read_dir(fx.repo_str(), false, Some(true), None)
+    let entries = fs_read_dir(fx.repo_str(), false, Some(true), None, None)
         .await
         .expect("read_dir");
     let flag = |name: &str| {
@@ -350,7 +350,7 @@ async fn read_dir_flags_gitignored_entries_only_when_requested() {
     assert!(flag("ignored.txt"));
     assert!(flag("build"));
 
-    let plain = fs_read_dir(fx.repo_str(), false, None, None)
+    let plain = fs_read_dir(fx.repo_str(), false, None, None, None)
         .await
         .expect("read_dir");
     assert!(plain.iter().all(|e| !e.gitignored));
@@ -362,7 +362,7 @@ async fn read_dir_skips_gitignore_outside_a_repo() {
     fx.write(".gitignore", "ignored.txt\n");
     fx.write("ignored.txt", "");
     fx.write("kept.txt", "");
-    let entries = fs_read_dir(fx.root_str(), false, Some(true), None)
+    let entries = fs_read_dir(fx.root_str(), false, Some(true), None, None)
         .await
         .expect("read_dir");
     assert!(entries.iter().all(|e| !e.gitignored));
@@ -373,7 +373,7 @@ async fn read_dir_returns_size_for_files() {
     let fx = FsFixture::new();
     fx.write("known.txt", "abcdef");
 
-    let entries = fs_read_dir(fx.root_str(), false, None, None)
+    let entries = fs_read_dir(fx.root_str(), false, None, None, None)
         .await
         .expect("read_dir");
     let entry = entries.iter().find(|e| e.name == "known.txt").unwrap();

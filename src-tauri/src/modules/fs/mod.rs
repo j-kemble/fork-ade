@@ -11,6 +11,7 @@ pub mod file;
 pub mod grep;
 pub mod mutate;
 pub mod search;
+mod secret_path;
 pub mod tree;
 pub mod watch;
 

@@ -13,6 +13,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { usePlanStore, type QueuedEdit } from "@/modules/ai/store/planStore";
 
 function basename(p: string): string {
@@ -43,11 +44,23 @@ function changedLines(original: string, proposed: string) {
   return lines;
 }
 
+async function applyPlan(): Promise<void> {
+  try {
+    const results = await usePlanStore.getState().applyAll();
+    const failed = results.filter((result) => !result.ok).length;
+    if (failed)
+      toast.error(
+        `Could not apply ${failed} of ${results.length} planned changes.`,
+      );
+  } catch (error) {
+    toast.error(`Could not apply the plan: ${String(error)}`);
+  }
+}
+
 export function PlanDiffReview() {
   const queue = usePlanStore((s) => s.queue);
   const removeOne = usePlanStore((s) => s.removeOne);
   const clear = usePlanStore((s) => s.clear);
-  const applyAll = usePlanStore((s) => s.applyAll);
   const busy = usePlanStore((s) => s.applying);
 
   if (queue.length === 0) return null;
@@ -79,7 +92,7 @@ export function PlanDiffReview() {
             type="button"
             size="sm"
             className="h-7 gap-1.5 text-[11px]"
-            onClick={() => void applyAll()}
+            onClick={() => void applyPlan()}
             disabled={busy}
           >
             <HugeiconsIcon icon={Tick02Icon} size={12} strokeWidth={2} />

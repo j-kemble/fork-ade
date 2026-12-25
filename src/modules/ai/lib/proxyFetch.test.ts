@@ -14,6 +14,7 @@ import {
   decodeBufferedResponse,
   localProxyFetch,
   MAX_REQUEST_BODY_BYTES,
+  MAX_UNREAD_BYTES,
   proxyFetch,
 } from "@/modules/ai/lib/proxyFetch";
 
@@ -30,6 +31,12 @@ function headers(status = 200) {
     1,
     encoder.encode(JSON.stringify({ status, headers: [["x-test", "value"]] })),
   );
+}
+
+function streamArgs() {
+  return invoke.mock.calls
+    .filter(([command]) => command === "ai_http_stream")
+    .map((call) => call[1]);
 }
 
 beforeEach(() => {
@@ -196,6 +203,102 @@ describe("proxy fetch", () => {
     abort.abort();
     await expect(pending).rejects.toHaveProperty("name", "AbortError");
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it.each(["overflow", "abort"])(
+    "cancels a request body stream on %s",
+    async (reason) => {
+      const abort = new AbortController();
+      const cancel = vi.fn();
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (reason === "abort" && pulls++) return;
+          controller.enqueue(new Uint8Array(8 * 1024 * 1024));
+        },
+        cancel,
+      });
+      const init = {
+        method: "POST",
+        body,
+        duplex: "half",
+        signal: abort.signal,
+      };
+      const pending = proxyFetch("https://example.com", init);
+      if (reason === "abort") setTimeout(() => abort.abort(), 5);
+      await expect(pending).rejects.toThrow(
+        reason === "abort" ? "aborted" : "exceeds 32 MiB",
+      );
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
+  it("holds unread data back and fails when too much of it waits", async () => {
+    let send = (_frame: ArrayBuffer) => {};
+    invoke.mockImplementation(async (command, args) => {
+      if (command !== "ai_http_stream") return;
+      send = (data) => args.onEvent.onmessage(data);
+      send(headers());
+    });
+    const slow = await proxyFetch("https://example.com");
+    const part = new Uint8Array(MAX_UNREAD_BYTES / 4).fill(7);
+    for (let i = 0; i < 4; i++) send(frame(2, part));
+    send(frame(3));
+    expect((await slow.arrayBuffer()).byteLength).toBe(MAX_UNREAD_BYTES);
+    expect(invoke).toHaveBeenCalledOnce();
+
+    const stalled = await proxyFetch("https://example.com");
+    for (let i = 0; i < 6; i++) send(frame(2, part));
+    await expect(stalled.arrayBuffer()).rejects.toThrow("unread data");
+    expect(invoke).toHaveBeenLastCalledWith("ai_http_cancel", {
+      requestId: expect.any(String),
+    });
+  });
+
+  it("forwards the redirect mode and reports where the response came from", async () => {
+    invoke.mockImplementation(async (_command, args) =>
+      args.onEvent?.onmessage(
+        frame(
+          1,
+          encoder.encode(
+            JSON.stringify({
+              status: 204,
+              statusText: "No Content",
+              headers: [["x-name", "\u20ac\u00e9"]],
+              finalUrl: "https://example.com/next",
+              redirected: true,
+            }),
+          ),
+        ),
+      ),
+    );
+    const response = await proxyFetch("https://example.com");
+    expect(response.url).toBe("https://example.com/next");
+    expect(response.redirected).toBe(true);
+    expect(response.statusText).toBe("No Content");
+    expect(response.headers.get("x-name")).toBe("\u00e2\u0082\u00ac\u00c3\u00a9");
+    const request = new Request("https://example.com", { redirect: "error" });
+    await proxyFetch(request);
+    await proxyFetch(request, { redirect: "manual" });
+    expect(streamArgs().map((args) => args.redirectMode)).toEqual([
+      "follow",
+      "error",
+      "manual",
+    ]);
+  });
+
+  it("normalizes only standard method names", async () => {
+    invoke.mockImplementation(async (_command, args) =>
+      args.onEvent?.onmessage(headers(204)),
+    );
+    for (const method of ["post", "Patch", "purge"])
+      await proxyFetch("https://example.com", { method });
+    expect(streamArgs().map((args) => args.method)).toEqual([
+      "POST",
+      "PATCH",
+      "purge",
+    ]);
   });
 
   it("cancels upstream when a consumer cancels reading", async () => {

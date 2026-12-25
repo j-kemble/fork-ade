@@ -30,6 +30,7 @@ const MAX_TIMEOUT_SECS: u64 = 300;
 const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 const HEAD_BYTES: usize = 8 * 1024;
 const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Serialize)]
 pub struct CommandOutput {
@@ -151,14 +152,8 @@ fn run_blocking(
         .stderr(Stdio::piped());
 
     let process = run.spawn(&mut cmd)?;
-    let child = &process.child;
-    let stdout = child.take_stdout().ok_or("no stdout pipe")?;
-    let stderr = child.take_stderr().ok_or("no stderr pipe")?;
-    #[cfg(unix)]
-    {
-        set_nonblocking(&stdout)?;
-        set_nonblocking(&stderr)?;
-    }
+    let stdout = nonblocking(process.take_stdout().ok_or("no stdout pipe")?)?;
+    let stderr = nonblocking(process.take_stderr().ok_or("no stderr pipe")?)?;
     let stdout = start_drain(stdout);
     let stderr = start_drain(stderr);
 
@@ -172,10 +167,14 @@ fn run_blocking(
     });
 
     let (exit_code, timed_out) = match rx.recv_timeout(dur) {
-        Ok(_) => match rx.recv() {
+        // Bounded, because the caller may hold the session lock.
+        Ok(_) => match rx.recv_timeout(CLEANUP_TIMEOUT) {
             Ok(Some(Ok(status))) => (status.code(), false),
             Ok(Some(Err(e))) => return Err(e.to_string()),
-            _ => return Err("shell wait thread disconnected".into()),
+            _ => {
+                process.kill();
+                return Err("shell command cleanup did not finish".into());
+            }
         },
         Err(mpsc::RecvTimeoutError::Timeout) => {
             process.kill();
@@ -535,14 +534,68 @@ impl Capture {
     }
 }
 
+/// Makes reads return `WouldBlock` instead of waiting, so a drain thread can
+/// stop while a process that escaped cleanup still holds the pipe open.
 #[cfg(unix)]
-pub(super) fn set_nonblocking(pipe: &impl std::os::fd::AsRawFd) -> Result<(), String> {
+fn nonblocking<R: Read + std::os::fd::AsRawFd>(pipe: R) -> Result<R, String> {
     let fd = pipe.as_raw_fd();
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
-    Ok(())
+    Ok(pipe)
+}
+
+#[cfg(windows)]
+fn nonblocking<R: Read + std::os::windows::io::AsRawHandle>(
+    pipe: R,
+) -> Result<PeekedPipe<R>, String> {
+    Ok(PeekedPipe(pipe))
+}
+
+#[cfg(windows)]
+struct PeekedPipe<R>(R);
+
+#[cfg(windows)]
+impl<R: Read + std::os::windows::io::AsRawHandle> Read for PeekedPipe<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // Declared here because windows-sys gates it behind another feature.
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn PeekNamedPipe(
+                pipe: *mut std::ffi::c_void,
+                buffer: *mut std::ffi::c_void,
+                buffer_size: u32,
+                read: *mut u32,
+                available: *mut u32,
+                left_in_message: *mut u32,
+            ) -> i32;
+        }
+        const ERROR_BROKEN_PIPE: i32 = 109;
+
+        let mut available = 0;
+        let peeked = unsafe {
+            PeekNamedPipe(
+                self.0.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        };
+        if peeked == 0 {
+            let error = std::io::Error::last_os_error();
+            return match error.raw_os_error() {
+                Some(ERROR_BROKEN_PIPE) => Ok(0),
+                _ => Err(error),
+            };
+        }
+        if available == 0 {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        self.0.read(buf)
+    }
 }
 
 struct Drain {
@@ -591,6 +644,33 @@ fn start_drain<R: Read + Send + 'static>(mut reader: R) -> Drain {
         stop,
         done,
         capture,
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn pipe_reads_do_not_block_and_report_the_end() {
+        let mut child = Command::new("cmd.exe")
+            .args(["/C", "set /p line= & echo done"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = nonblocking(child.stdout.take().unwrap()).unwrap();
+        let mut buf = [0; 64];
+        assert_eq!(
+            pipe.read(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        drop(child.stdin.take());
+        let (bytes, truncated) = start_drain(pipe).finish(Instant::now() + Duration::from_secs(10));
+        assert!(!truncated);
+        assert!(String::from_utf8_lossy(&bytes).contains("done"));
+        child.wait().unwrap();
     }
 }
 

@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ canonicalize: vi.fn(), request: vi.fn() }));
 vi.mock("@/modules/ai/lib/native", () => ({ native: mock }));
+const env = vi.hoisted(() => ({ current: { kind: "local" } as object }));
+vi.mock("@/modules/workspace", () => ({
+  currentWorkspaceEnv: () => env.current,
+  workspaceScopeKey: (workspace: object) => JSON.stringify(workspace),
+}));
 vi.mock("@/modules/editor/lib/autocomplete/provider", () => ({
   requestCompletion: mock.request,
 }));
@@ -63,13 +68,20 @@ describe("autocomplete guards", () => {
     await expect(
       isCompletionPathSafe("/repo/main.rs", async () => "/repo/main.rs"),
     ).resolves.toBe(true);
+    await expect(
+      isCompletionPathSafe("/repo/missing.rs", async (path) => {
+        if (path === "/repo") return path;
+        throw "No such file or directory (os error 2)";
+      }),
+    ).resolves.toBe(false);
   });
 });
 
 describe("completion driver", () => {
   const PATH = "/repo/main.ts";
+  let current = prefs;
   const context = {
-    getPrefs: () => prefs,
+    getPrefs: () => current,
     getPath: () => PATH,
     getLanguage: () => "typescript",
   };
@@ -101,24 +113,48 @@ describe("completion driver", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.resetAllMocks();
+    current = prefs;
+    env.current = { kind: "local" };
     mock.canonicalize.mockImplementation(async (path: string) => path);
     mock.request.mockResolvedValue("compute();");
   });
   afterEach(() => vi.useRealTimers());
 
-  it("reuses a recent path check and catches a later symlink swap", async () => {
+  it("checks the path every time and catches a symlink swap at once", async () => {
     const { driver, dispatch } = setup();
     await trigger(driver);
     await trigger(driver);
-    expect(mock.canonicalize).toHaveBeenCalledOnce();
+    expect(mock.canonicalize).toHaveBeenCalledTimes(2);
     expect(dispatch).toHaveBeenCalledTimes(2);
 
     mock.canonicalize.mockResolvedValue("/home/user/.ssh/id_rsa");
-    await vi.advanceTimersByTimeAsync(5_000);
     await trigger(driver);
-    expect(mock.canonicalize).toHaveBeenCalledTimes(2);
+    expect(mock.canonicalize).toHaveBeenCalledTimes(3);
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect(mock.request).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["completion is turned off", () => (current = { ...prefs, enabled: false })],
+    ["the workspace changes", () => (env.current = { kind: "wsl", distro: "x" })],
+  ])("drops a result and caches nothing when %s", async (_label, change) => {
+    const { driver, dispatch } = setup();
+    let finish = (_text: string) => {};
+    mock.request.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await trigger(driver);
+    change();
+    finish("compute();");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).not.toHaveBeenCalled();
+
+    current = prefs;
+    env.current = { kind: "local" };
+    await trigger(driver);
+    expect(mock.request).toHaveBeenCalledTimes(2);
   });
 
   it("drops a result when the document changed after the cursor", async () => {

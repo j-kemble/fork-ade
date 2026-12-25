@@ -161,9 +161,12 @@ export const native = {
       path,
       workspace: currentWorkspaceEnv(),
     }),
+  // Only AI features read through here. The editor invokes `fs_read_file`
+  // itself, so users can still open their own secret files.
   readFile: (path: string, workspace = currentWorkspaceEnv()) =>
     invoke<ReadResult>("fs_read_file", {
       path,
+      excludeSecrets: true,
       workspace,
     }),
   writeFile: (path: string, content: string, options?: {
@@ -189,6 +192,7 @@ export const native = {
     invoke<DirEntry[]>("fs_read_dir", {
       path,
       showHidden: false,
+      excludeSecrets: true,
       workspace,
     }),
   grep: (params: {

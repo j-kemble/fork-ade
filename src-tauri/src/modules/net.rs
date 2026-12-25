@@ -1,11 +1,12 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::{FutureExt, Stream, StreamExt};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, Response, StatusCode, Url};
@@ -13,7 +14,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, Response as IpcResponse};
 use tokio::sync::{watch, Semaphore};
 
-use super::cancel::EarlyCancels;
+use super::cancel::{EarlyCancels, MAX_ID_BYTES};
 
 const MAX_REDIRECTS: usize = 10;
 
@@ -25,16 +26,63 @@ const STREAM_BODY_CAP: usize = 64 * 1024 * 1024;
 const STREAM_TOTAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const REQUEST_BODY_CAP: usize = 32 * 1024 * 1024;
 const BLOCKING_DECODE_BYTES: usize = 256 * 1024;
+// Chunks of base64 between cancellation checks: 16 KiB of input.
+const DECODE_CHECK_CHUNKS: usize = 4 * 1024;
+static BASE64_DECODES: Semaphore = Semaphore::const_new(4);
+const COALESCE_BYTES: usize = 16 * 1024;
+const MAX_STREAM_FRAMES: usize = 500_000;
 const MAX_HEAD_BYTES: usize = 256 * 1024;
+const MAX_RESPONSE_HEADERS: usize = 256;
+const MAX_REQUEST_HEADERS: usize = 128;
+const MAX_REQUEST_HEADER_BYTES: usize = 64 * 1024;
 const MAX_IN_FLIGHT: usize = 64;
+const MAX_IN_FLIGHT_BYTES: usize = 128 * 1024 * 1024;
+const DNS_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 const DNS_TIMEOUT: Duration = Duration::from_secs(10);
-static DNS_LOOKUPS: Semaphore = Semaphore::const_new(16);
+const DNS_ORPHAN_CAP: usize = 64;
+static DNS_LOOKUPS: DnsLimits = DnsLimits::new(16);
+const MAX_CLIENTS: usize = 16;
 const CANCELLED: &str = "request cancelled";
+const STREAM_EXPIRED: &str = "HTTP stream exceeded 15 minutes";
+
+type CachedClient = (ClientKey, Instant, Client);
 
 #[derive(Default)]
 pub struct NetState {
     in_flight: Mutex<Flights>,
-    clients: Mutex<Vec<(ClientKey, Instant, Client)>>,
+    clients: Mutex<Vec<CachedClient>>,
+    buffered_bytes: Arc<AtomicUsize>,
+}
+
+/// A share of `MAX_IN_FLIGHT_BYTES`, given back on drop.
+#[derive(Debug)]
+struct ByteReservation {
+    total: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl ByteReservation {
+    fn grow(&mut self, bytes: usize) -> Result<(), String> {
+        let previous = self.total.fetch_add(bytes, Ordering::AcqRel);
+        if previous + bytes > MAX_IN_FLIGHT_BYTES {
+            self.total.fetch_sub(bytes, Ordering::AcqRel);
+            return Err("HTTP proxy memory budget exceeded".into());
+        }
+        self.bytes += bytes;
+        Ok(())
+    }
+
+    fn shrink_to(&mut self, bytes: usize) {
+        let excess = self.bytes.saturating_sub(bytes);
+        self.total.fetch_sub(excess, Ordering::AcqRel);
+        self.bytes -= excess;
+    }
+}
+
+impl Drop for ByteReservation {
+    fn drop(&mut self) {
+        self.shrink_to(0);
+    }
 }
 
 #[derive(Default)]
@@ -60,6 +108,12 @@ struct Flight<'a> {
 
 impl NetState {
     fn register(&self, id: Option<String>) -> Result<Flight<'_>, String> {
+        if id
+            .as_ref()
+            .is_some_and(|id| id.is_empty() || id.len() > MAX_ID_BYTES)
+        {
+            return Err("invalid request ID".into());
+        }
         let (sender, receiver) = watch::channel(false);
         let mut sender = Some(sender);
         let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,6 +143,9 @@ impl NetState {
     }
 
     fn cancel(&self, id: String) {
+        if id.len() > MAX_ID_BYTES {
+            return;
+        }
         let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sender) = flights.active.get(&id) {
             let _ = sender.send(true);
@@ -97,17 +154,16 @@ impl NetState {
         }
     }
 
-    fn cached_client(&self, key: &ClientKey) -> Option<Client> {
-        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
-        clients.retain(|(_, created, _)| created.elapsed() < HEADER_TIMEOUT);
-        let index = clients.iter().position(|(cached, _, _)| cached == key)?;
-        let entry = clients.remove(index);
-        let client = entry.2.clone();
-        clients.push(entry);
-        Some(client)
+    fn reserve(&self, bytes: usize) -> Result<ByteReservation, String> {
+        let mut reservation = ByteReservation {
+            total: self.buffered_bytes.clone(),
+            bytes: 0,
+        };
+        reservation.grow(bytes)?;
+        Ok(reservation)
     }
 
-    fn client(
+    async fn client(
         &self,
         url: &Url,
         mut ips: Vec<IpAddr>,
@@ -120,21 +176,41 @@ impl NetState {
             ips,
             timeout,
         };
-        if let Some(client) = self.cached_client(&key) {
+        if let Some(client) = cached_client(
+            &mut self.clients.lock().unwrap_or_else(|e| e.into_inner()),
+            &key,
+        ) {
             return Ok(client);
         }
-        // Building loads TLS roots, so it must not block other requests.
-        let client = hop_client(key.ips.clone(), timeout)?;
-        if let Some(client) = self.cached_client(&key) {
-            return Ok(client);
-        }
+        // Building loads TLS roots, so it must not block an async worker.
+        let ips = key.ips.clone();
+        let client = tokio::task::spawn_blocking(move || hop_client(ips, timeout))
+            .await
+            .map_err(|e| e.to_string())??;
+        Ok(self.insert_client(key, client))
+    }
+
+    /// Returns the client another task cached meanwhile, if there is one.
+    fn insert_client(&self, key: ClientKey, client: Client) -> Client {
         let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
-        if clients.len() >= 16 {
+        if let Some(existing) = cached_client(&mut clients, &key) {
+            return existing;
+        }
+        if clients.len() >= MAX_CLIENTS {
             clients.remove(0);
         }
         clients.push((key, Instant::now(), client.clone()));
-        Ok(client)
+        client
     }
+}
+
+fn cached_client(clients: &mut Vec<CachedClient>, key: &ClientKey) -> Option<Client> {
+    clients.retain(|(_, created, _)| created.elapsed() < HEADER_TIMEOUT);
+    let index = clients.iter().position(|(cached, _, _)| cached == key)?;
+    let entry = clients.remove(index);
+    let client = entry.2.clone();
+    clients.push(entry);
+    Some(client)
 }
 
 impl Drop for Flight<'_> {
@@ -306,6 +382,12 @@ fn vet_addresses(
 fn sanitize_headers(headers: Option<HashMap<String, String>>) -> Result<HeaderMap, String> {
     let mut map = HeaderMap::new();
     let Some(h) = headers else { return Ok(map) };
+    if h.len() > MAX_REQUEST_HEADERS {
+        return Err("too many HTTP request headers".into());
+    }
+    if h.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() > MAX_REQUEST_HEADER_BYTES {
+        return Err("HTTP request headers exceed 64 KiB".into());
+    }
     for (k, v) in h {
         let lower = k.to_ascii_lowercase();
         if HEADER_BLOCKLIST.contains(&lower.as_str()) {
@@ -326,6 +408,7 @@ struct OutboundRequest {
     url: Url,
     headers: HeaderMap,
     body: Option<Bytes>,
+    reservation: Option<ByteReservation>,
 }
 
 fn parse_method(method: &str) -> Result<Method, String> {
@@ -348,7 +431,12 @@ fn parse_request(
         method: parse_method(method)?,
         headers: sanitize_headers(headers)?,
         body: body.map(Bytes::from),
+        reservation: None,
     })
+}
+
+fn is_redirect(status: StatusCode) -> bool {
+    matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
 fn redirect_target(
@@ -356,7 +444,7 @@ fn redirect_target(
     headers: &HeaderMap,
     current: &Url,
 ) -> Result<Option<Url>, String> {
-    if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+    if !is_redirect(status) {
         return Ok(None);
     }
     let Some(location) = headers.get("location") else {
@@ -412,6 +500,7 @@ fn apply_redirect(req: &mut OutboundRequest, status: StatusCode, next: Url) {
             req.method = Method::GET;
         }
         req.body = None;
+        req.reservation = None;
         for name in [
             "content-type",
             "content-encoding",
@@ -453,26 +542,73 @@ fn system_lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
         .map(|addrs| addrs.map(|addr| addr.ip()).collect())
 }
 
-// The permit moves into the blocking thread: a hung getaddrinfo call outlives
-// its timeout and must keep counting against the limit.
+struct DnsLimits {
+    permits: Semaphore,
+    orphans: AtomicUsize,
+}
+
+impl DnsLimits {
+    const fn new(permits: usize) -> Self {
+        Self {
+            permits: Semaphore::const_new(permits),
+            orphans: AtomicUsize::new(0),
+        }
+    }
+}
+
+/// Counts a lookup thread as orphaned while its caller is gone and it is
+/// still running. Both sides swap the flag, and the later one settles.
+struct LookupOwner(&'static DnsLimits, Arc<AtomicBool>);
+struct LookupThread(&'static DnsLimits, Arc<AtomicBool>);
+
+impl Drop for LookupOwner {
+    fn drop(&mut self) {
+        // Count first, so the thread can never subtract before the addition.
+        self.0.orphans.fetch_add(1, Ordering::AcqRel);
+        if self.1.swap(true, Ordering::AcqRel) {
+            self.0.orphans.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+impl Drop for LookupThread {
+    fn drop(&mut self) {
+        if self.1.swap(true, Ordering::AcqRel) {
+            self.0.orphans.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+// A hung getaddrinfo call cannot be interrupted. Its permit is released when
+// the caller stops waiting, and a separate cap limits the threads left behind.
 async fn bounded_lookup(
     name: String,
     lookup: LookupFn,
-    permits: &'static Semaphore,
+    limits: &'static DnsLimits,
     limit: Duration,
 ) -> Result<Vec<IpAddr>, String> {
-    tokio::time::timeout(limit, async {
-        let permit = permits.acquire().await.map_err(|e| e.to_string())?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            lookup(&name)
-        })
+    let _permit = tokio::time::timeout(DNS_QUEUE_TIMEOUT, limits.permits.acquire())
         .await
+        .map_err(|_| "dns: too many lookups in progress")?
+        .map_err(|e| e.to_string())?;
+    if limits.orphans.load(Ordering::Acquire) >= DNS_ORPHAN_CAP {
+        return Err("dns: too many stalled lookups".into());
+    }
+    let settled = Arc::new(AtomicBool::new(false));
+    let thread = LookupThread(limits, settled.clone());
+    let _owner = LookupOwner(limits, settled);
+    let task = tokio::task::spawn_blocking(move || {
+        let thread = thread;
+        if thread.1.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        lookup(&name)
+    });
+    tokio::time::timeout(limit, task)
+        .await
+        .map_err(|_| "dns: lookup timed out")?
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("dns: {e}"))
-    })
-    .await
-    .map_err(|_| "dns: lookup timed out".to_string())?
 }
 
 async fn resolve_vetted(
@@ -488,9 +624,26 @@ async fn resolve_vetted(
     vet_addresses(ips, url.host_str().ok_or("missing host")?, allow_private)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RedirectMode {
+    Follow,
+    Manual,
+    Error,
+}
+
+fn redirect_mode(mode: Option<&str>) -> Result<RedirectMode, String> {
+    match mode {
+        None | Some("follow") => Ok(RedirectMode::Follow),
+        Some("manual") => Ok(RedirectMode::Manual),
+        Some("error") => Ok(RedirectMode::Error),
+        Some(_) => Err("invalid redirect mode".into()),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct RequestPolicy {
     loopback_only: bool,
+    redirect: RedirectMode,
     total_timeout: Option<Duration>,
     header_timeout: Duration,
 }
@@ -499,6 +652,7 @@ impl Default for RequestPolicy {
     fn default() -> Self {
         Self {
             loopback_only: false,
+            redirect: RedirectMode::Follow,
             total_timeout: None,
             header_timeout: HEADER_TIMEOUT,
         }
@@ -537,8 +691,10 @@ async fn send_following(
         &mut flight.receiver,
     )
     .await
+    .map(|(response, _)| response)
 }
 
+/// Also returns whether any redirect was followed.
 async fn send_vetted(
     mut req: OutboundRequest,
     mut allow_private: bool,
@@ -546,7 +702,7 @@ async fn send_vetted(
     state: &NetState,
     policy: RequestPolicy,
     cancel: &mut watch::Receiver<bool>,
-) -> Result<Response, String> {
+) -> Result<(Response, bool), String> {
     let mut redirects = 0;
     loop {
         let vetted = tokio::select! {
@@ -564,7 +720,9 @@ async fn send_vetted(
         {
             return Err("HTTP request must stay on loopback".into());
         }
-        let client = state.client(&req.url, vetted.clone(), policy.total_timeout)?;
+        let client = state
+            .client(&req.url, vetted.clone(), policy.total_timeout)
+            .await?;
         let mut request = client
             .request(req.method.clone(), req.url.clone())
             .headers(req.headers.clone());
@@ -577,8 +735,15 @@ async fn send_vetted(
             response = request.send() => response.map_err(|e| e.without_url().to_string())?,
         };
         let status = resp.status();
+        match policy.redirect {
+            RedirectMode::Manual => return Ok((resp, false)),
+            RedirectMode::Error if is_redirect(status) => {
+                return Err("HTTP redirect is not allowed".into())
+            }
+            _ => {}
+        }
         let Some(next) = redirect_target(status, resp.headers(), &req.url)? else {
-            return Ok(resp);
+            return Ok((resp, redirects > 0));
         };
         if redirects >= MAX_REDIRECTS {
             return Err("too many redirects".into());
@@ -592,15 +757,22 @@ async fn send_vetted(
 }
 
 #[tauri::command]
-pub async fn lm_ping(base_url: String) -> Result<u16, String> {
+pub async fn lm_ping(state: tauri::State<'_, NetState>, base_url: String) -> Result<u16, String> {
+    ping(&state, &base_url).await
+}
+
+async fn ping(state: &NetState, base_url: &str) -> Result<u16, String> {
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err("empty base url".into());
     }
     let parsed =
         Url::parse(&format!("{trimmed}/models")).map_err(|e| format!("invalid url: {e}"))?;
+    let _flight = state.register(None)?;
     let addrs = resolve_vetted(&parsed, true, system_lookup).await?;
-    hop_client(addrs, Some(Duration::from_secs(5)))?
+    state
+        .client(&parsed, addrs, Some(Duration::from_secs(5)))
+        .await?
         .get(parsed)
         .send()
         .await
@@ -609,33 +781,61 @@ pub async fn lm_ping(base_url: String) -> Result<u16, String> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ResponseHead {
     status: u16,
+    status_text: String,
     headers: Vec<(String, String)>,
+    final_url: String,
+    redirected: bool,
 }
 
-fn response_head(status: StatusCode, headers: &HeaderMap) -> Result<Vec<u8>, String> {
-    let headers = headers
+fn header_text(value: &HeaderValue) -> String {
+    let bytes = value.as_bytes();
+    std::str::from_utf8(bytes).map_or_else(
+        |_| bytes.iter().copied().map(char::from).collect(),
+        str::to_owned,
+    )
+}
+
+fn response_head(
+    status: StatusCode,
+    headers: &HeaderMap,
+    url: &Url,
+    redirected: bool,
+) -> Result<Vec<u8>, String> {
+    const TOO_LARGE: &str = "HTTP response headers exceed 256 KiB";
+    if headers.len() > MAX_RESPONSE_HEADERS {
+        return Err("too many HTTP response headers".into());
+    }
+    // Refuse an oversized head before copying any of it.
+    let size: usize = headers
         .iter()
-        .map(|(name, value)| {
-            (
-                name.to_string(),
-                value.as_bytes().iter().copied().map(char::from).collect(),
-            )
-        })
-        .collect();
+        .map(|(name, value)| name.as_str().len() + value.len())
+        .sum();
+    if size + url.as_str().len() > MAX_HEAD_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    let mut final_url = url.clone();
+    final_url.set_fragment(None);
     let head = serde_json::to_vec(&ResponseHead {
         status: status.as_u16(),
-        headers,
+        status_text: status.canonical_reason().unwrap_or_default().into(),
+        headers: headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), header_text(value)))
+            .collect(),
+        final_url: final_url.into(),
+        redirected,
     })
     .map_err(|e| e.to_string())?;
     if head.len() > MAX_HEAD_BYTES {
-        return Err("HTTP response headers exceed 256 KiB".into());
+        return Err(TOO_LARGE.into());
     }
     Ok(head)
 }
 
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+fn decode_base64(input: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
     fn digit(byte: u8) -> Result<u8, String> {
         match byte {
             b'A'..=b'Z' => Ok(byte - b'A'),
@@ -654,6 +854,9 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut output = Vec::with_capacity(input.len() / 4 * 3);
     let count = chunks.len();
     for (index, chunk) in chunks.iter().enumerate() {
+        if index % DECODE_CHECK_CHUNKS == 0 && cancelled.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
         let a = digit(chunk[0])?;
         let b = digit(chunk[1])?;
         output.push((a << 2) | (b >> 4));
@@ -676,47 +879,93 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+// The thread owns the permit, the input and the reservation, so they are all
+// held exactly as long as the memory is.
+async fn decode_large(
+    encoded: String,
+    mut reservation: ByteReservation,
+) -> Result<(Vec<u8>, ByteReservation), String> {
+    let permit = BASE64_DECODES.acquire().await.map_err(|e| e.to_string())?;
+    let abandoned = SetOnDrop(Arc::default());
+    let flag = abandoned.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let decoded = decode_base64(&encoded, &flag)?;
+        drop(encoded);
+        reservation.shrink_to(decoded.len());
+        Ok((decoded, reservation))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 async fn request_body(
     body: Option<Vec<u8>>,
     text: Option<String>,
     base64: Option<String>,
-    cancel: &mut watch::Receiver<bool>,
-) -> Result<Option<Vec<u8>>, String> {
+    flight: &mut Flight<'_>,
+) -> Result<Option<(Vec<u8>, ByteReservation)>, String> {
     const TOO_LARGE: &str = "HTTP request body exceeds 32 MiB";
     let body = match (body, text, base64) {
-        (body, None, None) => body,
+        (None, None, None) => None,
+        (Some(body), None, None) => Some(body),
         (None, Some(text), None) => Some(text.into_bytes()),
         (None, None, Some(encoded)) => {
             if encoded.len() > REQUEST_BODY_CAP.div_ceil(3) * 4 {
                 return Err(TOO_LARGE.into());
             }
-            Some(if encoded.len() > BLOCKING_DECODE_BYTES {
-                let decode = async {
-                    tokio::task::spawn_blocking(move || decode_base64(&encoded))
-                        .await
-                        .map_err(|e| e.to_string())?
-                };
+            let decoded_bytes = encoded.len().div_ceil(4) * 3;
+            let mut reservation = flight.state.reserve(encoded.len() + decoded_bytes)?;
+            let decoded = if encoded.len() > BLOCKING_DECODE_BYTES {
                 tokio::select! {
                     biased;
-                    _ = cancelled(cancel) => return Err(CANCELLED.into()),
-                    decoded = decode => decoded?,
+                    _ = cancelled(&mut flight.receiver) => return Err(CANCELLED.into()),
+                    decoded = decode_large(encoded, reservation) => decoded?,
                 }
             } else {
-                decode_base64(&encoded)?
-            })
+                let decoded = decode_base64(&encoded, &AtomicBool::new(false))?;
+                reservation.shrink_to(decoded.len());
+                (decoded, reservation)
+            };
+            if decoded.0.len() > REQUEST_BODY_CAP {
+                return Err(TOO_LARGE.into());
+            }
+            if *flight.receiver.borrow() {
+                return Err(CANCELLED.into());
+            }
+            return Ok(Some(decoded));
         }
         _ => return Err("provide only one HTTP request body".into()),
     };
-    if *cancel.borrow() {
+    if *flight.receiver.borrow() {
         return Err(CANCELLED.into());
     }
-    if body
-        .as_ref()
-        .is_some_and(|body| body.len() > REQUEST_BODY_CAP)
-    {
+    let Some(body) = body else { return Ok(None) };
+    if body.len() > REQUEST_BODY_CAP {
         return Err(TOO_LARGE.into());
     }
-    Ok(body)
+    let reservation = flight.state.reserve(body.len())?;
+    Ok(Some((body, reservation)))
+}
+
+fn outbound_request(
+    url: &str,
+    method: &str,
+    headers: Option<HashMap<String, String>>,
+    body: Option<(Vec<u8>, ByteReservation)>,
+) -> Result<OutboundRequest, String> {
+    let (body, reservation) = body.unzip();
+    let mut req = parse_request(url, method, headers, body)?;
+    req.reservation = reservation;
+    Ok(req)
 }
 
 #[tauri::command]
@@ -730,12 +979,15 @@ pub async fn ai_http_request(
     body_text: Option<String>,
     body_base64: Option<String>,
     allow_private_network: Option<bool>,
+    redirect_mode: Option<String>,
     request_id: Option<String>,
 ) -> Result<IpcResponse, String> {
+    let redirect = self::redirect_mode(redirect_mode.as_deref())?;
     let mut flight = state.register(request_id)?;
-    let body = request_body(body, body_text, body_base64, &mut flight.receiver).await?;
-    let req = parse_request(&url, &method, headers, body)?;
-    buffered_request(&mut flight, req, allow_private_network.unwrap_or(false))
+    let body = request_body(body, body_text, body_base64, &mut flight).await?;
+    let req = outbound_request(&url, &method, headers, body)?;
+    let allow_private = allow_private_network.unwrap_or(false);
+    buffered_request(&mut flight, req, allow_private, redirect)
         .await
         .map(IpcResponse::new)
 }
@@ -744,13 +996,15 @@ async fn buffered_request(
     flight: &mut Flight<'_>,
     req: OutboundRequest,
     allow_private: bool,
+    redirect: RedirectMode,
 ) -> Result<Vec<u8>, String> {
     tokio::time::timeout(HEADER_TIMEOUT, async {
         let policy = RequestPolicy {
+            redirect,
             total_timeout: Some(HEADER_TIMEOUT),
             ..RequestPolicy::default()
         };
-        let response = send_vetted(
+        let (response, redirected) = send_vetted(
             req,
             allow_private,
             system_lookup,
@@ -759,7 +1013,13 @@ async fn buffered_request(
             &mut flight.receiver,
         )
         .await?;
-        let head = response_head(response.status(), response.headers())?;
+        let head = response_head(
+            response.status(),
+            response.headers(),
+            response.url(),
+            redirected,
+        )?;
+        let mut reservation = flight.state.reserve(head.len())?;
         let mut output = (head.len() as u32).to_be_bytes().to_vec();
         output.extend(head);
         let body_start = output.len();
@@ -775,6 +1035,7 @@ async fn buffered_request(
             if bytes.len() > BODY_CAP - (output.len() - body_start) {
                 return Err("HTTP response exceeds 16 MiB".into());
             }
+            reservation.grow(bytes.len())?;
             output.extend_from_slice(&bytes);
         }
         Ok(output)
@@ -790,6 +1051,35 @@ fn frame(tag: u8, bytes: &[u8]) -> IpcResponse {
     IpcResponse::new(data)
 }
 
+/// Merges chunks that are already waiting, without adding latency. The second
+/// value is set once the stream has nothing more to give.
+fn coalesce(
+    first: Bytes,
+    stream: &mut (impl Stream<Item = Result<Bytes, String>> + Unpin),
+) -> (Bytes, Option<Result<(), String>>) {
+    if first.len() >= COALESCE_BYTES {
+        return (first, None);
+    }
+    let mut merged = Vec::from(first);
+    let mut end = None;
+    // Bounded by polls too, since a chunk may be empty.
+    for _ in 0..COALESCE_BYTES {
+        if merged.len() >= COALESCE_BYTES {
+            break;
+        }
+        match stream.next().now_or_never() {
+            Some(Some(Ok(bytes))) => merged.extend_from_slice(&bytes),
+            Some(Some(Err(error))) => end = Some(Err(error)),
+            Some(None) => end = Some(Ok(())),
+            None => break,
+        }
+        if end.is_some() {
+            break;
+        }
+    }
+    (merged.into(), end)
+}
+
 /// Returns whether the stream ended normally, as opposed to a cancelled
 /// request or a receiver that went away.
 async fn forward_body(
@@ -799,16 +1089,17 @@ async fn forward_body(
     mut emit: impl FnMut(&[u8]) -> bool,
 ) -> Result<bool, String> {
     let mut received = 0;
+    let mut frames = 0;
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(STREAM_EXPIRED.into());
+        }
         let timed_out = if remaining < IDLE_TIMEOUT {
-            "HTTP stream exceeded 15 minutes"
+            STREAM_EXPIRED
         } else {
             "HTTP stream timed out waiting for data"
         };
-        if remaining.is_zero() {
-            return Err(timed_out.into());
-        }
         let item = tokio::select! {
             biased;
             _ = cancelled(cancel) => return Ok(false),
@@ -817,13 +1108,20 @@ async fn forward_body(
             }
         };
         let Some(item) = item else { return Ok(true) };
-        let bytes = item?;
+        let (bytes, end) = coalesce(item?, &mut stream);
         if bytes.len() > STREAM_BODY_CAP - received {
             return Err("HTTP stream exceeds 64 MiB".into());
         }
         received += bytes.len();
-        if !emit(&bytes) {
+        frames += 1;
+        if frames > MAX_STREAM_FRAMES {
+            return Err("HTTP stream exceeds 500000 frames".into());
+        }
+        if !bytes.is_empty() && !emit(&bytes) {
             return Ok(false);
+        }
+        if let Some(end) = end {
+            return end.map(|()| true);
         }
     }
 }
@@ -832,12 +1130,13 @@ async fn run_stream(
     req: OutboundRequest,
     allow_private: bool,
     policy: RequestPolicy,
+    deadline: tokio::time::Instant,
     flight: &mut Flight<'_>,
     on_event: &Channel<IpcResponse>,
 ) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
-    let response = await_headers(
-        policy.header_timeout,
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let (response, redirected) = await_headers(
+        policy.header_timeout.min(remaining),
         send_vetted(
             req,
             allow_private,
@@ -848,13 +1147,16 @@ async fn run_stream(
         ),
     )
     .await?;
-    if on_event
-        .send(frame(
-            1,
-            &response_head(response.status(), response.headers())?,
-        ))
-        .is_err()
-    {
+    let head = response_head(
+        response.status(),
+        response.headers(),
+        response.url(),
+        redirected,
+    )?;
+    if tokio::time::Instant::now() >= deadline {
+        return Err(STREAM_EXPIRED.into());
+    }
+    if on_event.send(frame(1, &head)).is_err() {
         return Ok(());
     }
     let body = response
@@ -880,22 +1182,29 @@ pub async fn ai_http_stream(
     allow_private_network: Option<bool>,
     loopback_only: Option<bool>,
     header_timeout_ms: Option<u64>,
+    redirect_mode: Option<String>,
     request_id: Option<String>,
     on_event: Channel<IpcResponse>,
 ) -> Result<(), String> {
+    // Covers decoding the body as well as the upstream exchange.
+    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
     let policy = RequestPolicy {
+        redirect: self::redirect_mode(redirect_mode.as_deref())?,
         loopback_only: loopback_only.unwrap_or(false),
         header_timeout: header_timeout(header_timeout_ms),
         ..RequestPolicy::default()
     };
     let mut flight = state.register(request_id)?;
-    let req = request_body(body, body_text, body_base64, &mut flight.receiver)
+    let decoded = request_body(body, body_text, body_base64, &mut flight);
+    let req = tokio::time::timeout_at(deadline, decoded)
         .await
-        .and_then(|body| parse_request(&url, &method, headers, body));
+        .unwrap_or_else(|_| Err(STREAM_EXPIRED.into()))
+        .and_then(|body| outbound_request(&url, &method, headers, body));
     let _ = stream_request(
         req,
         allow_private_network.unwrap_or(false),
         policy,
+        deadline,
         &mut flight,
         &on_event,
     )
@@ -907,11 +1216,12 @@ async fn stream_request(
     req: Result<OutboundRequest, String>,
     allow_private: bool,
     policy: RequestPolicy,
+    deadline: tokio::time::Instant,
     flight: &mut Flight<'_>,
     on_event: &Channel<IpcResponse>,
 ) -> Result<(), String> {
     let result = match req {
-        Ok(req) => run_stream(req, allow_private, policy, flight, on_event).await,
+        Ok(req) => run_stream(req, allow_private, policy, deadline, flight, on_event).await,
         Err(error) => Err(error),
     };
     match result {
@@ -929,7 +1239,6 @@ mod tests {
     use std::io::{self, BufRead, BufReader, Read, Write};
     use std::net::{Ipv6Addr, TcpListener, TcpStream};
     use std::process::Command;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver};
     use std::thread::{self, JoinHandle};
     use std::time::Instant;
@@ -1657,7 +1966,13 @@ mod tests {
         let req = parse_request(&url, &method, headers, body)?;
         let state = NetState::default();
         let mut flight = state.register(None)?;
-        let bytes = buffered_request(&mut flight, req, allow_private.unwrap_or(false)).await?;
+        let bytes = buffered_request(
+            &mut flight,
+            req,
+            allow_private.unwrap_or(false),
+            RedirectMode::Follow,
+        )
+        .await?;
         let len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
         let head: TestHead = serde_json::from_slice(&bytes[4..4 + len]).unwrap();
         Ok(Buffered {
@@ -1682,6 +1997,7 @@ mod tests {
             req,
             allow_private.unwrap_or(false),
             RequestPolicy::default(),
+            tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT,
             &mut flight,
             &channel,
         )
@@ -1737,11 +2053,17 @@ mod tests {
 
     #[test]
     fn decodes_binary_and_rejects_bad_base64() {
-        assert_eq!(decode_base64("AP+A").unwrap(), [0, 255, 128]);
-        assert_eq!(decode_base64("AA==").unwrap(), [0]);
-        assert_eq!(decode_base64("AAE=").unwrap(), [0, 1]);
+        assert_eq!(
+            decode_base64("AP+A", &AtomicBool::new(false)).unwrap(),
+            [0, 255, 128]
+        );
+        assert_eq!(decode_base64("AA==", &AtomicBool::new(false)).unwrap(), [0]);
+        assert_eq!(
+            decode_base64("AAE=", &AtomicBool::new(false)).unwrap(),
+            [0, 1]
+        );
         for invalid in ["AAAA=", "AA==AAAA", "AB==", "AAF=", "A!=!"] {
-            assert!(decode_base64(invalid).is_err());
+            assert!(decode_base64(invalid, &AtomicBool::new(false)).is_err());
         }
     }
 
@@ -1797,16 +2119,18 @@ mod tests {
         drop(flight);
         assert!(state.register(Some("id".into())).is_ok());
         let target = Url::parse("https://example.test").unwrap();
-        assert!(state
-            .client(&target, vec!["1.1.1.1".parse().unwrap()], None)
-            .is_ok());
+        let client = state.client(&target, vec!["1.1.1.1".parse().unwrap()], None);
+        assert!(block_on(client).is_ok());
     }
 
     #[test]
     fn request_bodies_are_capped_before_decoding() {
-        let (sender, mut cancel) = watch::channel(false);
-        let mut decode =
-            |body, text, base64| block_on(request_body(body, text, base64, &mut cancel));
+        let state = NetState::default();
+        let mut flight = state.register(Some("id".into())).unwrap();
+        let mut decode = |body, text, base64| {
+            block_on(request_body(body, text, base64, &mut flight))
+                .map(|body| body.map(|(bytes, _)| bytes))
+        };
         let over = REQUEST_BODY_CAP + 1;
         // Invalid base64 proves the size check runs before any decoding.
         let encoded = "!".repeat(REQUEST_BODY_CAP.div_ceil(3) * 4 + 4);
@@ -1823,11 +2147,142 @@ mod tests {
             vec![0; large.len() / 4 * 3]
         );
         assert!(decode(Some(vec![]), Some(String::new()), None).is_err());
+        assert_eq!(decode(None, None, None), Ok(None));
 
-        sender.send(true).unwrap();
+        state.cancel("id".into());
         for base64 in [large, "AAAA".into()] {
             assert_eq!(decode(None, None, Some(base64)).unwrap_err(), CANCELLED);
         }
+    }
+
+    #[test]
+    fn buffered_bytes_share_one_budget() {
+        let state = NetState::default();
+        let used = || state.buffered_bytes.load(Ordering::Relaxed);
+        let mut flight = state.register(None).unwrap();
+        let mut decode =
+            |body, base64| block_on(request_body(body, None, base64, &mut flight)).unwrap();
+
+        // Only the decoded size stays reserved once decoding is done.
+        let small = decode(None, Some("AAA=".into()));
+        assert_eq!(used(), 2);
+        let large = decode(None, Some("AAAA".repeat(BLOCKING_DECODE_BYTES)));
+        assert_eq!(used(), 2 + BLOCKING_DECODE_BYTES * 3);
+        drop((small, large));
+        assert_eq!(used(), 0);
+
+        let mut held = state.reserve(MAX_IN_FLIGHT_BYTES - 4).unwrap();
+        assert!(held.grow(5).is_err());
+        assert_eq!(used(), MAX_IN_FLIGHT_BYTES - 4);
+        let req = outbound_request(
+            "https://a.test/",
+            "POST",
+            None,
+            decode(Some(vec![0; 4]), None),
+        );
+        let mut req = req.unwrap();
+        assert_eq!(
+            block_on(request_body(Some(vec![0]), None, None, &mut flight)).unwrap_err(),
+            "HTTP proxy memory budget exceeded"
+        );
+        // Dropping the body on a redirect gives its share back.
+        let next = Url::parse("https://a.test/next").unwrap();
+        apply_redirect(&mut req, StatusCode::SEE_OTHER, next);
+        assert_eq!(used(), MAX_IN_FLIGHT_BYTES - 4);
+        drop(held);
+        assert_eq!(used(), 0);
+    }
+
+    #[test]
+    fn abandoned_decodes_stop_early() {
+        let flag = Arc::<AtomicBool>::default();
+        drop(SetOnDrop(flag.clone()));
+        assert_eq!(decode_base64("AAAA", &flag).unwrap_err(), CANCELLED);
+    }
+
+    #[test]
+    fn request_ids_and_headers_are_bounded() {
+        let state = NetState::default();
+        for id in [String::new(), "a".repeat(MAX_ID_BYTES + 1)] {
+            assert_eq!(
+                state.register(Some(id)).err().unwrap(),
+                "invalid request ID"
+            );
+        }
+        let longest = "a".repeat(MAX_ID_BYTES);
+        state.cancel(longest.clone());
+        assert!(*state.register(Some(longest)).unwrap().receiver.borrow());
+
+        let headers = |count: usize, size: usize| {
+            sanitize_headers(Some(
+                (0..count)
+                    .map(|i| (format!("x-{i:03}"), "a".repeat(size)))
+                    .collect(),
+            ))
+        };
+        assert!(headers(MAX_REQUEST_HEADERS, 1).is_ok());
+        assert!(headers(MAX_REQUEST_HEADERS + 1, 1).is_err());
+        assert!(headers(1, MAX_REQUEST_HEADER_BYTES - 5).is_ok());
+        assert!(headers(1, MAX_REQUEST_HEADER_BYTES - 4).is_err());
+    }
+
+    #[test]
+    fn redirect_modes_follow_return_or_refuse() {
+        assert_eq!(redirect_mode(None), Ok(RedirectMode::Follow));
+        assert!(redirect_mode(Some("Follow")).is_err());
+
+        let run = |mode: &str, responses: Vec<String>, local: TcpListener| {
+            let state = NetState::default();
+            let mut flight = state.register(None).unwrap();
+            let target = format!("{}#part", url(&local, "127.0.0.1", "/"));
+            let server = serve(local, responses);
+            let req = parse_request(&target, "GET", None, None).unwrap();
+            let mode = redirect_mode(Some(mode)).unwrap();
+            let result = block_on(buffered_request(&mut flight, req, true, mode));
+            server.finish();
+            result.map(|bytes| {
+                let len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+                serde_json::from_slice::<serde_json::Value>(&bytes[4..4 + len]).unwrap()
+            })
+        };
+        let moved = || redirect("302 Found", "/next");
+        let ok = || reply("200 OK", "", "x");
+
+        let local = listener();
+        let base = url(&local, "127.0.0.1", "");
+        let head = run("follow", vec![moved(), ok()], local).unwrap();
+        assert_eq!(head["finalUrl"], format!("{base}/next"));
+        assert_eq!(head["redirected"], true);
+        assert_eq!(head["statusText"], "OK");
+
+        let local = listener();
+        let base = url(&local, "127.0.0.1", "");
+        let head = run("manual", vec![moved()], local).unwrap();
+        assert_eq!(head["status"], 302);
+        assert_eq!(head["finalUrl"], format!("{base}/"));
+        assert_eq!(head["redirected"], false);
+
+        let error = run("error", vec![moved()], listener()).unwrap_err();
+        assert!(error.contains("redirect"), "{error}");
+        assert_eq!(run("error", vec![ok()], listener()).unwrap()["status"], 200);
+    }
+
+    #[test]
+    fn pings_share_the_flight_limit_and_the_client_cache() {
+        let state = NetState::default();
+        let local = listener();
+        let base = url(&local, "127.0.0.1", "/v1/");
+        let server = serve(local, vec![reply("200 OK", "", "x")]);
+        assert_eq!(block_on(ping(&state, &base)), Ok(200));
+        assert_eq!(server.finish()[0].line, "GET /v1/models HTTP/1.1");
+        assert_eq!(state.clients.lock().unwrap().len(), 1);
+
+        let _flights: Vec<_> = (0..MAX_IN_FLIGHT)
+            .map(|_| state.register(None).unwrap())
+            .collect();
+        assert!(block_on(ping(&state, &base))
+            .unwrap_err()
+            .contains("too many"));
     }
 
     #[test]
@@ -1841,13 +2296,29 @@ mod tests {
     }
 
     #[test]
-    fn response_heads_are_capped() {
+    fn response_heads_are_capped_and_decoded() {
+        let url = Url::parse("https://a.test/").unwrap();
+        let head = |headers: &HeaderMap| response_head(StatusCode::OK, headers, &url, false);
         let mut headers = HeaderMap::new();
-        headers.insert("x-test", HeaderValue::from_static("value"));
-        assert!(response_head(StatusCode::OK, &headers).is_ok());
+        headers.insert(
+            "x-utf8",
+            HeaderValue::from_bytes("caf\u{e9}".as_bytes()).unwrap(),
+        );
+        headers.insert("x-latin1", HeaderValue::from_bytes(b"caf\xe9").unwrap());
+        let parsed: TestHead = serde_json::from_slice(&head(&headers).unwrap()).unwrap();
+        assert!(parsed.headers.iter().all(|(_, value)| value == "caf\u{e9}"));
+
         let value = HeaderValue::from_str(&"a".repeat(MAX_HEAD_BYTES)).unwrap();
-        headers.insert("x-test", value);
-        assert!(response_head(StatusCode::OK, &headers).is_err());
+        headers.insert("x-large", value);
+        assert!(head(&headers).is_err());
+
+        let mut headers = HeaderMap::new();
+        for _ in 0..MAX_RESPONSE_HEADERS {
+            headers.append("x-many", HeaderValue::from_static("a"));
+        }
+        assert!(head(&headers).is_ok());
+        headers.append("x-many", HeaderValue::from_static("a"));
+        assert!(head(&headers).unwrap_err().contains("too many"));
     }
 
     #[test]
@@ -1894,33 +2365,58 @@ mod tests {
         assert_untouched(&untouched);
     }
 
+    fn wait_for(condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + IO_TIMEOUT;
+        while !condition() {
+            assert!(Instant::now() < deadline, "condition was never met");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
-    fn hung_dns_lookups_time_out_and_keep_their_permit() {
-        static PERMITS: Semaphore = Semaphore::const_new(1);
-        static STARTED: AtomicUsize = AtomicUsize::new(0);
+    fn hung_dns_lookups_release_their_permit_and_count_as_orphans() {
+        static LIMITS: DnsLimits = DnsLimits::new(1);
+        static HANG: AtomicBool = AtomicBool::new(true);
         fn hung_lookup(_: &str) -> io::Result<Vec<IpAddr>> {
-            STARTED.fetch_add(1, Ordering::Relaxed);
-            thread::sleep(Duration::from_millis(500));
+            wait_for(|| !HANG.load(Ordering::Relaxed));
             Ok(vec![])
         }
-        let lookup = || {
+        let lookup = |limit| {
             block_on(bounded_lookup(
                 "a.test".into(),
                 hung_lookup,
-                &PERMITS,
-                Duration::from_millis(100),
+                &LIMITS,
+                Duration::from_millis(limit),
             ))
         };
-        for _ in 0..2 {
-            assert_eq!(lookup().unwrap_err(), "dns: lookup timed out");
+        let orphans = || LIMITS.orphans.load(Ordering::Relaxed);
+        for expected in 1..=2 {
+            assert_eq!(lookup(50).unwrap_err(), "dns: lookup timed out");
+            assert_eq!(LIMITS.permits.available_permits(), 1);
+            assert_eq!(orphans(), expected);
         }
-        assert_eq!(STARTED.load(Ordering::Relaxed), 1);
-        assert_eq!(PERMITS.available_permits(), 0);
-        let deadline = Instant::now() + IO_TIMEOUT;
-        while PERMITS.available_permits() == 0 {
-            assert!(Instant::now() < deadline, "permit was never released");
-            thread::sleep(Duration::from_millis(10));
-        }
+
+        LIMITS
+            .orphans
+            .fetch_add(DNS_ORPHAN_CAP - 2, Ordering::Relaxed);
+        assert_eq!(lookup(50).unwrap_err(), "dns: too many stalled lookups");
+        LIMITS
+            .orphans
+            .fetch_sub(DNS_ORPHAN_CAP - 2, Ordering::Relaxed);
+
+        HANG.store(false, Ordering::Relaxed);
+        wait_for(|| orphans() == 0);
+        assert_eq!(lookup(10_000), Ok(vec![]));
+        assert_eq!(orphans(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_a_dns_slot_has_its_own_timeout() {
+        static LIMITS: DnsLimits = DnsLimits::new(0);
+        let start = tokio::time::Instant::now();
+        let result = bounded_lookup("a.test".into(), system_lookup, &LIMITS, DNS_TIMEOUT).await;
+        assert_eq!(result.unwrap_err(), "dns: too many lookups in progress");
+        assert_eq!(start.elapsed(), DNS_QUEUE_TIMEOUT);
     }
 
     fn drip(interval: Duration, size: usize) -> impl Stream<Item = Result<Bytes, String>> + Unpin {
@@ -1964,6 +2460,45 @@ mod tests {
         sender.send(true).unwrap();
         let stopped = forward_body(drip(second, 1), deadline, &mut cancel, |_| true).await;
         assert_eq!(stopped, Ok(false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn small_chunks_are_merged_and_frames_are_capped() {
+        type Item = Result<Bytes, String>;
+        let (_sender, mut cancel) = watch::channel(false);
+        let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+        let byte = || Ok(Bytes::from_static(b"a"));
+
+        for (last, expected) in [
+            (None, Ok(true)),
+            (Some(Err("broken".to_string())), Err("broken".to_string())),
+        ] {
+            let items = std::iter::repeat_with(byte).take(COALESCE_BYTES + 5);
+            let ready = futures_util::stream::iter(items.chain(last).collect::<Vec<Item>>());
+            let mut sizes = Vec::new();
+            let result = forward_body(ready, deadline, &mut cancel, |bytes| {
+                sizes.push(bytes.len());
+                true
+            })
+            .await;
+            assert_eq!(result, expected);
+            assert_eq!(sizes, [COALESCE_BYTES, 5]);
+        }
+
+        // A chunk that is not ready yet must not hold back the previous one.
+        let flood = Box::pin(futures_util::stream::unfold((), |()| async {
+            tokio::task::yield_now().await;
+            Some((Ok(Bytes::from_static(b"a")), ()))
+        }));
+        let mut frames = 0;
+        let result = forward_body(flood, deadline, &mut cancel, |bytes| {
+            assert_eq!(bytes.len(), 1);
+            frames += 1;
+            true
+        })
+        .await;
+        assert_eq!(result.unwrap_err(), "HTTP stream exceeds 500000 frames");
+        assert_eq!(frames, MAX_STREAM_FRAMES);
     }
 
     fn fake_lookup(name: &str) -> io::Result<Vec<IpAddr>> {
@@ -2037,17 +2572,29 @@ mod tests {
         let target = Url::parse("https://example.test").unwrap();
         let a = "1.1.1.1".parse().unwrap();
         let b = "8.8.8.8".parse().unwrap();
-        state.client(&target, vec![a, b], None).unwrap();
-        state.client(&target, vec![b, a], None).unwrap();
+        block_on(state.client(&target, vec![a, b], None)).unwrap();
+        block_on(state.client(&target, vec![b, a], None)).unwrap();
         assert_eq!(state.clients.lock().unwrap().len(), 1);
-        state.client(&target, vec![a], None).unwrap();
-        state
-            .client(&target, vec![a], Some(HEADER_TIMEOUT))
-            .unwrap();
+        block_on(state.client(&target, vec![a], None)).unwrap();
+        block_on(state.client(&target, vec![a], Some(HEADER_TIMEOUT))).unwrap();
         assert_eq!(state.clients.lock().unwrap().len(), 3);
         state.clients.lock().unwrap()[0].1 -= HEADER_TIMEOUT;
-        state.client(&target, vec![a], None).unwrap();
+        block_on(state.client(&target, vec![a], None)).unwrap();
         assert_eq!(state.clients.lock().unwrap().len(), 2);
+
+        // Losing the build race must not add a second entry for the same key.
+        let key = |host: &str| ClientKey {
+            host: host.into(),
+            ips: vec![a],
+            timeout: None,
+        };
+        let build = || hop_client(vec![a], None).unwrap();
+        state.insert_client(key("example.test"), build());
+        assert_eq!(state.clients.lock().unwrap().len(), 2);
+        for i in 0..MAX_CLIENTS * 2 {
+            state.insert_client(key(&i.to_string()), build());
+        }
+        assert_eq!(state.clients.lock().unwrap().len(), MAX_CLIENTS);
     }
 
     #[test]
@@ -2311,7 +2858,7 @@ mod tests {
 
         let req = parse_request(&endpoint, "GET", None, None).unwrap();
         let send_error = block_on(send_following(req, true, system_lookup)).unwrap_err();
-        let ping_error = block_on(lm_ping(base)).unwrap_err();
+        let ping_error = block_on(ping(&NetState::default(), &base)).unwrap_err();
         for error in [send_error, ping_error] {
             assert!(error.starts_with("error sending request"), "{error}");
             assert!(!error.contains("secret"), "{error}");
@@ -2396,11 +2943,11 @@ mod tests {
         let base = url(&local, "127.0.0.1", "/v1/");
         let destination = url(&untouched, "127.0.0.1", "/");
         let server = serve(local, vec![redirect("302 Found", &destination)]);
-        assert_eq!(block_on(lm_ping(base)), Ok(302));
+        assert_eq!(block_on(ping(&NetState::default(), &base)), Ok(302));
         assert_eq!(server.finish()[0].line, "GET /v1/models HTTP/1.1");
         assert_untouched(&untouched);
         for base in ["http://169.254.169.254", "http://[fd00:ec2::254]"] {
-            assert!(block_on(lm_ping(base.into()))
+            assert!(block_on(ping(&NetState::default(), base))
                 .unwrap_err()
                 .starts_with("host not allowed:"));
         }
@@ -2431,7 +2978,7 @@ mod tests {
                     let req = parse_request(&format!("{base}/ai"), "GET", None, None).unwrap();
                     let response = send_following(req, true, system_lookup).await.unwrap();
                     assert_eq!(response.text().await.unwrap(), "direct");
-                    assert_eq!(lm_ping(base).await, Ok(204));
+                    assert_eq!(ping(&NetState::default(), &base).await, Ok(204));
                 })
                 .await
                 .unwrap();

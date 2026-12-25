@@ -49,13 +49,24 @@ export async function resolvePendingEditPaths(
   return resolved;
 }
 
-/** Adds paths for mutations that appeared after the last resolution. */
+/**
+ * Adds paths for mutations that appeared after the last resolution. A pinned
+ * approval replaces an earlier guess, because the tool writes to the pin.
+ */
 export async function resolveNewPendingEditPaths(
   known: Map<string, string>,
   calls: ReadonlyMap<string, string>,
   ctx: ToolContext,
 ): Promise<void> {
-  const added = new Map(Array.from(calls).filter(([id]) => !known.has(id)));
+  const sessionId = ctx.getSessionId();
+  const { pendingApprovals } = useApprovalStore.getState();
+  const added = new Map<string, string>();
+  for (const [id, path] of calls) {
+    const pinned =
+      sessionId && pendingApprovals.get(approvalKey(sessionId, id))?.absPath;
+    if (pinned) known.set(id, pinned);
+    else if (!known.has(id)) added.set(id, path);
+  }
   if (!added.size) return;
   for (const [id, path] of await resolvePendingEditPaths(added, ctx))
     known.set(id, path);

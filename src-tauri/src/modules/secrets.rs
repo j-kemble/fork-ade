@@ -48,25 +48,56 @@ struct CachedStore {
 #[cfg(target_os = "linux")]
 #[derive(PartialEq, Eq)]
 struct FileStamp {
+    dev: u64,
     ino: u64,
     len: u64,
-    modified: std::time::SystemTime,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
 }
 
 #[cfg(target_os = "linux")]
 fn file_stamp(path: &std::path::Path) -> Result<Option<FileStamp>, String> {
     use std::os::unix::fs::MetadataExt;
-    let stamp = fs::metadata(path).and_then(|metadata| {
-        Ok(FileStamp {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(FileStamp {
+            dev: metadata.dev(),
             ino: metadata.ino(),
             len: metadata.len(),
-            modified: metadata.modified()?,
-        })
-    });
-    match stamp {
-        Ok(stamp) => Ok(Some(stamp)),
+            mtime: (metadata.mtime(), metadata.mtime_nsec()),
+            ctime: (metadata.ctime(), metadata.ctime_nsec()),
+        })),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Serializes access with other processes until dropped. It lives next to the
+/// store because every write replaces the store file itself.
+#[cfg(target_os = "linux")]
+struct FileLock(#[allow(dead_code)] fs::File);
+
+#[cfg(target_os = "linux")]
+impl FileLock {
+    fn acquire(store: &std::path::Path, operation: libc::c_int) -> Result<Self, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(store.with_extension("json.lock"))
+            .map_err(|e| format!("secrets lock: {e}"))?;
+        // Closing the file releases the lock.
+        while unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(format!("secrets lock: {error}"));
+            }
+        }
+        Ok(Self(file))
     }
 }
 
@@ -84,27 +115,51 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 #[cfg(target_os = "linux")]
 fn secure_store_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    // chmod and every later write would follow a planted symlink.
-    if !fs::symlink_metadata(dir)?.is_dir() {
-        return Err(std::io::Error::other(
-            "secrets directory must not be a symlink",
-        ));
-    }
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    // Checking and changing one open directory leaves no gap in which a
+    // symlink could be planted.
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+        .map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("secrets directory must not be a symlink: {e}"),
+            )
+        })?
+        .set_permissions(fs::Permissions::from_mode(0o700))
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) fn read_store_at(path: &std::path::Path) -> Result<HashMap<String, String>, String> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut bytes = Vec::new();
+    let read = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes));
+    match read {
+        Ok(_) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+// Some filesystems cannot sync a directory at all, which is not a failure.
+#[cfg(target_os = "linux")]
+fn dir_sync_unsupported(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::Unsupported
+        || matches!(
+            error.raw_os_error(),
+            Some(libc::EINVAL | libc::EBADF | libc::EROFS | libc::EOPNOTSUPP)
+        )
 }
 
 #[cfg(target_os = "linux")]
@@ -124,9 +179,11 @@ pub(crate) fn write_store_at(
     file.write_all(&bytes).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(path).map_err(|e| e.error.to_string())?;
-    // Makes the rename durable. Some filesystems cannot sync a directory.
-    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
-    Ok(())
+    // Makes the rename durable.
+    match fs::File::open(dir).and_then(|dir| dir.sync_all()) {
+        Err(error) if !dir_sync_unsupported(&error) => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -137,6 +194,7 @@ impl SecretsState {
         read: impl FnOnce(&HashMap<String, String>) -> R,
     ) -> Result<R, String> {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = FileLock::acquire(path, libc::LOCK_SH)?;
         // Stamp before reading: a racing edit then looks stale next time.
         let stamp = file_stamp(path)?;
         let cached = match cache.take() {
@@ -157,6 +215,7 @@ impl SecretsState {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         // Never start from the cache: that would undo external edits.
         *cache = None;
+        let _lock = FileLock::acquire(path, libc::LOCK_EX)?;
         let mut map = read_store_at(path)?;
         update(&mut map);
         write_store_at(path, &map)
@@ -351,6 +410,73 @@ mod tests {
         fs::write(&p, b"not json").unwrap();
         assert!(set("f", "6").is_err());
         assert_eq!(fs::read(&p).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn concurrent_updates_from_separate_instances_keep_every_entry() {
+        let tmp = TempDir::new().unwrap();
+        let p = tmp.path().join("secrets.json");
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let p = &p;
+                scope.spawn(move || {
+                    // One state per thread, like one per process: only the
+                    // lock file is shared.
+                    let state = SecretsState::default();
+                    for i in 0..10 {
+                        state
+                            .update(p, |m| {
+                                m.insert(format!("{writer}-{i}"), "v".into());
+                            })
+                            .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read_store_at(&p).unwrap().len(), 40);
+        let lock = fs::metadata(tmp.path().join("secrets.json.lock")).unwrap();
+        assert_eq!(lock.mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn symlinked_store_and_lock_files_are_refused() {
+        let tmp = TempDir::new().unwrap();
+        let p = tmp.path().join("secrets.json");
+        let target = tmp.path().join("target");
+        fs::write(&target, "{}").unwrap();
+        std::os::unix::fs::symlink(&target, &p).unwrap();
+        assert!(read_store_at(&p).is_err());
+        fs::remove_file(&p).unwrap();
+        std::os::unix::fs::symlink(&target, tmp.path().join("secrets.json.lock")).unwrap();
+        assert!(SecretsState::default().update(&p, |_| ()).is_err());
+        assert!(!p.exists());
+    }
+
+    #[test]
+    fn a_same_size_rewrite_with_a_restored_mtime_is_noticed() {
+        let tmp = TempDir::new().unwrap();
+        let p = tmp.path().join("secrets.json");
+        write_store_at(&p, &HashMap::from([("a".into(), "1".into())])).unwrap();
+        let state = SecretsState::default();
+        let get = || state.read(&p, |m| m["a"].clone()).unwrap();
+        assert_eq!(get(), "1");
+        let modified = fs::metadata(&p).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&p, r#"{"a":"2"}"#).unwrap();
+        let file = fs::File::options().write(true).open(&p).unwrap();
+        file.set_modified(modified).unwrap();
+        assert_eq!(get(), "2");
+    }
+
+    #[test]
+    fn only_unsupported_directory_syncs_are_ignored() {
+        let error = std::io::Error::from_raw_os_error;
+        for code in [libc::EINVAL, libc::EBADF, libc::EROFS, libc::EOPNOTSUPP] {
+            assert!(dir_sync_unsupported(&error(code)), "{code}");
+        }
+        for code in [libc::EIO, libc::ENOSPC, libc::EACCES] {
+            assert!(!dir_sync_unsupported(&error(code)), "{code}");
+        }
     }
 
     #[test]

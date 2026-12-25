@@ -127,7 +127,7 @@ export function buildShellTools(ctx: ToolContext) {
           const target = consumeApproval(
             ctx,
             toolCallId,
-            approvalPayload({ command }),
+            approvalPayload({ command, timeout_secs }),
           );
           const cwd = target ? (target.cwd ?? null) : ctx.getCwd();
           const workspace = target?.workspace ?? currentWorkspaceEnv();

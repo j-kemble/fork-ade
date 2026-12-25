@@ -2,19 +2,96 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { raceAbort } from "@/modules/ai/lib/raceAbort";
 
-type ResponseHead = { status: number; headers: [string, string][] };
+type ResponseHead = {
+  status: number;
+  statusText?: string;
+  headers: [string, string][];
+  finalUrl?: string;
+  redirected?: boolean;
+};
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
 // Matches REQUEST_BODY_CAP in net.rs.
 export const MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024;
+// Response bytes that may wait for a slow reader.
+export const MAX_UNREAD_BYTES = 16 * 1024 * 1024;
 
-function checkBodySize(body: string | Uint8Array): void {
-  let size = body.length;
-  // UTF-8 needs at most three bytes per UTF-16 unit, so most strings can
-  // skip the exact count.
-  if (typeof body === "string" && size * 3 > MAX_REQUEST_BODY_BYTES)
-    size = Math.max(size, new Blob([body]).size);
+function checkBodySize(size: number): void {
   if (size > MAX_REQUEST_BODY_BYTES)
     throw new Error("HTTP request body exceeds 32 MiB");
+}
+
+function textSize(text: string): number {
+  // UTF-8 needs at most three bytes per UTF-16 unit, so most strings can
+  // skip the exact count.
+  return text.length * 3 > MAX_REQUEST_BODY_BYTES
+    ? Math.max(text.length, new Blob([text]).size)
+    : text.length;
+}
+
+function concat(chunks: Uint8Array[], size: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+async function readBody(
+  stream: ReadableStream<Uint8Array> | null,
+  signal: AbortSignal | null | undefined,
+): Promise<Uint8Array> {
+  if (!stream) return new Uint8Array();
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await raceAbort(reader.read(), signal);
+      if (done) return concat(chunks, size);
+      if (!(value instanceof Uint8Array))
+        throw new TypeError("Request body stream must yield bytes");
+      size += value.length;
+      checkBodySize(size);
+      chunks.push(value);
+    }
+  } catch (error) {
+    void reader.cancel(error).catch(() => {});
+    throw error;
+  }
+}
+
+// Fetch leaves other methods as they are.
+function normalizeMethod(method: string): string {
+  return /^(?:delete|get|head|options|patch|post|put)$/i.test(method)
+    ? method.toUpperCase()
+    : method;
+}
+
+function buildResponse(head: ResponseHead, body: BodyInit | null): Response {
+  // Rust decodes UTF-8 header values, but Headers only accepts bytes.
+  const headers = head.headers.map(([name, value]): [string, string] => [
+    name,
+    /[^\0-\u00ff]/.test(value)
+      ? Array.from(encoder.encode(value), (byte) =>
+          String.fromCharCode(byte),
+        ).join("")
+      : value,
+  ]);
+  const response = new Response(body, {
+    status: head.status,
+    statusText: head.statusText,
+    headers,
+  });
+  // The constructor cannot set these.
+  Object.defineProperties(response, {
+    url: { value: head.finalUrl ?? "" },
+    redirected: { value: head.redirected === true },
+  });
+  return response;
 }
 
 function encodeBase64(bytes: Uint8Array): string {
@@ -30,11 +107,13 @@ export function decodeBufferedResponse(buffer: ArrayBuffer): Response {
   const size = new DataView(buffer).getUint32(0);
   if (size > buffer.byteLength - 4)
     throw new Error("Invalid HTTP proxy headers");
-  const { status, headers } = JSON.parse(
+  const head = JSON.parse(
     decoder.decode(new Uint8Array(buffer, 4, size)),
   ) as ResponseHead;
-  const body = isNullStatus(status) ? null : new Uint8Array(buffer, 4 + size);
-  return new Response(body, { status, headers });
+  return buildResponse(
+    head,
+    isNullStatus(head.status) ? null : new Uint8Array(buffer, 4 + size),
+  );
 }
 
 function isNullStatus(status: number): boolean {
@@ -51,7 +130,7 @@ export function createProxyFetch(
   return async (input, init) => {
     const request = input instanceof Request ? input : undefined;
     const url = request?.url ?? String(input);
-    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+    const method = normalizeMethod(init?.method ?? request?.method ?? "GET");
     const headers = new Headers(init?.headers ?? request?.headers);
     const signal = init?.signal !== undefined ? init.signal : request?.signal;
     signal?.throwIfAborted();
@@ -66,14 +145,10 @@ export function createProxyFetch(
       if (contentType && !headers.has("content-type"))
         headers.set("content-type", contentType);
       if (typeof body === "string") {
-        checkBodySize(body);
+        checkBodySize(textSize(body));
         bodyText = body;
       } else {
-        const bytes = new Uint8Array(
-          await raceAbort(response.arrayBuffer(), signal),
-        );
-        checkBodySize(bytes);
-        bodyBase64 = encodeBase64(bytes);
+        bodyBase64 = encodeBase64(await readBody(response.body, signal));
       }
     }
     signal?.throwIfAborted();
@@ -83,14 +158,32 @@ export function createProxyFetch(
       let settled = false;
       let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
       let receivedHeaders = false;
+      let ended = false;
+      let unread: Uint8Array[] = [];
+      let unreadBytes = 0;
       const channel = new Channel<ArrayBuffer>();
       const cleanup = () => {
         settled = true;
         signal?.removeEventListener("abort", onAbort);
         channel.onmessage = () => {};
+        unread = [];
+        unreadBytes = 0;
       };
       const cancelUpstream = () => {
-        void invoke("ai_http_cancel", { requestId }).catch(() => {});
+        if (!ended) void invoke("ai_http_cancel", { requestId }).catch(() => {});
+      };
+      // Hands over what is waiting, but only once the reader wants more.
+      const drain = () => {
+        if (settled || !controller) return;
+        if (unreadBytes && (controller.desiredSize ?? 0) > 0) {
+          controller.enqueue(concat(unread, unreadBytes));
+          unread = [];
+          unreadBytes = 0;
+        }
+        if (ended && !unreadBytes) {
+          cleanup();
+          controller.close();
+        }
       };
       const fail = (error: unknown) => {
         if (settled) return;
@@ -118,11 +211,9 @@ export function createProxyFetch(
               if (receivedHeaders)
                 throw new Error("Duplicate HTTP proxy headers");
               receivedHeaders = true;
-              const { status, headers } = JSON.parse(
-                decoder.decode(data),
-              ) as ResponseHead;
-              if (isNullStatus(status) || method === "HEAD") {
-                const response = new Response(null, { status, headers });
+              const head = JSON.parse(decoder.decode(data)) as ResponseHead;
+              if (isNullStatus(head.status) || method === "HEAD") {
+                const response = buildResponse(head, null);
                 cancelUpstream();
                 cleanup();
                 resolve(response);
@@ -132,24 +223,30 @@ export function createProxyFetch(
                 start(streamController) {
                   controller = streamController;
                 },
+                pull: drain,
                 cancel() {
                   cleanup();
                   cancelUpstream();
                 },
               });
-              resolve(new Response(body, { status, headers }));
+              resolve(buildResponse(head, body));
               break;
             }
             case 2:
               if (!controller)
                 throw new Error("HTTP proxy sent data before headers");
-              controller.enqueue(data);
+              if (ended) throw new Error("HTTP proxy sent data after the end");
+              if (unreadBytes + data.length > MAX_UNREAD_BYTES)
+                throw new Error("HTTP response has over 16 MiB of unread data");
+              if (data.length) unread.push(data);
+              unreadBytes += data.length;
+              drain();
               break;
             case 3:
               if (!controller)
                 throw new Error("HTTP proxy ended before headers");
-              cleanup();
-              controller.close();
+              ended = true;
+              drain();
               break;
             case 4:
               fail(new Error(decoder.decode(data)));
@@ -173,6 +270,7 @@ export function createProxyFetch(
         allowPrivateNetwork: options.allowPrivateNetwork === true,
         loopbackOnly: options.loopbackOnly === true,
         headerTimeoutMs: options.headerTimeoutMs,
+        redirectMode: init?.redirect ?? request?.redirect ?? "follow",
         requestId,
         onEvent: channel,
       }).catch(fail);
