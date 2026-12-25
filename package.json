@@ -111,7 +111,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.7",
+    "@babel/core": "^8.1.9",
     "@biomejs/biome": "^2.6.11",
     "@rolldown/plugin-babel": "^0.3.2",
     "@size-limit/file": "^12.1.0",
