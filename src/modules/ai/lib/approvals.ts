@@ -15,6 +15,8 @@ export type PendingApprovalTarget = {
   proposedContent?: string;
   planMode?: boolean;
   preflightError?: string;
+  /** What the user reviewed, from `approvalPayload`. */
+  payload?: string;
 };
 
 type ApprovalState = {
@@ -24,6 +26,31 @@ type ApprovalState = {
 export const useApprovalStore = create<ApprovalState>(() => ({
   pendingApprovals: new Map(),
 }));
+
+type ToolPayload = {
+  command?: unknown;
+  content?: unknown;
+  edits?: unknown;
+  old_string?: unknown;
+  new_string?: unknown;
+  replace_all?: unknown;
+};
+
+/** Canonical form of the input fields that decide what an approved tool does. */
+export function approvalPayload(input: ToolPayload): string {
+  const edits = input.old_string === undefined ? input.edits : [input];
+  return JSON.stringify([
+    input.command,
+    input.content,
+    Array.isArray(edits)
+      ? edits.map((edit: ToolPayload | null) => [
+          edit?.old_string,
+          edit?.new_string,
+          edit?.replace_all === true,
+        ])
+      : null,
+  ]);
+}
 
 export function approvalKey(sessionId: string, toolCallId: string): string {
   return JSON.stringify([sessionId, toolCallId]);
@@ -61,6 +88,7 @@ export function clearApprovals(
 export function consumeApproval(
   ctx: ToolContext,
   toolCallId: string,
+  payload: string,
 ): PendingApprovalTarget | undefined {
   const id = ctx.getSessionId();
   if (!id || !ctx.requirePinnedApprovals) return undefined;
@@ -75,5 +103,9 @@ export function consumeApproval(
   next.delete(key);
   useApprovalStore.setState({ pendingApprovals: next });
   if (target.preflightError) throw new Error(target.preflightError);
+  if (target.payload !== undefined && target.payload !== payload)
+    throw new Error(
+      "conflict: the tool input changed after it was reviewed. Request approval again.",
+    );
   return target;
 }

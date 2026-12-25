@@ -20,14 +20,18 @@ vi.mock("@/modules/ai/store/chatRuntime", () => ({
   getOrCreateChat: mock.getChat,
 }));
 
-import { sendComposerDraft } from "@/modules/ai/lib/composer";
+import {
+  canRestoreDraft,
+  type ComposerDraft,
+  sendComposerDraft,
+} from "@/modules/ai/lib/composer";
 
 describe("composer draft submission", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock.state.activeSessionId = "original";
     mock.busy.mockReturnValue(false);
-    mock.getChat.mockReturnValue({ sendMessage: mock.send });
+    mock.getChat.mockReturnValue({ messages: [], sendMessage: mock.send });
   });
 
   it("keeps the draft when the active session changes while loading the runtime", async () => {
@@ -66,5 +70,55 @@ describe("composer draft submission", () => {
     );
     await sendComposerDraft("original", parts, clearDraft);
     expect(mock.send).toHaveBeenCalledWith({ role: "user", parts });
+  });
+
+  it.each([
+    ["restores a draft that never reached the history", false],
+    ["does not restore a draft that was already appended", true],
+  ])("%s", async (_label, appended) => {
+    const events: string[] = [];
+    const messages: unknown[] = [{ id: "earlier" }];
+    const error = new Error("send failed");
+    mock.getChat.mockReturnValue({
+      messages,
+      sendMessage: async () => {
+        events.push("send");
+        if (appended) messages.push({ id: "draft" });
+        throw error;
+      },
+    });
+    await expect(
+      sendComposerDraft(
+        "original",
+        [{ type: "text", text: "draft" }],
+        () => events.push("clear"),
+        () => events.push("restore"),
+      ),
+    ).rejects.toBe(error);
+    expect(events).toEqual(
+      appended ? ["clear", "send"] : ["clear", "send", "restore"],
+    );
+  });
+
+  it("restores only over a composer the user has not touched", () => {
+    const empty: ComposerDraft = {
+      value: "",
+      files: [],
+      pickedSnippets: [],
+      pickedCommands: [],
+    };
+    const sent: ComposerDraft = {
+      ...empty,
+      value: "draft",
+      files: [
+        { id: "f", name: "f", kind: "text", mediaType: "text/plain", size: 1 },
+      ],
+    };
+    expect(canRestoreDraft(empty, sent)).toBe(true);
+    expect(canRestoreDraft(sent, sent)).toBe(true);
+    expect(canRestoreDraft({ ...empty, value: "new" }, sent)).toBe(false);
+    expect(canRestoreDraft({ ...empty, files: [...sent.files] }, sent)).toBe(
+      false,
+    );
   });
 });

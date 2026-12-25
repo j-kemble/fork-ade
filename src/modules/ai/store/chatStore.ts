@@ -190,6 +190,9 @@ export function isChatBusy(id: string): boolean {
 }
 
 function releaseChat(id: string): void {
+  const chat = chats.get(id);
+  if (chat?.status === "submitted" || chat?.status === "streaming")
+    void chat.stop();
   chatSubscriptions.get(id)?.();
   chatSubscriptions.delete(id);
   chats.delete(id);
@@ -211,7 +214,14 @@ export function trimChats(keepId: string): void {
     if (chats.size <= CHATS_LRU_CAP) break;
     if (candidate === keepId || candidate === activeId || isChatBusy(candidate))
       continue;
-    void flushPersistEntry(candidate);
+    // Its history exists only in memory until a write succeeds. A failed
+    // write retries on its own schedule, so do not force another one here.
+    if (pendingPersist.get(candidate)?.attempts) continue;
+    const checkpoint = flushPersistEntry(candidate);
+    if (checkpoint) {
+      void checkpoint.then(() => trimChats(keepId));
+      continue;
+    }
     releaseChat(candidate);
     hydratedSessions.delete(candidate);
   }
@@ -219,23 +229,62 @@ export function trimChats(keepId: string): void {
 
 const PERSIST_DEBOUNCE_MS = 500;
 const PERSIST_MAX_WAIT_MS = 2000;
-const pendingPersist = new Map<
-  string,
-  { latest: UIMessage[]; firstAt: number; timer: ReturnType<typeof setTimeout> }
->();
+const PERSIST_MAX_ATTEMPTS = 3;
+type PendingPersist = {
+  latest: UIMessage[];
+  firstAt: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  attempts: number;
+};
+const pendingPersist = new Map<string, PendingPersist>();
+const activeSaves = new Map<string, Promise<void>>();
 
 function reportStorageError(error: unknown): void {
   console.error("AI session storage failed", error);
 }
 
 function flushPersistEntry(id: string): Promise<void> | undefined {
+  const active = activeSaves.get(id);
   const entry = pendingPersist.get(id);
-  if (!entry) return;
+  if (!entry) return active;
   clearTimeout(entry.timer);
+  // One write at a time, so a failed older one cannot replace a newer one.
+  if (active) return active.then(() => flushPersistEntry(id));
   pendingPersist.delete(id);
-  return hydratedSessions.has(id)
-    ? saveMessages(id, entry.latest).catch(reportStorageError)
-    : undefined;
+  if (!hydratedSessions.has(id)) return;
+  const save = saveMessages(id, entry.latest)
+    .catch((error) => requeueFailedSave(id, entry, error))
+    .finally(() => activeSaves.delete(id));
+  activeSaves.set(id, save);
+  return save;
+}
+
+function requeueFailedSave(
+  id: string,
+  entry: PendingPersist,
+  error: unknown,
+): void {
+  reportStorageError(error);
+  if (!hydratedSessions.has(id) || pendingPersist.has(id)) return;
+  const attempts = entry.attempts + 1;
+  const retry = attempts < PERSIST_MAX_ATTEMPTS;
+  // The last draft stays queued without a timer: the next message, session
+  // switch, or explicit flush tries it again.
+  pendingPersist.set(id, {
+    latest: entry.latest,
+    firstAt: Date.now(),
+    attempts,
+    timer: retry
+      ? setTimeout(
+          () => void flushPersistEntry(id),
+          PERSIST_MAX_WAIT_MS * attempts,
+        )
+      : undefined,
+  });
+  if (!retry)
+    toast.error("Could not save the chat. Recent messages may be lost.", {
+      id: "ai-session-save",
+    });
 }
 
 export function flushPersist(id?: string): void {
@@ -341,15 +390,18 @@ export const useChatStore = create<StoreState>((set, get) => ({
 
   selectedModelId: DEFAULT_MODEL_ID,
   selectedOpenrouterModelId: null,
-  setSelectedModelId: (id, recentId = id) => {
-    if (!isCompatModelId(id) && !isKnownModelId(id)) id = DEFAULT_MODEL_ID;
+  setSelectedModelId: (id, recentId) => {
+    if (!isCompatModelId(id) && !isKnownModelId(id)) {
+      id = DEFAULT_MODEL_ID;
+      recentId = undefined;
+    }
     set({
       selectedModelId: id,
       ...(id === "openrouter-custom"
         ? {}
         : { selectedOpenrouterModelId: null }),
     });
-    void pushRecentModel(recentId);
+    void pushRecentModel(recentId ?? id);
   },
   setSelectedOpenrouterModelId: (id) => set({ selectedOpenrouterModelId: id }),
 
@@ -482,7 +534,6 @@ export const useChatStore = create<StoreState>((set, get) => ({
     }
     hydratedSessions.delete(id);
     envBySession.delete(id);
-    void chats.get(id)?.stop();
     releaseChat(id);
     void import("@/modules/ai/tools/shell")
       .then(({ closeSessionBackgrounds }) => closeSessionBackgrounds(id))
@@ -531,7 +582,12 @@ export const useChatStore = create<StoreState>((set, get) => ({
       ),
     );
     const timer = setTimeout(() => void flushPersistEntry(id), delay);
-    pendingPersist.set(id, { latest: messages, firstAt, timer });
+    pendingPersist.set(id, {
+      latest: messages,
+      firstAt,
+      timer,
+      attempts: existing?.attempts ?? 0,
+    });
 
     const sessions = get().sessions;
     const meta = sessions.find((s) => s.id === id);

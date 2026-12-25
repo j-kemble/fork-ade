@@ -61,29 +61,25 @@ export async function runSubagent({
 
   const start = Date.now();
   abortSignal?.throwIfAborted();
-  const {
-    text,
-    steps,
-    totalUsage: usage,
-  } = await collectStreamText({
+  const { text, steps } = await collectStreamText({
     model,
     system: def.systemPrompt,
     prompt,
     tools: tools as ToolSet,
     abortSignal,
     stopWhen: stepCountIs(SUBAGENT_MAX_STEPS),
-    onStepFinish: (step) => {
-      if (!onStep) return;
-      const last = step.toolCalls?.[step.toolCalls.length - 1];
-      if (last) onStep(`${type}: ${last.toolName}`);
+    onStepFinish: ({ toolCalls, usage }) => {
+      const last = toolCalls[toolCalls.length - 1];
+      if (last) onStep?.(`${type}: ${last.toolName}`);
+      // Per step, so a later failure cannot lose tokens already spent.
+      onUsage?.({
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        cachedInputTokens: usage.inputTokenDetails?.cacheReadTokens ?? 0,
+      });
     },
   });
 
-  onUsage?.({
-    inputTokens: usage.inputTokens ?? 0,
-    outputTokens: usage.outputTokens ?? 0,
-    cachedInputTokens: usage.inputTokenDetails?.cacheReadTokens ?? 0,
-  });
   return {
     summary: text || "(no output)",
     stepCount: steps.length,

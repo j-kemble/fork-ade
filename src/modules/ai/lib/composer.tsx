@@ -39,10 +39,37 @@ type MessagePart =
   | { type: "text"; text: string }
   | { type: "file"; mediaType: string; url: string; filename?: string };
 
+export type ComposerDraft = {
+  value: string;
+  files: FileAttachment[];
+  pickedSnippets: Snippet[];
+  pickedCommands: SlashCommandMeta[];
+};
+
+/** A failed send may only restore its draft over an untouched composer. */
+export function canRestoreDraft(
+  current: ComposerDraft,
+  sent: ComposerDraft,
+): boolean {
+  const cleared =
+    !current.value &&
+    !current.files.length &&
+    !current.pickedSnippets.length &&
+    !current.pickedCommands.length;
+  return (
+    cleared ||
+    (current.value === sent.value &&
+      current.files === sent.files &&
+      current.pickedSnippets === sent.pickedSnippets &&
+      current.pickedCommands === sent.pickedCommands)
+  );
+}
+
 export async function sendComposerDraft(
   sessionId: string,
   parts: MessagePart[],
   onReady: () => void,
+  onUnsent?: () => void,
 ): Promise<void> {
   const { getOrCreateChat } = await import("@/modules/ai/store/chatRuntime");
   if (
@@ -55,8 +82,15 @@ export async function sendComposerDraft(
   if (current.activeSessionId !== sessionId || isChatBusy(sessionId)) return;
   current.patchAgentMeta({ hitStepCap: false, compactionNotice: null });
   if (!current.mini.open) current.openMini();
+  const sentBefore = chat.messages.length;
   onReady();
-  await chat.sendMessage({ role: "user", parts });
+  try {
+    await chat.sendMessage({ role: "user", parts });
+  } catch (error) {
+    // Once the message is in the history, restoring would duplicate it.
+    if (chat.messages.length <= sentBefore) onUnsent?.();
+    throw error;
+  }
 }
 
 export const MAX_TEXT_INLINE = 200_000;
@@ -113,6 +147,15 @@ export function AiComposerProvider({ children }: ProviderProps) {
   const [pickedSnippets, setPickedSnippets] = useState<Snippet[]>([]);
   const [pickedCommands, setPickedCommands] = useState<SlashCommandMeta[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const draftRef = useRef<ComposerDraft>({
+    value,
+    files,
+    pickedSnippets,
+    pickedCommands,
+  });
+  useEffect(() => {
+    draftRef.current = { value, files, pickedSnippets, pickedCommands };
+  }, [value, files, pickedSnippets, pickedCommands]);
 
   const focusSignal = useChatStore((s) => s.focusSignal);
   const pendingPrefill = useChatStore((s) => s.pendingPrefill);
@@ -335,13 +378,24 @@ export function AiComposerProvider({ children }: ProviderProps) {
     }
 
     if (!sessionId || isChatBusy(sessionId)) return;
-    void sendComposerDraft(sessionId, parts, () => {
+    const clearDraft = () => {
       setValue((draft) => (draft === value ? "" : draft));
       setFiles((draft) => (draft === files ? [] : draft));
       setPickedSnippets((draft) => (draft === pickedSnippets ? [] : draft));
       setPickedCommands((draft) => (draft === pickedCommands ? [] : draft));
       requestAnimationFrame(() => textareaRef.current?.focus());
-    }).catch(() => toast.error("Could not send the message."));
+    };
+    const restoreDraft = () => {
+      const sent = { value, files, pickedSnippets, pickedCommands };
+      if (!canRestoreDraft(draftRef.current, sent)) return;
+      setValue(value);
+      setFiles(files);
+      setPickedSnippets(pickedSnippets);
+      setPickedCommands(pickedCommands);
+    };
+    void sendComposerDraft(sessionId, parts, clearDraft, restoreDraft).catch(
+      () => toast.error("Could not send the message."),
+    );
   };
 
   const stop = () => {

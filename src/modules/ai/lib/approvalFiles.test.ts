@@ -5,8 +5,16 @@ import type { ToolContext } from "@/modules/ai/tools/context";
 const mock = vi.hoisted(() => ({ canonicalize: vi.fn() }));
 vi.mock("@/modules/ai/lib/native", () => ({ native: mock }));
 
-import { resolvePendingEditPaths } from "@/modules/ai/lib/approvalFiles";
-import { clearApprovals, pinApproval } from "@/modules/ai/lib/approvals";
+import {
+  resolveNewPendingEditPaths,
+  resolvePendingEditPaths,
+} from "@/modules/ai/lib/approvalFiles";
+import {
+  approvalPayload,
+  clearApprovals,
+  consumeApproval,
+  pinApproval,
+} from "@/modules/ai/lib/approvals";
 
 const context = {
   getSessionId: () => "current",
@@ -46,5 +54,67 @@ describe("pending edit paths", () => {
       "/work/tab-after-approval/../target.ts",
       { kind: "local" },
     );
+  });
+
+  it("resolves only calls that are not known yet", async () => {
+    const known = new Map([["first", "/repo/first.ts"]]);
+    await resolveNewPendingEditPaths(
+      known,
+      new Map([["first", "./first.ts"]]),
+      context,
+    );
+    expect(mock.canonicalize).not.toHaveBeenCalled();
+
+    mock.canonicalize.mockResolvedValueOnce("/repo/second.ts");
+    await resolveNewPendingEditPaths(
+      known,
+      new Map([
+        ["first", "./first.ts"],
+        ["second", "/link/second.ts"],
+      ]),
+      context,
+    );
+    expect(mock.canonicalize).toHaveBeenCalledOnce();
+    expect([...known.values()]).toEqual(["/repo/first.ts", "/repo/second.ts"]);
+  });
+});
+
+describe("approval payloads", () => {
+  const strict = { ...context, requirePinnedApprovals: true };
+  const pin = (payload?: string) =>
+    pinApproval("current", "call", {
+      approvalId: "review",
+      workspace: { kind: "local" },
+      payload,
+    });
+
+  it("treats a single edit and a normalized edit list as the same payload", () => {
+    const edit = { old_string: "a", new_string: "b" };
+    pin(approvalPayload({ ...edit }));
+    expect(
+      consumeApproval(
+        strict,
+        "call",
+        approvalPayload({ edits: [{ ...edit, replace_all: undefined }] }),
+      ),
+    ).toMatchObject({ approvalId: "review" });
+  });
+
+  it.each([
+    [{ command: "ls" }, { command: "ls -a" }],
+    [{ content: "a" }, { content: "b" }],
+    [
+      { old_string: "a", new_string: "b" },
+      { edits: [{ old_string: "a", new_string: "b", replace_all: true }] },
+    ],
+  ])("refuses input that changed after review", (reviewed, executed) => {
+    pin(approvalPayload(reviewed));
+    expect(() =>
+      consumeApproval(strict, "call", approvalPayload(executed)),
+    ).toThrow("changed after it was reviewed");
+    // A refused approval cannot be replayed.
+    expect(() =>
+      consumeApproval(strict, "call", approvalPayload(reviewed)),
+    ).toThrow("unavailable");
   });
 });

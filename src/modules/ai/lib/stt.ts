@@ -26,14 +26,17 @@ async function transcribeOpenAI(
   apiKey: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  const requestSignal = deadline(STT_TIMEOUT_OPENAI_MS, signal);
   const [{ createOpenAI }, { experimental_transcribe: transcribe }] =
     await Promise.all([import("@ai-sdk/openai"), import("ai")]);
+  requestSignal.throwIfAborted();
   const openai = createOpenAI({ apiKey, fetch: openAIFetch });
   const buf = new Uint8Array(await blob.arrayBuffer());
+  requestSignal.throwIfAborted();
   const { text } = await transcribe({
     model: openai.transcription("whisper-1"),
     audio: buf,
-    abortSignal: deadline(STT_TIMEOUT_OPENAI_MS, signal),
+    abortSignal: requestSignal,
   });
   return text;
 }

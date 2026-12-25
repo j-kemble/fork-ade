@@ -5,13 +5,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde::Serialize;
 use tauri::ipc::{Channel, Response as IpcResponse};
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 
 use super::cancel::EarlyCancels;
 
@@ -21,6 +21,14 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_HEADER_TIMEOUT_MS: u64 = 300_000;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const BODY_CAP: usize = 16 * 1024 * 1024;
+const STREAM_BODY_CAP: usize = 64 * 1024 * 1024;
+const STREAM_TOTAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const REQUEST_BODY_CAP: usize = 32 * 1024 * 1024;
+const BLOCKING_DECODE_BYTES: usize = 256 * 1024;
+const MAX_HEAD_BYTES: usize = 256 * 1024;
+const MAX_IN_FLIGHT: usize = 64;
+const DNS_TIMEOUT: Duration = Duration::from_secs(10);
+static DNS_LOOKUPS: Semaphore = Semaphore::const_new(16);
 const CANCELLED: &str = "request cancelled";
 
 #[derive(Default)]
@@ -32,6 +40,7 @@ pub struct NetState {
 #[derive(Default)]
 struct Flights {
     active: HashMap<String, watch::Sender<bool>>,
+    active_count: usize,
     early: EarlyCancels,
 }
 
@@ -53,23 +62,49 @@ impl NetState {
     fn register(&self, id: Option<String>) -> Result<Flight<'_>, String> {
         let (sender, receiver) = watch::channel(false);
         let mut sender = Some(sender);
+        let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if id
+            .as_ref()
+            .is_some_and(|id| flights.active.contains_key(id))
+        {
+            return Err("duplicate request ID".into());
+        }
+        if flights.active_count >= MAX_IN_FLIGHT {
+            return Err("too many concurrent HTTP requests".into());
+        }
         if let Some(id) = &id {
-            let mut flights = self.in_flight.lock().map_err(|e| e.to_string())?;
-            if flights.active.contains_key(id) {
-                return Err("duplicate request ID".into());
-            }
             let registered = sender.take().unwrap();
             if flights.early.take(id) {
                 let _ = registered.send(true);
             }
             flights.active.insert(id.clone(), registered);
         }
+        flights.active_count += 1;
         Ok(Flight {
             state: self,
             id,
             receiver,
             _sender: sender,
         })
+    }
+
+    fn cancel(&self, id: String) {
+        let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sender) = flights.active.get(&id) {
+            let _ = sender.send(true);
+        } else {
+            flights.early.record(id);
+        }
+    }
+
+    fn cached_client(&self, key: &ClientKey) -> Option<Client> {
+        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        clients.retain(|(_, created, _)| created.elapsed() < HEADER_TIMEOUT);
+        let index = clients.iter().position(|(cached, _, _)| cached == key)?;
+        let entry = clients.remove(index);
+        let client = entry.2.clone();
+        clients.push(entry);
+        Some(client)
     }
 
     fn client(
@@ -85,15 +120,15 @@ impl NetState {
             ips,
             timeout,
         };
-        let mut clients = self.clients.lock().map_err(|e| e.to_string())?;
-        clients.retain(|(_, created, _)| created.elapsed() < HEADER_TIMEOUT);
-        if let Some(index) = clients.iter().position(|(cached, _, _)| cached == &key) {
-            let entry = clients.remove(index);
-            let client = entry.2.clone();
-            clients.push(entry);
+        if let Some(client) = self.cached_client(&key) {
             return Ok(client);
         }
+        // Building loads TLS roots, so it must not block other requests.
         let client = hop_client(key.ips.clone(), timeout)?;
+        if let Some(client) = self.cached_client(&key) {
+            return Ok(client);
+        }
+        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
         if clients.len() >= 16 {
             clients.remove(0);
         }
@@ -104,11 +139,15 @@ impl NetState {
 
 impl Drop for Flight<'_> {
     fn drop(&mut self) {
+        let mut flights = self
+            .state
+            .in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(id) = &self.id {
-            if let Ok(mut flights) = self.state.in_flight.lock() {
-                flights.active.remove(id);
-            }
+            flights.active.remove(id);
         }
+        flights.active_count -= 1;
     }
 }
 
@@ -118,13 +157,7 @@ async fn cancelled(receiver: &mut watch::Receiver<bool>) {
 
 #[tauri::command]
 pub fn ai_http_cancel(state: tauri::State<'_, NetState>, request_id: String) {
-    if let Ok(mut flights) = state.in_flight.lock() {
-        if let Some(sender) = flights.active.get(&request_id) {
-            let _ = sender.send(true);
-        } else {
-            flights.early.record(request_id);
-        }
-    }
+    state.cancel(request_id);
 }
 
 const HEADER_BLOCKLIST: &[&str] = &[
@@ -295,6 +328,15 @@ struct OutboundRequest {
     body: Option<Bytes>,
 }
 
+fn parse_method(method: &str) -> Result<Method, String> {
+    match method {
+        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" => {
+            Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())
+        }
+        _ => Err("HTTP method not allowed".into()),
+    }
+}
+
 fn parse_request(
     url: &str,
     method: &str,
@@ -303,7 +345,7 @@ fn parse_request(
 ) -> Result<OutboundRequest, String> {
     Ok(OutboundRequest {
         url: Url::parse(url).map_err(|e| format!("invalid url: {e}"))?,
-        method: Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?,
+        method: parse_method(method)?,
         headers: sanitize_headers(headers)?,
         body: body.map(Bytes::from),
     })
@@ -340,6 +382,22 @@ fn next_allow_private(allow_private: bool, vetted_ips: &[IpAddr]) -> bool {
     allow_private && vetted_ips.iter().all(|&ip| ip_kind(ip) != IpKind::Public)
 }
 
+fn redirect_drops_body(status: StatusCode, method: &Method) -> bool {
+    status == StatusCode::SEE_OTHER
+        || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND)
+            && method == Method::POST)
+}
+
+fn check_body_replay(req: &OutboundRequest, status: StatusCode, next: &Url) -> Result<(), String> {
+    if req.body.is_some()
+        && !redirect_drops_body(status, &req.method)
+        && req.url.origin() != next.origin()
+    {
+        return Err("cross-origin redirect of a request body is not allowed".into());
+    }
+    Ok(())
+}
+
 fn apply_redirect(req: &mut OutboundRequest, status: StatusCode, next: Url) {
     if req.url.origin() != next.origin() {
         req.headers.retain(|name, _| {
@@ -349,10 +407,7 @@ fn apply_redirect(req: &mut OutboundRequest, status: StatusCode, next: Url) {
             )
         });
     }
-    if status == StatusCode::SEE_OTHER
-        || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND)
-            && req.method == Method::POST)
-    {
+    if redirect_drops_body(status, &req.method) {
         if req.method != Method::HEAD {
             req.method = Method::GET;
         }
@@ -398,6 +453,28 @@ fn system_lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
         .map(|addrs| addrs.map(|addr| addr.ip()).collect())
 }
 
+// The permit moves into the blocking thread: a hung getaddrinfo call outlives
+// its timeout and must keep counting against the limit.
+async fn bounded_lookup(
+    name: String,
+    lookup: LookupFn,
+    permits: &'static Semaphore,
+    limit: Duration,
+) -> Result<Vec<IpAddr>, String> {
+    tokio::time::timeout(limit, async {
+        let permit = permits.acquire().await.map_err(|e| e.to_string())?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            lookup(&name)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("dns: {e}"))
+    })
+    .await
+    .map_err(|_| "dns: lookup timed out".to_string())?
+}
+
 async fn resolve_vetted(
     url: &Url,
     allow_private: bool,
@@ -406,10 +483,7 @@ async fn resolve_vetted(
     let target = validate_url(url)?;
     let ips = match target {
         Target::Ip(ip) => vec![ip],
-        Target::Name(name) => tokio::task::spawn_blocking(move || lookup(&name))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("dns: {e}"))?,
+        Target::Name(name) => bounded_lookup(name, lookup, &DNS_LOOKUPS, DNS_TIMEOUT).await?,
     };
     vet_addresses(ips, url.host_str().ok_or("missing host")?, allow_private)
 }
@@ -510,6 +584,7 @@ async fn send_vetted(
             return Err("too many redirects".into());
         }
         check_redirect(&req.url, &next)?;
+        check_body_replay(&req, status, &next)?;
         allow_private = next_allow_private(allow_private, &vetted);
         apply_redirect(&mut req, status, next);
         redirects += 1;
@@ -539,9 +614,8 @@ struct ResponseHead {
     headers: Vec<(String, String)>,
 }
 
-fn response_head(response: &Response) -> Result<Vec<u8>, String> {
-    let headers = response
-        .headers()
+fn response_head(status: StatusCode, headers: &HeaderMap) -> Result<Vec<u8>, String> {
+    let headers = headers
         .iter()
         .map(|(name, value)| {
             (
@@ -550,11 +624,15 @@ fn response_head(response: &Response) -> Result<Vec<u8>, String> {
             )
         })
         .collect();
-    serde_json::to_vec(&ResponseHead {
-        status: response.status().as_u16(),
+    let head = serde_json::to_vec(&ResponseHead {
+        status: status.as_u16(),
         headers,
     })
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if head.len() > MAX_HEAD_BYTES {
+        return Err("HTTP response headers exceed 256 KiB".into());
+    }
+    Ok(head)
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
@@ -598,17 +676,47 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-fn request_body(
+async fn request_body(
     body: Option<Vec<u8>>,
     text: Option<String>,
     base64: Option<String>,
+    cancel: &mut watch::Receiver<bool>,
 ) -> Result<Option<Vec<u8>>, String> {
-    match (body, text, base64) {
-        (body, None, None) => Ok(body),
-        (None, Some(text), None) => Ok(Some(text.into_bytes())),
-        (None, None, Some(encoded)) => decode_base64(&encoded).map(Some),
-        _ => Err("provide only one HTTP request body".into()),
+    const TOO_LARGE: &str = "HTTP request body exceeds 32 MiB";
+    let body = match (body, text, base64) {
+        (body, None, None) => body,
+        (None, Some(text), None) => Some(text.into_bytes()),
+        (None, None, Some(encoded)) => {
+            if encoded.len() > REQUEST_BODY_CAP.div_ceil(3) * 4 {
+                return Err(TOO_LARGE.into());
+            }
+            Some(if encoded.len() > BLOCKING_DECODE_BYTES {
+                let decode = async {
+                    tokio::task::spawn_blocking(move || decode_base64(&encoded))
+                        .await
+                        .map_err(|e| e.to_string())?
+                };
+                tokio::select! {
+                    biased;
+                    _ = cancelled(cancel) => return Err(CANCELLED.into()),
+                    decoded = decode => decoded?,
+                }
+            } else {
+                decode_base64(&encoded)?
+            })
+        }
+        _ => return Err("provide only one HTTP request body".into()),
+    };
+    if *cancel.borrow() {
+        return Err(CANCELLED.into());
     }
+    if body
+        .as_ref()
+        .is_some_and(|body| body.len() > REQUEST_BODY_CAP)
+    {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(body)
 }
 
 #[tauri::command]
@@ -624,29 +732,19 @@ pub async fn ai_http_request(
     allow_private_network: Option<bool>,
     request_id: Option<String>,
 ) -> Result<IpcResponse, String> {
-    let req = parse_request(
-        &url,
-        &method,
-        headers,
-        request_body(body, body_text, body_base64)?,
-    )?;
-    buffered_request(
-        &state,
-        req,
-        allow_private_network.unwrap_or(false),
-        request_id,
-    )
-    .await
-    .map(IpcResponse::new)
+    let mut flight = state.register(request_id)?;
+    let body = request_body(body, body_text, body_base64, &mut flight.receiver).await?;
+    let req = parse_request(&url, &method, headers, body)?;
+    buffered_request(&mut flight, req, allow_private_network.unwrap_or(false))
+        .await
+        .map(IpcResponse::new)
 }
 
 async fn buffered_request(
-    state: &NetState,
+    flight: &mut Flight<'_>,
     req: OutboundRequest,
     allow_private: bool,
-    request_id: Option<String>,
 ) -> Result<Vec<u8>, String> {
-    let mut flight = state.register(request_id)?;
     tokio::time::timeout(HEADER_TIMEOUT, async {
         let policy = RequestPolicy {
             total_timeout: Some(HEADER_TIMEOUT),
@@ -656,12 +754,12 @@ async fn buffered_request(
             req,
             allow_private,
             system_lookup,
-            state,
+            flight.state,
             policy,
             &mut flight.receiver,
         )
         .await?;
-        let head = response_head(&response)?;
+        let head = response_head(response.status(), response.headers())?;
         let mut output = (head.len() as u32).to_be_bytes().to_vec();
         output.extend(head);
         let body_start = output.len();
@@ -692,6 +790,44 @@ fn frame(tag: u8, bytes: &[u8]) -> IpcResponse {
     IpcResponse::new(data)
 }
 
+/// Returns whether the stream ended normally, as opposed to a cancelled
+/// request or a receiver that went away.
+async fn forward_body(
+    mut stream: impl Stream<Item = Result<Bytes, String>> + Unpin,
+    deadline: tokio::time::Instant,
+    cancel: &mut watch::Receiver<bool>,
+    mut emit: impl FnMut(&[u8]) -> bool,
+) -> Result<bool, String> {
+    let mut received = 0;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let timed_out = if remaining < IDLE_TIMEOUT {
+            "HTTP stream exceeded 15 minutes"
+        } else {
+            "HTTP stream timed out waiting for data"
+        };
+        if remaining.is_zero() {
+            return Err(timed_out.into());
+        }
+        let item = tokio::select! {
+            biased;
+            _ = cancelled(cancel) => return Ok(false),
+            item = tokio::time::timeout(IDLE_TIMEOUT.min(remaining), stream.next()) => {
+                item.map_err(|_| timed_out.to_string())?
+            }
+        };
+        let Some(item) = item else { return Ok(true) };
+        let bytes = item?;
+        if bytes.len() > STREAM_BODY_CAP - received {
+            return Err("HTTP stream exceeds 64 MiB".into());
+        }
+        received += bytes.len();
+        if !emit(&bytes) {
+            return Ok(false);
+        }
+    }
+}
+
 async fn run_stream(
     req: OutboundRequest,
     allow_private: bool,
@@ -699,6 +835,7 @@ async fn run_stream(
     flight: &mut Flight<'_>,
     on_event: &Channel<IpcResponse>,
 ) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
     let response = await_headers(
         policy.header_timeout,
         send_vetted(
@@ -711,25 +848,22 @@ async fn run_stream(
         ),
     )
     .await?;
-    if on_event.send(frame(1, &response_head(&response)?)).is_err() {
+    if on_event
+        .send(frame(
+            1,
+            &response_head(response.status(), response.headers())?,
+        ))
+        .is_err()
+    {
         return Ok(());
     }
-    let mut stream = response.bytes_stream();
-    loop {
-        let item = tokio::select! {
-            biased;
-            _ = cancelled(&mut flight.receiver) => return Ok(()),
-            item = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => {
-                item.map_err(|_| "HTTP stream timed out waiting for data".to_string())?
-            }
-        };
-        let Some(item) = item else { break };
-        let bytes = item.map_err(|e| e.without_url().to_string())?;
-        if on_event.send(frame(2, &bytes)).is_err() {
-            return Ok(());
-        }
+    let body = response
+        .bytes_stream()
+        .map(|item| item.map_err(|e| e.without_url().to_string()));
+    let emit = |bytes: &[u8]| on_event.send(frame(2, bytes)).is_ok();
+    if forward_body(body, deadline, &mut flight.receiver, emit).await? {
+        let _ = on_event.send(frame(3, &[]));
     }
-    let _ = on_event.send(frame(3, &[]));
     Ok(())
 }
 
@@ -754,9 +888,10 @@ pub async fn ai_http_stream(
         header_timeout: header_timeout(header_timeout_ms),
         ..RequestPolicy::default()
     };
-    let req = request_body(body, body_text, body_base64)
-        .and_then(|body| parse_request(&url, &method, headers, body));
     let mut flight = state.register(request_id)?;
+    let req = request_body(body, body_text, body_base64, &mut flight.receiver)
+        .await
+        .and_then(|body| parse_request(&url, &method, headers, body));
     let _ = stream_request(
         req,
         allow_private_network.unwrap_or(false),
@@ -1520,13 +1655,9 @@ mod tests {
         allow_private: Option<bool>,
     ) -> Result<Buffered, String> {
         let req = parse_request(&url, &method, headers, body)?;
-        let bytes = buffered_request(
-            &NetState::default(),
-            req,
-            allow_private.unwrap_or(false),
-            None,
-        )
-        .await?;
+        let state = NetState::default();
+        let mut flight = state.register(None)?;
+        let bytes = buffered_request(&mut flight, req, allow_private.unwrap_or(false)).await?;
         let len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
         let head: TestHead = serde_json::from_slice(&bytes[4..4 + len]).unwrap();
         Ok(Buffered {
@@ -1625,6 +1756,214 @@ mod tests {
         block_on(cancelled(&mut flight.receiver));
         drop(flight);
         assert!(state.in_flight.lock().unwrap().active.is_empty());
+    }
+
+    #[test]
+    fn concurrent_requests_are_bounded_with_and_without_ids() {
+        let state = NetState::default();
+        let mut flights: Vec<_> = (0..MAX_IN_FLIGHT)
+            .map(|i| state.register((i % 2 == 0).then(|| i.to_string())).unwrap())
+            .collect();
+        for id in [None, Some("extra".into())] {
+            assert!(state.register(id).err().unwrap().contains("too many"));
+        }
+        flights.pop();
+        flights.push(state.register(Some("extra".into())).unwrap());
+        assert!(state.register(None).is_err());
+        // A refused duplicate must not consume a slot.
+        flights.pop();
+        assert!(state.register(Some("0".into())).is_err());
+        drop(state.register(None).unwrap());
+        drop(flights);
+        assert_eq!(state.in_flight.lock().unwrap().active_count, 0);
+    }
+
+    #[test]
+    fn cancellation_and_cleanup_survive_poisoned_locks() {
+        let state = NetState::default();
+        thread::scope(|scope| {
+            let _ = scope
+                .spawn(|| {
+                    let _flights = state.in_flight.lock().unwrap();
+                    let _clients = state.clients.lock().unwrap();
+                    panic!("poison");
+                })
+                .join();
+        });
+        assert!(state.in_flight.is_poisoned() && state.clients.is_poisoned());
+        let mut flight = state.register(Some("id".into())).unwrap();
+        state.cancel("id".into());
+        block_on(cancelled(&mut flight.receiver));
+        drop(flight);
+        assert!(state.register(Some("id".into())).is_ok());
+        let target = Url::parse("https://example.test").unwrap();
+        assert!(state
+            .client(&target, vec!["1.1.1.1".parse().unwrap()], None)
+            .is_ok());
+    }
+
+    #[test]
+    fn request_bodies_are_capped_before_decoding() {
+        let (sender, mut cancel) = watch::channel(false);
+        let mut decode =
+            |body, text, base64| block_on(request_body(body, text, base64, &mut cancel));
+        let over = REQUEST_BODY_CAP + 1;
+        // Invalid base64 proves the size check runs before any decoding.
+        let encoded = "!".repeat(REQUEST_BODY_CAP.div_ceil(3) * 4 + 4);
+        for result in [
+            decode(Some(vec![0; over]), None, None),
+            decode(None, Some("a".repeat(over)), None),
+            decode(None, None, Some(encoded)),
+        ] {
+            assert_eq!(result.unwrap_err(), "HTTP request body exceeds 32 MiB");
+        }
+        let large = "AAAA".repeat(BLOCKING_DECODE_BYTES / 4 + 1);
+        assert_eq!(
+            decode(None, None, Some(large.clone())).unwrap().unwrap(),
+            vec![0; large.len() / 4 * 3]
+        );
+        assert!(decode(Some(vec![]), Some(String::new()), None).is_err());
+
+        sender.send(true).unwrap();
+        for base64 in [large, "AAAA".into()] {
+            assert_eq!(decode(None, None, Some(base64)).unwrap_err(), CANCELLED);
+        }
+    }
+
+    #[test]
+    fn only_standard_methods_are_accepted() {
+        for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+            assert_eq!(parse_method(method).unwrap().as_str(), method);
+        }
+        for method in ["CONNECT", "TRACE", "get", "PURGE", ""] {
+            assert!(parse_method(method).is_err(), "{method}");
+        }
+    }
+
+    #[test]
+    fn response_heads_are_capped() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-test", HeaderValue::from_static("value"));
+        assert!(response_head(StatusCode::OK, &headers).is_ok());
+        let value = HeaderValue::from_str(&"a".repeat(MAX_HEAD_BYTES)).unwrap();
+        headers.insert("x-test", value);
+        assert!(response_head(StatusCode::OK, &headers).is_err());
+    }
+
+    #[test]
+    fn cross_origin_redirects_never_replay_a_body() {
+        for (status, method, refused) in [
+            (307, "POST", true),
+            (308, "POST", true),
+            (301, "PUT", true),
+            (302, "PATCH", true),
+            (301, "POST", false),
+            (302, "POST", false),
+            (303, "PUT", false),
+        ] {
+            let status = StatusCode::from_u16(status).unwrap();
+            let next = Url::parse("https://b.test/").unwrap();
+            let same = Url::parse("https://a.test/next").unwrap();
+            let body = Some(b"payload".to_vec());
+            let req = parse_request("https://a.test/", method, None, body).unwrap();
+            assert_eq!(
+                check_body_replay(&req, status, &next).is_err(),
+                refused,
+                "{status} {method}"
+            );
+            assert!(check_body_replay(&req, status, &same).is_ok());
+            let req = parse_request("https://a.test/", method, None, None).unwrap();
+            assert!(check_body_replay(&req, status, &next).is_ok());
+        }
+
+        let local = listener();
+        let untouched = listener();
+        let first = url(&local, "127.0.0.1", "/");
+        let next = url(&untouched, "127.0.0.1", "/");
+        let server = serve(local, vec![redirect("307 Temporary Redirect", &next)]);
+        let error = block_on(request_test(
+            first,
+            "POST".into(),
+            None,
+            Some(b"payload".to_vec()),
+            Some(true),
+        ))
+        .unwrap_err();
+        assert!(error.contains("cross-origin redirect"), "{error}");
+        assert_eq!(server.finish().len(), 1);
+        assert_untouched(&untouched);
+    }
+
+    #[test]
+    fn hung_dns_lookups_time_out_and_keep_their_permit() {
+        static PERMITS: Semaphore = Semaphore::const_new(1);
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        fn hung_lookup(_: &str) -> io::Result<Vec<IpAddr>> {
+            STARTED.fetch_add(1, Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(500));
+            Ok(vec![])
+        }
+        let lookup = || {
+            block_on(bounded_lookup(
+                "a.test".into(),
+                hung_lookup,
+                &PERMITS,
+                Duration::from_millis(100),
+            ))
+        };
+        for _ in 0..2 {
+            assert_eq!(lookup().unwrap_err(), "dns: lookup timed out");
+        }
+        assert_eq!(STARTED.load(Ordering::Relaxed), 1);
+        assert_eq!(PERMITS.available_permits(), 0);
+        let deadline = Instant::now() + IO_TIMEOUT;
+        while PERMITS.available_permits() == 0 {
+            assert!(Instant::now() < deadline, "permit was never released");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn drip(interval: Duration, size: usize) -> impl Stream<Item = Result<Bytes, String>> + Unpin {
+        let chunk = Bytes::from(vec![0; size]);
+        Box::pin(futures_util::stream::unfold(
+            chunk,
+            move |chunk| async move {
+                tokio::time::sleep(interval).await;
+                Some((Ok(chunk.clone()), chunk))
+            },
+        ))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn streams_have_an_overall_deadline_an_idle_limit_and_a_byte_cap() {
+        let (sender, mut cancel) = watch::channel(false);
+        let start = tokio::time::Instant::now();
+        let deadline = start + STREAM_TOTAL_TIMEOUT;
+        let second = Duration::from_secs(1);
+
+        let dripped = forward_body(drip(60 * second, 1), deadline, &mut cancel, |_| true).await;
+        assert_eq!(dripped.unwrap_err(), "HTTP stream exceeded 15 minutes");
+        assert_eq!(start.elapsed(), STREAM_TOTAL_TIMEOUT);
+
+        let start = tokio::time::Instant::now();
+        let deadline = start + STREAM_TOTAL_TIMEOUT;
+        let idle = forward_body(drip(121 * second, 1), deadline, &mut cancel, |_| true).await;
+        assert_eq!(idle.unwrap_err(), "HTTP stream timed out waiting for data");
+        assert_eq!(start.elapsed(), IDLE_TIMEOUT);
+
+        let mut received = 0;
+        let count = |bytes: &[u8]| {
+            received += bytes.len();
+            true
+        };
+        let chunk = 5 * 1024 * 1024;
+        let capped = forward_body(drip(Duration::ZERO, chunk), deadline, &mut cancel, count).await;
+        assert_eq!(capped.unwrap_err(), "HTTP stream exceeds 64 MiB");
+        assert_eq!(received, STREAM_BODY_CAP / chunk * chunk);
+
+        sender.send(true).unwrap();
+        let stopped = forward_body(drip(second, 1), deadline, &mut cancel, |_| true).await;
+        assert_eq!(stopped, Ok(false));
     }
 
     fn fake_lookup(name: &str) -> io::Result<Vec<IpAddr>> {

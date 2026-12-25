@@ -49,7 +49,7 @@ impl GrepRequest {
     fn register(state: &ContentSearchState, id: Option<String>) -> Result<Self, String> {
         let cancelled = Arc::new(AtomicBool::new(false));
         if let Some(id) = &id {
-            let mut requests = state.requests.lock().unwrap();
+            let mut requests = state.requests.lock().unwrap_or_else(|e| e.into_inner());
             if requests.active.contains_key(id) {
                 return Err("duplicate grep request ID".into());
             }
@@ -69,14 +69,18 @@ impl GrepRequest {
 impl Drop for GrepRequest {
     fn drop(&mut self) {
         if let Some(id) = &self.id {
-            self.requests.lock().unwrap().active.remove(id);
+            self.requests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active
+                .remove(id);
         }
     }
 }
 
 #[tauri::command]
 pub fn fs_grep_cancel(state: tauri::State<'_, ContentSearchState>, request_id: String) {
-    let mut requests = state.requests.lock().unwrap();
+    let mut requests = state.requests.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(flag) = requests.active.get(&request_id) {
         flag.store(true, Ordering::Relaxed);
     } else {
@@ -145,14 +149,19 @@ fn secret_path(path: &Path) -> bool {
         "/appdata/roaming/microsoft/credentials/",
         "/appdata/local/microsoft/credentials/",
         "/appdata/roaming/gcloud/",
+        "/appdata/roaming/github cli/",
     ]
     .iter()
     .any(|segment| normalized.contains(segment))
     {
         return true;
     }
-    let base = parts.last().copied().unwrap_or_default();
-    [
+    secret_name(parts.last().copied().unwrap_or_default())
+}
+
+// Mirrors SECRET_BASENAME_PATTERNS in src/modules/ai/lib/security.ts.
+fn secret_name(base: &str) -> bool {
+    const NAMES: &[&str] = &[
         ".env",
         ".envrc",
         ".git-credentials",
@@ -167,42 +176,57 @@ fn secret_path(path: &Path) -> bool {
         "authorized_keys",
         "known_hosts",
         "htpasswd",
-    ]
-    .contains(&base)
-        || base.split_once('.').is_some_and(|(name, extension)| {
-            matches!(name, "secret" | "secrets")
-                && matches!(extension, "json" | "yaml" | "yml" | "toml" | "env")
+    ];
+    const KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+    const EXTENSIONS: &[&str] = &[
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".asc",
+        ".gpg",
+        ".keystore",
+        ".jks",
+        ".tfvars",
+        ".tfstate",
+    ];
+    const SECRET_FORMATS: &[&str] = &[".json", ".yaml", ".yml", ".toml", ".env"];
+    const SOURCE_EXTENSIONS: &[&str] = &[
+        "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "rs", "py", "go", "java", "kt", "rb",
+        "php", "cs", "swift", "c", "cc", "cpp", "h", "hh", "hpp", "vue", "svelte",
+    ];
+
+    // A backup or copy suffix such as `.bak` keeps the file just as sensitive.
+    let ends =
+        |rest: &str| rest.is_empty() || rest.starts_with(|c: char| c == '.' || c.is_whitespace());
+    let has_extension = |extension: &str| {
+        base.match_indices(extension)
+            .any(|(index, _)| ends(&base[index + extension.len()..]))
+    };
+    let is_source = || {
+        base.rsplit_once('.')
+            .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
+    };
+
+    NAMES
+        .iter()
+        .any(|name| base.strip_prefix(name).is_some_and(ends))
+        || KEY_PREFIXES.iter().any(|prefix| base.starts_with(prefix))
+        || EXTENSIONS.iter().any(|extension| has_extension(extension))
+        || (has_extension(".env") && !is_source())
+        || ["secret", "secrets"].iter().any(|word| {
+            base.match_indices(word).any(|(index, _)| {
+                let rest = &base[index + word.len()..];
+                (index == 0 || base[..index].ends_with(['-', '_', '.']))
+                    && SECRET_FORMATS
+                        .iter()
+                        .any(|format| rest.strip_prefix(format).is_some_and(ends))
+            })
         })
-        || [
-            ".env.",
-            "id_rsa",
-            "id_dsa",
-            "id_ecdsa",
-            "id_ed25519",
-            "credentials.",
-        ]
-        .iter()
-        .any(|prefix| base.starts_with(prefix))
-        || [
-            ".env",
-            ".pem",
-            ".key",
-            ".p12",
-            ".pfx",
-            ".asc",
-            ".gpg",
-            ".keystore",
-            ".jks",
-            ".tfvars",
-            ".tfstate",
-            ".tfstate.backup",
-        ]
-        .iter()
-        .any(|suffix| base.ends_with(suffix))
-        || ((base.starts_with("service-account")
-            || base.starts_with("service_account")
-            || base.starts_with("serviceaccount"))
-            && base.ends_with(".json"))
+        || (["service-account", "service_account", "serviceaccount"]
+            .iter()
+            .any(|prefix| base.starts_with(prefix))
+            && has_extension(".json"))
 }
 
 fn guarded_root(
@@ -641,6 +665,62 @@ mod tests {
         ] {
             assert!(secret_path(Path::new(path)));
         }
+    }
+
+    // Keep in sync with "secret file variants" in security.test.ts.
+    #[test]
+    fn secret_file_names_match_the_frontend_guard() {
+        for name in [
+            "prod.env.local",
+            "app.env.bak",
+            ".env",
+            ".env.local",
+            ".envrc.local",
+            ".envrc.bak",
+            "terraform.tfvars.backup",
+            "prod.auto.tfvars.json",
+            "terraform.tfstate.1700000000.backup",
+            "terraform.tfstate.old",
+            "secret.json.bak",
+            "secret.yaml.old",
+            "my-secrets.json",
+            "client_secret.json",
+            ".git-credentials.bak",
+            "server.pem.old",
+            "service-account-prod.json.bak",
+        ] {
+            assert!(secret_path(&Path::new("/repo").join(name)), "{name}");
+        }
+        for path in [
+            "src-tauri/src/modules/lsp/env.rs",
+            "src-tauri/src/modules/secrets.rs",
+            "src/modules/ai/lib/secrets.ts",
+            "src/vite-env.d.ts",
+            "src/config.env.ts",
+            "src/environment.json",
+            "docs/secrets.md",
+            "src/secretary.json",
+            "infra/main.tf",
+        ] {
+            assert!(!secret_path(&Path::new("/repo").join(path)), "{path}");
+        }
+        assert!(secret_path(Path::new(
+            "C:\\Users\\me\\AppData\\Roaming\\GitHub CLI\\hosts.yml"
+        )));
+    }
+
+    #[test]
+    fn requests_survive_a_poisoned_lock() {
+        let state = ContentSearchState::default();
+        let requests = state.requests.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = requests.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        let request = GrepRequest::register(&state, Some("id".into())).unwrap();
+        drop(request);
+        assert!(GrepRequest::register(&state, Some("id".into())).is_ok());
     }
 
     #[test]

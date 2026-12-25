@@ -49,6 +49,18 @@ export async function resolvePendingEditPaths(
   return resolved;
 }
 
+/** Adds paths for mutations that appeared after the last resolution. */
+export async function resolveNewPendingEditPaths(
+  known: Map<string, string>,
+  calls: ReadonlyMap<string, string>,
+  ctx: ToolContext,
+): Promise<void> {
+  const added = new Map(Array.from(calls).filter(([id]) => !known.has(id)));
+  if (!added.size) return;
+  for (const [id, path] of await resolvePendingEditPaths(added, ctx))
+    known.set(id, path);
+}
+
 export async function resolveWritable(
   path: string,
   workspace: WorkspaceEnv,
@@ -110,8 +122,9 @@ export async function mutationTarget(
   ctx: ToolContext,
   toolCallId: string,
   path: string,
+  payload: string,
 ) {
-  const pin = consumeApproval(ctx, toolCallId);
+  const pin = consumeApproval(ctx, toolCallId, payload);
   const workspace = pin?.workspace ?? currentWorkspaceEnv();
   const requested = pin?.absPath ?? resolvePath(path, ctx.getCwd());
   const abs = await resolveWritable(requested, workspace);

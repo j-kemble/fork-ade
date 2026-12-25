@@ -4,6 +4,7 @@ import { isToolUIPart, type ToolUIPart } from "ai";
 import { useEffect, useMemo, useRef } from "react";
 import {
   approvalKey,
+  approvalPayload,
   clearApprovals,
   pinApproval,
   useApprovalStore,
@@ -78,8 +79,13 @@ async function preflight(
 ): Promise<{ target: PendingApprovalTarget; diff?: DiffOpenInput }> {
   const { cwd, workspace, planMode } = snapshot;
   const approvalId = part.approval.id;
-  const target: PendingApprovalTarget = { approvalId, workspace, planMode };
-  const input = part.input as Record<string, unknown>;
+  const input = (part.input ?? {}) as Record<string, unknown>;
+  const target: PendingApprovalTarget = {
+    approvalId,
+    workspace,
+    planMode,
+    payload: approvalPayload(input),
+  };
   try {
     if (SHELL_TOOLS.has(part.type)) {
       const safety = checkShellCommand(String(input.command ?? ""));
@@ -163,6 +169,8 @@ function Bridge({
   const setApprovalResponder = useChatStore((s) => s.setApprovalResponder);
   const openedRef = useRef(new Set<string>());
   const snapshotsRef = useRef(new Map<string, ApprovalSnapshot>());
+  const inFlightPreflightRef = useRef(new Set<string>());
+  const mountedRef = useRef(false);
   const messagesRef = useRef(messages);
   useEffect(() => {
     messagesRef.current = messages;
@@ -189,6 +197,13 @@ function Bridge({
 
   useEffect(() => () => flushPersist(sessionId), [sessionId]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const fileMutationFingerprint = useMemo(
     () =>
       pendingParts(messages)
@@ -212,8 +227,6 @@ function Bridge({
         closeAiDiffTab(id);
       }
     }
-    const sessionId = useChatStore.getState().activeSessionId;
-    if (!sessionId) return;
     const keep = new Set(parts.map((part) => part.toolCallId));
     clearApprovals(sessionId, keep);
     for (const id of snapshotsRef.current.keys()) {
@@ -224,7 +237,7 @@ function Bridge({
       useChatStore.getState().live.getWorkspaceRoot();
     const workspace = currentWorkspaceEnv();
     const planMode = usePlanStore.getState().active;
-    let cancelled = false;
+    const inFlight = inFlightPreflightRef.current;
     for (const part of parts) {
       if (
         part.state !== "approval-requested" ||
@@ -240,24 +253,36 @@ function Bridge({
         if (diff) openAiDiffTab(diff);
         continue;
       }
+      if (inFlight.has(part.toolCallId)) continue;
+      inFlight.add(part.toolCallId);
       const snapshot = snapshotsRef.current.get(part.toolCallId) ?? {
         cwd,
         workspace,
         planMode,
       };
       snapshotsRef.current.set(part.toolCallId, snapshot);
-      void preflight(part, sessionId, snapshot).then(({ target, diff }) => {
-        if (cancelled || useChatStore.getState().activeSessionId !== sessionId)
-          return;
-        pinApproval(sessionId, part.toolCallId, target);
-        openedRef.current.add(part.approval.id);
-        if (diff) openAiDiffTab(diff);
-      });
+      void preflight(part, sessionId, snapshot)
+        .then(({ target, diff }) => {
+          // A run outlives the effect that started it, so check that this
+          // exact approval is still waiting instead of cancelling on re-run.
+          const waiting = pendingParts(chat.messages).some(
+            (pending) =>
+              pending.state === "approval-requested" &&
+              pending.approval.id === part.approval.id,
+          );
+          if (
+            !waiting ||
+            !mountedRef.current ||
+            useChatStore.getState().activeSessionId !== sessionId
+          )
+            return;
+          pinApproval(sessionId, part.toolCallId, target);
+          openedRef.current.add(part.approval.id);
+          if (diff) openAiDiffTab(diff);
+        })
+        .finally(() => inFlight.delete(part.toolCallId));
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [fileMutationFingerprint, openAiDiffTab, closeAiDiffTab]);
+  }, [chat, sessionId, fileMutationFingerprint, openAiDiffTab, closeAiDiffTab]);
 
   useEffect(() => {
     const opened = openedRef.current;

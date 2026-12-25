@@ -1,5 +1,6 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { invoke } from "@tauri-apps/api/core";
+import { raceAbort } from "@/modules/ai/lib/raceAbort";
 import { currentWorkspaceEnv, type WorkspaceEnv } from "@/modules/workspace";
 
 export type ReadResult =
@@ -145,7 +146,7 @@ async function cancellableInvoke<T>(
   const abort = () => { void invoke(cancel, { requestId }).catch(() => {}); };
   signal?.addEventListener("abort", abort, { once: true });
   try {
-    const result = await invoke<T>(command, { ...args, requestId });
+    const result = await raceAbort(invoke<T>(command, { ...args, requestId }), signal);
     signal?.throwIfAborted();
     return result;
   } finally {
@@ -184,11 +185,11 @@ export const native = {
     invoke<void>("fs_create_dir", { path, workspace }),
   // AI tooling never sees dot-prefixed entries regardless of the user's
   // explorer preference - keeps .git / .env / .ssh out of agent context.
-  readDir: (path: string) =>
+  readDir: (path: string, workspace = currentWorkspaceEnv()) =>
     invoke<DirEntry[]>("fs_read_dir", {
       path,
       showHidden: false,
-      workspace: currentWorkspaceEnv(),
+      workspace,
     }),
   grep: (params: {
     pattern: string;

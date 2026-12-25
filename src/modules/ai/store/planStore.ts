@@ -147,14 +147,14 @@ export const usePlanStore = create<PlanState>((set, get) => ({
     const results: { id: string; ok: boolean; error?: string }[] = [];
     const succeeded = new Set<string>();
     const failures = new Map<string, string>();
-    for (const item of composePlan(get().queue)) {
-      const key = targetKey(item);
-      const group = groups.get(key);
-      if (group) group.push(item);
-      else groups.set(key, [item]);
-    }
-
     try {
+      for (const item of composePlan(get().queue)) {
+        const key = targetKey(item);
+        const group = groups.get(key);
+        if (group) group.push(item);
+        else groups.set(key, [item]);
+      }
+
       for (const items of groups.values()) {
         const first = items[0];
         const last = items[items.length - 1];

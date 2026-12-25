@@ -143,16 +143,14 @@ pub fn spawn(
     capture_background(stderr_pipe, Arc::downgrade(&proc));
     {
         let proc_ref = proc.clone();
-        let child_for_wait = proc.process.child.clone();
         thread::spawn(move || {
-            match child_for_wait.wait() {
+            match proc_ref.process.wait_and_cleanup() {
                 Ok(status) => match status.code() {
                     Some(code) => proc_ref.exit_code.store(code, Ordering::Release),
                     None => proc_ref.exit_unknown.store(true, Ordering::Release),
                 },
                 Err(_) => proc_ref.exit_unknown.store(true, Ordering::Release),
             }
-            proc_ref.kill();
             proc_ref.exited.store(true, Ordering::Release);
         });
     }

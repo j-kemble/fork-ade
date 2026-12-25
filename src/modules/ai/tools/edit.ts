@@ -1,6 +1,7 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { tool } from "ai";
 import { z } from "zod";
+import { approvalPayload } from "@/modules/ai/lib/approvals";
 import { native } from "@/modules/ai/lib/native";
 import {
   checkPlanSnapshot,
@@ -24,7 +25,12 @@ async function applyEdits(
 ) {
   let abs = path;
   try {
-    const target = await mutationTarget(ctx, toolCallId, path);
+    const target = await mutationTarget(
+      ctx,
+      toolCallId,
+      path,
+      approvalPayload({ edits }),
+    );
     abs = target.abs;
     const { pin, workspace } = target;
     const plan = usePlanStore.getState();

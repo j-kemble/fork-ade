@@ -163,19 +163,27 @@ fn run_blocking(
     let stderr = start_drain(stderr);
 
     let (tx, rx) = mpsc::channel();
-    let waiter = child.clone();
+    let waiter = process.clone();
     thread::spawn(move || {
-        let _ = tx.send(waiter.wait());
+        // Report the exit first so cleanup time never counts as a timeout.
+        let _ = waiter.wait_exit();
+        let _ = tx.send(None);
+        let _ = tx.send(Some(waiter.wait_and_cleanup()));
     });
 
-    let status = rx.recv_timeout(dur);
-    process.kill();
-    let (exit_code, timed_out) = match status {
-        Ok(Ok(status)) => (status.code(), false),
-        Ok(Err(e)) => return Err(e.to_string()),
-        Err(mpsc::RecvTimeoutError::Timeout) => (None, true),
+    let (exit_code, timed_out) = match rx.recv_timeout(dur) {
+        Ok(_) => match rx.recv() {
+            Ok(Some(Ok(status))) => (status.code(), false),
+            Ok(Some(Err(e))) => return Err(e.to_string()),
+            _ => return Err("shell wait thread disconnected".into()),
+        },
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            process.kill();
+            (None, true)
+        }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
-            return Err("shell wait thread disconnected".into())
+            process.kill();
+            return Err("shell wait thread disconnected".into());
         }
     };
 
@@ -622,6 +630,16 @@ mod tests {
         let out = run("sleep 10", 1);
         assert!(out.timed_out);
         assert_eq!(out.exit_code, None);
+    }
+
+    #[test]
+    fn run_blocking_stops_grandchildren_that_outlive_the_command() {
+        let start = Instant::now();
+        let out = run("sleep 30 & printf done", 10);
+        assert_eq!(out.stdout, "done");
+        assert_eq!(out.exit_code, Some(0));
+        assert!(!out.timed_out && !out.truncated);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

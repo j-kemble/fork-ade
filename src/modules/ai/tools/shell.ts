@@ -4,7 +4,7 @@ import { z } from "zod";
 import { native } from "@/modules/ai/lib/native";
 import { checkShellCommand } from "@/modules/ai/lib/security";
 import type { ToolContext } from "@/modules/ai/tools/context";
-import { consumeApproval } from "@/modules/ai/lib/approvals";
+import { approvalPayload, consumeApproval } from "@/modules/ai/lib/approvals";
 import { redactSensitive } from "@/modules/ai/lib/redact";
 import { usePlanStore } from "@/modules/ai/store/planStore";
 import {
@@ -124,7 +124,11 @@ export function buildShellTools(ctx: ToolContext) {
         try {
           if (usePlanStore.getState().active)
             return { error: "Shell commands are unavailable in plan mode" };
-          const target = consumeApproval(ctx, toolCallId);
+          const target = consumeApproval(
+            ctx,
+            toolCallId,
+            approvalPayload({ command }),
+          );
           const cwd = target ? (target.cwd ?? null) : ctx.getCwd();
           const workspace = target?.workspace ?? currentWorkspaceEnv();
           abortSignal?.throwIfAborted();
@@ -167,7 +171,11 @@ export function buildShellTools(ctx: ToolContext) {
             return { error: "Shell commands are unavailable in plan mode" };
           const sessionId = ctx.getSessionId();
           if (!sessionId) return { error: "no active chat session" };
-          const target = consumeApproval(ctx, toolCallId);
+          const target = consumeApproval(
+            ctx,
+            toolCallId,
+            approvalPayload({ command }),
+          );
           const effectiveCwd = target
             ? (target.cwd ?? null)
             : (cwd ?? ctx.getCwd());

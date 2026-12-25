@@ -62,6 +62,7 @@ describe("streamed subagents", () => {
       runSubagent({ ...args, abortSignal: controller.signal, onUsage }),
     ).resolves.toMatchObject({ summary: "agent summary", stepCount: 1 });
     expect(model.doStreamCalls[0].abortSignal?.aborted).toBe(false);
+    expect(onUsage).toHaveBeenCalledOnce();
     expect(onUsage).toHaveBeenCalledWith({
       inputTokens: 15,
       outputTokens: 8,
@@ -70,7 +71,7 @@ describe("streamed subagents", () => {
     expect(mocked.fs.mock.calls[0][0].readCache).not.toBe(context.readCache);
   });
 
-  it("rejects a second-step provider error after a successful tool step", async () => {
+  it("rejects a second-step provider error and keeps the first step's usage", async () => {
     const error = new Error("The provider rejected the second request");
     const model = new MockLanguageModelV3({
       doStream: async () => {
@@ -101,7 +102,11 @@ describe("streamed subagents", () => {
       read_file: tool({ inputSchema: z.object({ path: z.string() }), execute }),
     });
 
-    await expect(runSubagent(args)).rejects.toBe(error);
+    const onUsage = vi.fn();
+    await expect(runSubagent({ ...args, onUsage })).rejects.toBe(error);
+    expect(onUsage.mock.calls).toEqual([
+      [{ inputTokens: 15, outputTokens: 8, cachedInputTokens: 3 }],
+    ]);
     expect(execute).toHaveBeenCalledWith(
       { path: "/repo/README.md" },
       expect.anything(),

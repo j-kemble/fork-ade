@@ -32,7 +32,7 @@ describe("path and text guards", () => {
   it("checks a symlinked ancestor beneath multiple missing path segments", async () => {
     const resolve = async (path: string) => {
       if (path === "/repo/link") return "/home/user/.ssh";
-      throw new Error("missing");
+      throw "No such file or directory (os error 2)";
     };
     expect(
       (await checkWritableCanonical("/repo/link/new/dir/config", resolve)).ok,

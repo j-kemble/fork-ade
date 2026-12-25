@@ -72,6 +72,14 @@ describe("redactSensitive", () => {
     ["REFRESH-TOKEN=credential", "REFRESH-TOKEN=<REDACTED>"],
     ["SESSION-TOKEN=credential", "SESSION-TOKEN=<REDACTED>"],
     ["max_tokens=100", "max_tokens=100"],
+    ["tokenizer=bpe token_count=3", "tokenizer=bpe token_count=3"],
+    ["TOKEN=credential", "TOKEN=<REDACTED>"],
+    ["AWS_ACCESS_KEY=credential", "AWS_ACCESS_KEY=<REDACTED>"],
+    ["access-key: credential", "access-key=<REDACTED>"],
+    ["aws-secret-access-key=credential", "aws-secret-access-key=<REDACTED>"],
+    ["my-client-secret=credential", "my-client-secret=<REDACTED>"],
+    ["a-b-c-d-e-api-key=credential", "a-b-c-d-e-api-key=<REDACTED>"],
+    ["run --log-level=debug", "run --log-level=debug"],
   ])("handles token assignments in %s", (text, expected) => {
     expect(redactSensitive(text)).toBe(expected);
   });
@@ -93,6 +101,7 @@ describe("redactSensitive", () => {
     ["letters", "a".repeat(80_000)],
     ["secret-name fragments", "SECRET".repeat(13_334)],
     ["JWT-like fragments", "eyJabcdefgh-".repeat(6_667)],
+    ["hyphenated fragments", "a-".repeat(40_000)],
   ])(
     "leaves a long unbroken token of %s unchanged and returns quickly",
     (_label, text) => {
@@ -122,6 +131,79 @@ describe("redactSensitive", () => {
     const out = redactSensitive(input);
     expect(out).not.toContain("AKIA1234567890ABCDEF");
     expect(out).not.toContain(`sk-proj-${"a".repeat(24)}`);
+  });
+});
+
+describe("private keys", () => {
+  const line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+  const marker = "<REDACTED:private-key>";
+
+  it.each(["", "RSA ", "EC ", "ENCRYPTED ", "OPENSSH "])(
+    "redacts a complete %sPEM key",
+    (label) => {
+      const key = `-----BEGIN ${label}PRIVATE KEY-----\n${line}\nabc=\n-----END ${label}PRIVATE KEY-----`;
+      expect(redactSensitive(`before\n${key}\nafter`)).toBe(
+        `before\n${marker}\nafter`,
+      );
+    },
+  );
+
+  it.each([
+    ["at the end of the text", `${line}\n${line.slice(0, 20)}`, ""],
+    ["before a log line", `${line}\r\n${line}`, "\n[exit 0] all done"],
+    [
+      "with legacy headers",
+      `Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00FF\n\n${line}`,
+      "\nMODE=dev",
+    ],
+    ["in quoted text", `${line}\n> ${line}`, "\n> a normal sentence"],
+    ["on a single line", `${line} ${line}`, " trailing words"],
+  ])("redacts a truncated PEM key %s", (_label, body, rest) => {
+    expect(
+      redactSensitive(`-----BEGIN RSA PRIVATE KEY-----\n${body}${rest}`),
+    ).toBe(`${marker}${rest}`);
+  });
+
+  it("redacts a truncated key with escaped line breaks", () => {
+    const text = `{"pem":"-----BEGIN PRIVATE KEY-----\\n${line}\\n${line.slice(0, 9)}\\/x","next":1}`;
+    expect(redactSensitive(text)).toBe(`{"pem":"${marker}","next":1}`);
+  });
+
+  it("redacts complete and truncated PGP private key blocks", () => {
+    const begin = "-----BEGIN PGP PRIVATE KEY BLOCK-----";
+    const body = `Version: GnuPG v2\nComment: laptop key\n\n${line}\n${line.slice(0, 30)}==\n=aB3d`;
+    expect(
+      redactSensitive(
+        `${begin}\n${body}\n-----END PGP PRIVATE KEY BLOCK-----\nok`,
+      ),
+    ).toBe(`${marker}\nok`);
+    expect(redactSensitive(`${begin}\n${body}\nnot armor`)).toBe(
+      `${marker}\nnot armor`,
+    );
+  });
+
+  it("keeps the text between a truncated key and the next complete one", () => {
+    const text = `-----BEGIN PRIVATE KEY-----\n${line}\nplain text here\n-----BEGIN EC PRIVATE KEY-----\n${line}\n-----END EC PRIVATE KEY-----`;
+    expect(redactSensitive(text)).toBe(
+      `${marker}\nplain text here\n${marker}`,
+    );
+  });
+
+  it("preserves public keys and certificates", () => {
+    const text = `-----BEGIN PUBLIC KEY-----\n${line}\n-----END PUBLIC KEY-----`;
+    expect(redactSensitive(text)).toBe(text);
+  });
+
+  it.each([
+    "-----BEGIN PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY-----\nA A",
+    "-----BEGIN ",
+  ])("handles 160k characters of repeated %j in linear time", (unit) => {
+    const text = unit.repeat(Math.ceil(160_000 / unit.length));
+    const start = performance.now();
+    const result = redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(400);
+    expect(result).not.toContain("PRIVATE KEY");
   });
 });
 

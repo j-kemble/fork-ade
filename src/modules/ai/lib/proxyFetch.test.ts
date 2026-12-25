@@ -13,6 +13,7 @@ import {
   createProxyFetch,
   decodeBufferedResponse,
   localProxyFetch,
+  MAX_REQUEST_BODY_BYTES,
   proxyFetch,
 } from "@/modules/ai/lib/proxyFetch";
 
@@ -44,10 +45,9 @@ describe("proxy fetch", () => {
     await createProxyFetch({ headerTimeoutMs: 120_000 })("https://example.com");
     await proxyFetch("https://example.com");
     expect(
-      invoke.mock.calls.map((call) => [
-        call[1].allowPrivateNetwork,
-        call[1].headerTimeoutMs,
-      ]),
+      invoke.mock.calls
+        .filter(([command]) => command === "ai_http_stream")
+        .map((call) => [call[1].allowPrivateNetwork, call[1].headerTimeoutMs]),
     ).toEqual([
       [true, 180_000],
       [false, 120_000],
@@ -125,22 +125,78 @@ describe("proxy fetch", () => {
   });
 
   it.each([204, 205, 304])(
-    "releases abort listeners for null-body status %s",
+    "cancels upstream and releases abort listeners for null-body status %s",
     async (status) => {
       const abort = new AbortController();
       const remove = vi.spyOn(abort.signal, "removeEventListener");
-      invoke.mockImplementation(async (_command, args) =>
-        args.onEvent.onmessage(headers(status)),
-      );
+      invoke.mockImplementation(async (command, args) => {
+        if (command === "ai_http_stream")
+          args.onEvent.onmessage(headers(status));
+      });
       expect(
         (await proxyFetch("https://example.com", { signal: abort.signal }))
           .body,
       ).toBeNull();
       expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
       abort.abort();
-      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke.mock.calls.slice(1)).toEqual([
+        ["ai_http_cancel", { requestId: invoke.mock.calls[0][1].requestId }],
+      ]);
     },
   );
+
+  it("cancels upstream for a HEAD response", async () => {
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "ai_http_stream") args.onEvent.onmessage(headers());
+    });
+    const response = await proxyFetch("https://example.com", {
+      method: "HEAD",
+    });
+    expect(response.body).toBeNull();
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+      "ai_http_stream",
+      "ai_http_cancel",
+    ]);
+  });
+
+  it("lets an explicit null body replace the Request body", async () => {
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "ai_http_stream") args.onEvent.onmessage(headers(204));
+    });
+    const request = new Request("https://example.com/", {
+      method: "POST",
+      body: "payload",
+    });
+    await proxyFetch(request, { body: null });
+    const { bodyText, bodyBase64 } = invoke.mock.calls[0][1];
+    expect([bodyText, bodyBase64]).toEqual([undefined, undefined]);
+  });
+
+  it("refuses oversized text and binary bodies before the IPC call", async () => {
+    for (const body of [
+      "a".repeat(MAX_REQUEST_BODY_BYTES + 1),
+      "\u20ac".repeat(MAX_REQUEST_BODY_BYTES / 3 + 1),
+      new Uint8Array(MAX_REQUEST_BODY_BYTES + 1),
+    ])
+      await expect(
+        proxyFetch("https://example.com", { method: "POST", body }),
+      ).rejects.toThrow("exceeds 32 MiB");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("aborts while a request body stream is stalled", async () => {
+    const abort = new AbortController();
+    const init = {
+      method: "POST",
+      body: new ReadableStream<Uint8Array>(),
+      duplex: "half",
+      signal: abort.signal,
+    };
+    const pending = proxyFetch("https://example.com", init);
+    abort.abort();
+    await expect(pending).rejects.toHaveProperty("name", "AbortError");
+    expect(invoke).not.toHaveBeenCalled();
+  });
 
   it("cancels upstream when a consumer cancels reading", async () => {
     invoke.mockImplementation(async (command, args) => {

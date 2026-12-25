@@ -188,7 +188,8 @@ fn write_atomic(
         ));
     }
     if let Some(expected) = expected_mtime {
-        let current = fs::symlink_metadata(target).ok();
+        // Reads report the mtime behind a symlink, so compare the same one.
+        let current = fs::metadata(target).ok();
         if !current
             .is_some_and(|metadata| metadata.is_file() && mtime_millis(&metadata) == expected)
         {
@@ -351,6 +352,37 @@ mod tests {
             0o640
         );
         assert_eq!(fs::read(&target).unwrap(), b"original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_writes_compare_the_target_version() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("link");
+        fs::write(&target, "original").unwrap();
+        let set_modified = |seconds| {
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            let file = fs::File::options().write(true).open(&target).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        set_modified(1_000);
+        symlink(&target, &link).unwrap();
+        let ReadResult::Text { mtime, .. } = read_file_sync(&link, false).unwrap() else {
+            panic!("expected text");
+        };
+
+        set_modified(2_000);
+        assert!(write_atomic(&link, b"updated", Some(mtime), false)
+            .unwrap_err()
+            .to_string()
+            .contains("conflict"));
+        assert_eq!(fs::read(&link).unwrap(), b"original");
+
+        set_modified(1_000);
+        write_atomic(&link, b"updated", Some(mtime), false).unwrap();
+        assert_eq!(fs::read(&link).unwrap(), b"updated");
     }
 
     #[test]

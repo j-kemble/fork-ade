@@ -199,6 +199,7 @@ const CACHE_TAIL = 512;
 const CACHE_HEAD = 128;
 const PREFIX_WINDOW = 4000;
 const SUFFIX_WINDOW = 2000;
+const SAFETY_TTL_MS = 5000;
 
 class LRU<K, V> {
   private map = new Map<K, V>();
@@ -286,12 +287,14 @@ function shouldTrigger(
 
 const drivers = new WeakMap<EditorView, CompletionDriver>();
 
-class CompletionDriver implements PluginValue {
+export class CompletionDriver implements PluginValue {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private controller: AbortController | null = null;
   private inflightKey: string | null = null;
   private cache = new LRU<string, string>(CACHE_SIZE);
-  private safety: { key: string; allowed: Promise<boolean> } | undefined;
+  private safety:
+    | { key: string; checkedAt: number; allowed: Promise<boolean> }
+    | undefined;
   private destroyed = false;
 
   constructor(
@@ -394,12 +397,18 @@ class CompletionDriver implements PluginValue {
     if (this.safety?.key !== safetyKey) {
       this.cancelInFlight();
       this.cache.clear();
+      this.safety = undefined;
+    }
+    // Expires so that a file later swapped for a symlink is noticed.
+    if (!this.safety || Date.now() - this.safety.checkedAt >= SAFETY_TTL_MS) {
       this.safety = {
         key: safetyKey,
+        checkedAt: Date.now(),
         allowed: isCompletionPathSafe(path, (target) => native.canonicalize(target, workspace)),
       };
     }
     const safe = await this.safety.allowed;
+    if (!safe) this.cancelInFlight();
     if (!safe || this.destroyed || this.ctx.getPath() !== path ||
       workspaceScopeKey(currentWorkspaceEnv()) !== scope || this.view.state !== state) return;
     const current = this.ctx.getPrefs();
@@ -418,7 +427,7 @@ class CompletionDriver implements PluginValue {
 
     const cached = this.cache.get(key);
     if (cached !== undefined) {
-      this.applyResult(cached, cursor);
+      this.applyResult(cached, cursor, doc);
       return;
     }
 
@@ -475,10 +484,12 @@ class CompletionDriver implements PluginValue {
     // response, not from "no completion exists here." Letting it retry next
     // time is cheaper than persistently showing nothing.
     if (trimmed) this.cache.set(key, trimmed);
-    this.applyResult(trimmed, cursor);
+    this.applyResult(trimmed, cursor, doc);
   }
 
-  private applyResult(text: string, cursor: number) {
+  private applyResult(text: string, cursor: number, doc: EditorState["doc"]) {
+    // An edit elsewhere can leave the cursor offset unchanged.
+    if (this.view.state.doc !== doc) return;
     if (!text) {
       this.clearGhost();
       return;

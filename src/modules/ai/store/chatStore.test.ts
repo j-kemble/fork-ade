@@ -13,6 +13,7 @@ const disk = vi.hoisted(() => ({
   save: vi.fn(),
   active: vi.fn(),
   remove: vi.fn(),
+  recent: vi.fn(),
 }));
 
 vi.mock("@/modules/ai/lib/sessions", () => ({
@@ -34,8 +35,12 @@ vi.mock("@/modules/ai/tools/shell", () => ({
   closeSessionShells: disk.closeShells,
   closeSessionBackgrounds: disk.closeBackgrounds,
 }));
+vi.mock("@/modules/ai/lib/modelPrefs", () => ({
+  pushRecentModel: disk.recent,
+}));
 vi.mock("sonner", () => ({ toast: { error: disk.toast } }));
 
+import { DEFAULT_MODEL_ID } from "@/modules/ai/config";
 import {
   chats,
   flushPersist,
@@ -291,5 +296,148 @@ describe("session hydration and persistence", () => {
     ]);
     await vi.waitFor(() => expect(disk.closeShells).toHaveBeenCalledWith("a"));
     expect(disk.closeBackgrounds).not.toHaveBeenCalled();
+  });
+
+  describe("failed and overlapping message writes", () => {
+    const draft = (id: string): UIMessage[] => [{ ...messages[0], id }];
+    const open = (...ids: string[]) => {
+      useChatStore.setState({
+        sessions: ids.map((id) => session(id)),
+        activeSessionId: ids[0],
+      });
+      for (const id of ids) hydratedSessions.add(id);
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    it("writes one draft at a time and skips superseded drafts", async () => {
+      open("a");
+      let finish = () => {};
+      disk.save.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const state = useChatStore.getState();
+      for (const id of ["1", "2", "3"]) {
+        state.persistMessages("a", draft(id));
+        flushPersist("a");
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(disk.save).toHaveBeenCalledOnce();
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(disk.save.mock.calls).toEqual([
+        ["a", draft("1")],
+        ["a", draft("3")],
+      ]);
+    });
+
+    it("retries a failed write until it succeeds", async () => {
+      open("a");
+      disk.save.mockRejectedValueOnce(new Error("disk full"));
+      useChatStore.getState().persistMessages("a", draft("1"));
+      flushPersist("a");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(disk.save.mock.calls).toEqual([
+        ["a", draft("1")],
+        ["a", draft("1")],
+      ]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(disk.save).toHaveBeenCalledTimes(2);
+      expect(disk.toast).not.toHaveBeenCalled();
+    });
+
+    it("does not let a failed write replace a newer draft", async () => {
+      open("a");
+      let fail = (_error: Error) => {};
+      disk.save.mockReturnValueOnce(
+        new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+      );
+      const state = useChatStore.getState();
+      state.persistMessages("a", draft("1"));
+      flushPersist("a");
+      state.persistMessages("a", draft("2"));
+      fail(new Error("disk full"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(disk.save.mock.calls).toEqual([
+        ["a", draft("1")],
+        ["a", draft("2")],
+      ]);
+    });
+
+    it("reports a persistent failure and keeps the draft for the next flush", async () => {
+      open("a");
+      disk.save.mockRejectedValue(new Error("disk full"));
+      useChatStore.getState().persistMessages("a", draft("1"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(disk.save).toHaveBeenCalledTimes(3);
+      expect(disk.toast).toHaveBeenCalledOnce();
+      disk.save.mockResolvedValue(undefined);
+      flushPersist("a");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(disk.save).toHaveBeenLastCalledWith("a", draft("1"));
+      expect(disk.save).toHaveBeenCalledTimes(4);
+    });
+
+    it("drops queued writes for a deleted session", async () => {
+      open("a", "b");
+      let fail = (_error: Error) => {};
+      disk.save.mockReturnValueOnce(
+        new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+      );
+      const state = useChatStore.getState();
+      state.persistMessages("b", draft("1"));
+      flushPersist("b");
+      state.persistMessages("b", draft("2"));
+      state.deleteSession("b");
+      fail(new Error("disk full"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(disk.save).toHaveBeenCalledOnce();
+    });
+
+    it("evicts a chat only after its messages are saved", async () => {
+      open("active", "dirty");
+      disk.save.mockRejectedValueOnce(new Error("disk full"));
+      const chat = { status: "ready" } as Chat<UIMessage>;
+      for (const id of ["dirty", "active"]) touchChat(id, chat);
+      for (const id of ["a", "b", "c", "d", "e", "f"]) {
+        hydratedSessions.add(id);
+        chats.set(id, chat);
+        useChatStore.getState().patchSessionAgentMeta(id, {
+          status: "awaiting-approval",
+        });
+      }
+      useChatStore.getState().persistMessages("dirty", draft("1"));
+      touchChat("g", chat);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(chats.has("dirty") && hydratedSessions.has("dirty")).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(disk.save).toHaveBeenCalledTimes(2);
+      touchChat("g", chat);
+      expect(chats.has("dirty") || hydratedSessions.has("dirty")).toBe(false);
+    });
+  });
+});
+
+describe("model selection", () => {
+  it("never records an unknown model as recent", () => {
+    const { setSelectedModelId } = useChatStore.getState();
+    setSelectedModelId("removed-model");
+    setSelectedModelId("removed-model", "removed-alias");
+    expect(useChatStore.getState().selectedModelId).toBe(DEFAULT_MODEL_ID);
+    setSelectedModelId("openrouter-custom", "openrouter:vendor/model");
+    expect(disk.recent.mock.calls).toEqual([
+      [DEFAULT_MODEL_ID],
+      [DEFAULT_MODEL_ID],
+      ["openrouter:vendor/model"],
+    ]);
   });
 });

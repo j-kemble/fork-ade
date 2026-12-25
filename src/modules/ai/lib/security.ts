@@ -45,8 +45,10 @@ const SECRET_BASENAME_PATTERNS: RegExp[] = [
   /^.*\.jks(?:[.\s:]|$)/i,
   // Match `id_rsa`, `id_rsa.pub`, and common backup/copy patterns like
   // `id_rsa.bak`, `id_rsa_old`, `id_rsa-backup`.
-  /^\.(?:git-credentials|envrc|credentials\.json|vault-token)$/i,
-  /\.(?:env|tfvars|tfstate(?:\.backup)?)$/i,
+  /^\.(?:git-credentials|envrc|credentials\.json|vault-token)(?:[.\s:]|$)/i,
+  /\.(?:tfvars|tfstate)(?:[.\s:]|$)/i,
+  // `prod.env.local` holds secrets, `config.env.ts` is source code.
+  /^(?!.*\.(?:[cm]?[jt]sx?|rs|py|go|java|kt|rb|php|cs|swift|cc?|cpp|hh?|hpp|vue|svelte)$).*\.env(?:[.\s:]|$)/i,
   /^id_(rsa|dsa|ecdsa|ed25519)([._-].*)?(?:[.\s:]|$)/i,
   /^known_hosts(?:[.\s:]|$)/i,
   /^authorized_keys(?:[.\s:]|$)/i,
@@ -57,7 +59,7 @@ const SECRET_BASENAME_PATTERNS: RegExp[] = [
   /^\.pgpass(?:[.\s:]|$)/i,
   /^\.npmrc(?:[.\s:]|$)/i,
   /^\.pypirc(?:[.\s:]|$)/i,
-  /^secrets?\.(json|ya?ml|toml|env)(?:[.\s:]|$)/i,
+  /^(?:.*[-_.])?secrets?\.(json|ya?ml|toml|env)(?:[.\s:]|$)/i,
   /^service[-_]?account.*\.json(?:[.\s:]|$)/i, // GCP service account keys
 ];
 
@@ -86,6 +88,15 @@ const PROTECTED_DIRS = [
   "/appdata/roaming/microsoft/credentials",
   "/appdata/local/microsoft/credentials",
   "/appdata/roaming/gcloud",
+  "/appdata/roaming/github cli",
+];
+
+// Anything dropped into these per-user directories runs at the next login.
+const AUTOSTART_DIRS = [
+  "/library/launchagents",
+  "/.config/autostart",
+  "/.config/systemd/user",
+  "/appdata/roaming/microsoft/windows/start menu/programs/startup",
 ];
 
 const SYSTEM_DIRS = [
@@ -231,7 +242,30 @@ export function checkWritable(path: string): SafetyResult {
       };
     }
   }
+  for (const dir of AUTOSTART_DIRS) {
+    if (isUnderProtected(cmp, dir)) {
+      return {
+        ok: false,
+        reason: `Refused: writes under "${describeProtected(dir)}" are not allowed.`,
+      };
+    }
+  }
   return { ok: true };
+}
+
+// Rust reports `io::Error` text, whose message is localized on Windows but
+// whose code is not: 2 and 3 are missing paths, 20 is ENOTDIR on Unix.
+function isMissingPathError(error: unknown): boolean {
+  return /\bENOENT\b|\bENOTDIR\b|no such file or directory|\(os error (?:2|3|20)\)/i.test(
+    String(error),
+  );
+}
+
+function unresolvedPath(error: unknown): { ok: false; reason: string } {
+  return {
+    ok: false,
+    reason: `Refused: path could not be resolved safely (${String(error)}).`,
+  };
 }
 
 /**
@@ -258,7 +292,8 @@ export async function checkReadableCanonical(
   let canonical: string;
   try {
     canonical = await canonicalize(path);
-  } catch {
+  } catch (error) {
+    if (!isMissingPathError(error)) return unresolvedPath(error);
     // Path doesn't exist yet - fine for the read tool to surface ENOENT.
     return { ok: true, canonical: path };
   }
@@ -284,7 +319,8 @@ export async function checkWritableCanonical(
       const canonical = resolved.replace(/[\\/]$/, "") + suffix || resolved;
       const result = checkWritable(canonical);
       return result.ok ? { ok: true, canonical } : result;
-    } catch {
+    } catch (error) {
+      if (!isMissingPathError(error)) return unresolvedPath(error);
       if (
         /^(?:[a-z]:)?[\\/]$/i.test(ancestor) ||
         /^[/\\]{2}[^/\\]+[/\\][^/\\]+[/\\]?$/i.test(ancestor)
@@ -304,7 +340,7 @@ export async function checkWritableCanonical(
           : parent;
     }
   }
-  return { ok: true, canonical: path };
+  return unresolvedPath("no existing parent directory");
 }
 
 export function stripTerminalControls(text: string): string {
@@ -324,6 +360,23 @@ export function sanitizeManagedPrompt(text: string): string {
     );
 }
 
+// Shells delete an unescaped backslash-newline pair and run the joined line.
+function joinContinuedLines(command: string): string[] {
+  const joined: string[] = [];
+  let pending = "";
+  for (const line of command.split("\n")) {
+    const backslashes = line.length - line.replace(/\\+$/, "").length;
+    if (backslashes % 2) {
+      pending += line.slice(0, -1);
+    } else {
+      joined.push(pending + line);
+      pending = "";
+    }
+  }
+  if (pending) joined.push(pending);
+  return joined;
+}
+
 export function checkTerminalPaste(command: string): SafetyResult {
   if (command.includes("\r")) {
     return {
@@ -331,7 +384,9 @@ export function checkTerminalPaste(command: string): SafetyResult {
       reason: "Refused: command contains a carriage return.",
     };
   }
-  for (const line of command.split("\n")) {
+  const lines = command.split("\n");
+  if (command.includes("\\\n")) lines.push(...joinContinuedLines(command));
+  for (const line of lines) {
     const safe = line.replace(/\t/g, " ");
     if (stripTerminalControls(safe) !== safe)
       return {
@@ -345,6 +400,44 @@ export function checkTerminalPaste(command: string): SafetyResult {
   return command.trim()
     ? { ok: true }
     : { ok: false, reason: "Refused: empty command." };
+}
+
+const HOME_TARGET = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
+
+function destructiveRmTarget(command: string): "root" | "home" | null {
+  // `--rm` flags of other tools are not an rm invocation.
+  for (const { 0: match, index } of command.matchAll(/(?:^|[^\w-])rm\s/g)) {
+    const args = command.slice(index + match.length).split(/[;&|()`<>]/, 1)[0];
+    let recursive = false;
+    let force = false;
+    let flagsEnded = false;
+    const targets: string[] = [];
+    for (const raw of args.split(/\s+/)) {
+      const token = raw.replace(/['"\\]/g, "");
+      if (!token) continue;
+      if (flagsEnded || !token.startsWith("-") || token === "-") {
+        targets.push(token);
+      } else if (token === "--") {
+        flagsEnded = true;
+      } else if (token.startsWith("--")) {
+        // GNU rm accepts unambiguous abbreviations such as `--rec`.
+        recursive ||= "--recursive".startsWith(token);
+        force ||= "--force".startsWith(token);
+      } else {
+        recursive ||= /r/i.test(token);
+        force ||= token.includes("f");
+      }
+    }
+    if (!recursive) continue;
+    for (const target of targets) {
+      if (/^\/[/.]*\*?$/.test(target)) return "root";
+      const home = HOME_TARGET.exec(target);
+      if (!home) continue;
+      const rest = target.slice(home[0].length);
+      if (force || /^[/.]*\*?$/.test(rest)) return "home";
+    }
+  }
+  return null;
 }
 
 export function checkShellCommand(cmd: string): SafetyResult {
@@ -372,28 +465,14 @@ export function checkShellCommand(cmd: string): SafetyResult {
         "Refused: command contains Unicode bidirectional override characters.",
     };
   }
-  // rm -rf / (and variants with quoted /, --no-preserve-root, etc.)
-  if (
-    /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*|--recursive\s+--force|--force\s+--recursive)\s+(['"]?\/['"]?\s*($|;|&|\|))/.test(
-      c,
-    )
-  ) {
+  const wiped = destructiveRmTarget(c);
+  if (wiped) {
     return {
       ok: false,
       reason:
-        "Refused: command attempts to recursively delete the filesystem root.",
-    };
-  }
-  // rm -rf ~ / $HOME / ${HOME}, with or without a trailing path - wiping the user's home dir
-  if (
-    /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(['"]?(~(\/[^\s'"]*)?|\$\{?HOME\}?(\/[^\s'"]*)?)['"]?)(\s|$|;|&|\|)/.test(
-      c,
-    )
-  ) {
-    return {
-      ok: false,
-      reason:
-        "Refused: command attempts to recursively delete the home directory.",
+        wiped === "root"
+          ? "Refused: command attempts to recursively delete the filesystem root."
+          : "Refused: command attempts to recursively delete the home directory.",
     };
   }
   if (/--no-preserve-root/.test(c)) {

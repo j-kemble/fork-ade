@@ -5,19 +5,26 @@ const SECRET_HEADER = /\b(x-api-key|x-goog-api-key)\s*:\s*[^\s,;]+/gi;
 const AUTH_HEADER =
   /\b(Authorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
 const URL_USERINFO = /([a-z][a-z\d+.-]{0,31}):\/\/([^\s/?#"'<>`\\]+)@/gi;
-const ENV_NAME = /\b[a-z][a-z\d_]*(?:-[a-z\d_]+)?(?=\s*[:=])/gi;
+const ENV_NAME = /\b[a-z][a-z\d_]*(?:-[a-z\d_]+){0,6}(?=\s*[:=])/gi;
 const SECRET_ENV_NAME =
-  /API_?KEY|SECRET|(?:ACCESS|AUTH|REFRESH|SESSION)_?TOKEN|PASSW(?:ORD|D)|PRIVATE_?KEY/i;
+  /^TOKEN$|API_?KEY|ACCESS_?KEY|SECRET|(?:ACCESS|AUTH|REFRESH|SESSION)_?TOKEN|PASSW(?:ORD|D)|PRIVATE_?KEY/i;
 const HYPHENATED_SECRET_ENV_NAME =
-  /API-KEY|SECRET-KEY|(?:ACCESS|AUTH|REFRESH|SESSION)-TOKEN|PRIVATE-KEY|CLIENT-SECRET/i;
+  /API-KEY|ACCESS-KEY|SECRET-KEY|(?:ACCESS|AUTH|REFRESH|SESSION)-TOKEN|PRIVATE-KEY|CLIENT-SECRET/i;
 const ENV_VALUE =
   /[^\S\r\n]*[:=][^\S\r\n]*(?:(["'])(?:\\[^\r\n]|(?!\1)[^\\\r\n])+(?:(\1)|\\?(?=[\r\n]|$))|[^\s"';|&]+)/y;
 
+const KEY_LABEL = String.raw`(?:[A-Z\d]{1,16} ){0,4}PRIVATE KEY(?: BLOCK)?-----`;
+const KEY_BEGIN = new RegExp(`-----BEGIN ${KEY_LABEL}`, "g");
+const KEY_END = new RegExp(`-----END ${KEY_LABEL}`, "g");
+// Keys also show up inside JSON strings, where line breaks and slashes are
+// escaped, and in quoted or indented text.
+const KEY_BREAK = /(?:\s|\\+[nr]|[>|])*/y;
+const KEY_HEADER =
+  /(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID):[^\r\n\\"]*/y;
+const KEY_DATA = /=?(?:[A-Za-z\d+/]|\\\/)+={0,2}/y;
+const KEY_LINE_END = /[ \t]*(?:$|[\r\n"'`]|\\+[nr])/y;
+
 const PATTERNS: Array<{ kind: string; re: RegExp; replacement?: string }> = [
-  {
-    kind: "private-key",
-    re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  },
   {
     kind: "provider-key",
     re: /\b(?:npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{34}|(?:xai-|gsk_|csk-|glpat-)[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
@@ -40,6 +47,52 @@ const PATTERNS: Array<{ kind: string; re: RegExp; replacement?: string }> = [
   },
   { kind: "bearer", re: /\bBearer[ \t]+[A-Za-z0-9._~+/-]{20,}=*/gi },
 ];
+
+function matchEnd(re: RegExp, text: string, from: number): number {
+  re.lastIndex = from;
+  return re.test(text) ? re.lastIndex : -1;
+}
+
+// Without an end marker, only lines that look like armor belong to the key.
+function truncatedKeyEnd(text: string, start: number): number {
+  let end = start;
+  for (;;) {
+    const line = matchEnd(KEY_BREAK, text, end);
+    let next = matchEnd(KEY_HEADER, text, line);
+    if (next < 0) {
+      next = matchEnd(KEY_DATA, text, line);
+      if (
+        next < 0 ||
+        (next - line < 40 && matchEnd(KEY_LINE_END, text, next) < 0)
+      )
+        return end;
+    }
+    end = next;
+  }
+}
+
+// A lazy regex rescans to the end of the text for every unterminated header.
+// Every scan here only moves forward, so the total work stays linear.
+function redactPrivateKeys(text: string): string {
+  const begins = Array.from(text.matchAll(KEY_BEGIN));
+  if (!begins.length) return text;
+  const ends = Array.from(text.matchAll(KEY_END));
+  const chunks: string[] = [];
+  let cursor = 0;
+  let endIndex = 0;
+  for (const [index, begin] of begins.entries()) {
+    const body = begin.index + begin[0].length;
+    const nextBegin = begins[index + 1]?.index ?? text.length;
+    while (endIndex < ends.length && ends[endIndex].index < body) endIndex++;
+    const end = ends[endIndex];
+    chunks.push(text.slice(cursor, begin.index), "<REDACTED:private-key>");
+    cursor =
+      end && end.index < nextBegin
+        ? end.index + end[0].length
+        : truncatedKeyEnd(text, body);
+  }
+  return chunks.join("") + text.slice(cursor);
+}
 
 function redactAssignments(text: string): string {
   const chunks: string[] = [];
@@ -70,7 +123,7 @@ function redactAssignments(text: string): string {
 }
 
 export function redactSensitive(text: string): string {
-  let out = text
+  let out = redactPrivateKeys(text)
     .replace(JSON_SECRET, '$1"<REDACTED>"')
     .replace(SECRET_HEADER, "$1: <REDACTED>")
     .replace(AUTH_HEADER, "$1<REDACTED>")

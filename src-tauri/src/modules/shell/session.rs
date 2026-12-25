@@ -14,6 +14,7 @@ use crate::modules::workspace::{
 
 pub struct ShellSession {
     state: Mutex<SessionState>,
+    initial_cwd: String,
     pub workspace: WorkspaceEnv,
 }
 
@@ -36,9 +37,10 @@ impl ShellSession {
     pub fn new(initial_cwd: String, workspace: WorkspaceEnv) -> Self {
         Self {
             state: Mutex::new(SessionState {
-                cwd: initial_cwd,
+                cwd: initial_cwd.clone(),
                 pristine: true,
             }),
+            initial_cwd,
             workspace,
         }
     }
@@ -68,7 +70,13 @@ impl ShellSession {
         let mut state = self.state.lock().unwrap();
         let cwd = cwd_hint
             .filter(|hint| !hint.is_empty() && (state.pristine || pinned_cwd))
-            .unwrap_or_else(|| state.cwd.clone());
+            .unwrap_or_else(|| {
+                if !pinned_cwd && is_missing(&resolve_path(&state.cwd, &self.workspace)) {
+                    self.initial_cwd.clone()
+                } else {
+                    state.cwd.clone()
+                }
+            });
         let canonical = authorize_spawn_cwd(registry, Some(&cwd), &self.workspace)?
             .ok_or("shell session cwd is required")?;
         let canonical_cwd = canonical_display(&canonical, &self.workspace)?;
@@ -117,6 +125,10 @@ impl ShellSession {
     }
 }
 
+fn is_missing(path: &Path) -> bool {
+    std::fs::metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn cwd_side_channel(workspace: &WorkspaceEnv) -> Result<tempfile::TempPath, String> {
     let file = if workspace.is_wsl() {
         tempfile::Builder::new()
@@ -134,6 +146,29 @@ fn wrap_posix_cwd(command: &str, path: &str) -> String {
     format!("{command}\n__fork_ade_rc=$?\ncommand pwd -P > '{path}'\nexit \"$__fork_ade_rc\"\n")
 }
 
+// `exit` discards output Out-Default still buffers, so the command runs in its
+// own pipeline that completes first. The command stays at column 0 because
+// here-string terminators must start a line.
+#[cfg(any(windows, test))]
+fn wrap_powershell_cwd(command: &str, path: &str) -> String {
+    let path = path.replace('\'', "''");
+    format!(
+        "$LASTEXITCODE = $null
+$__fork_ade_ok = $true
+$__fork_ade_rc = $null
+try {{
+. {{
+{command}
+$script:__fork_ade_ok = $?
+$script:__fork_ade_rc = $LASTEXITCODE
+}} | Out-Default
+}} finally {{
+[IO.File]::WriteAllText('{path}', $PWD.ProviderPath)
+}}
+if ($__fork_ade_rc) {{ exit $__fork_ade_rc }} elseif (-not $__fork_ade_ok) {{ exit 1 }} else {{ exit 0 }}"
+    )
+}
+
 fn wrap_local_cwd(command: &str, path: &Path) -> String {
     let path = path.to_string_lossy();
     #[cfg(unix)]
@@ -149,8 +184,7 @@ fn wrap_local_cwd(command: &str, path: &Path) -> String {
         {
             return command.to_owned();
         }
-        let path = path.replace('\'', "''");
-        format!("{command}\n$__fork_ade_ok = $?\n$__fork_ade_rc = $LASTEXITCODE\n[IO.File]::WriteAllText('{path}', $PWD.ProviderPath)\nif ($__fork_ade_ok) {{ exit 0 }} elseif ($__fork_ade_rc) {{ exit $__fork_ade_rc }} else {{ exit 1 }}")
+        wrap_powershell_cwd(command, &path)
     }
 }
 
@@ -199,6 +233,106 @@ mod tests {
         assert_eq!(next.cwd_after, moved.cwd_after);
         let printed = next.stdout.trim();
         assert!(printed.replace('\\', "/").ends_with("/inner"), "{printed}");
+    }
+
+    #[test]
+    fn powershell_wrap_flushes_output_before_exit() {
+        let command = "$text = @'\nhello\n'@\npwd";
+        let wrapped = wrap_powershell_cwd(command, "C:\\it's\\cwd");
+        // Column 0 keeps the here-string terminator valid.
+        assert!(wrapped.contains(&format!(
+            "\ntry {{\n. {{\n{command}\n$script:__fork_ade_ok = $?\n"
+        )));
+        let position = |needle: &str| {
+            assert_eq!(wrapped.matches(needle).count(), 1, "{needle}");
+            wrapped.find(needle).unwrap()
+        };
+        let flushed = position("\n} | Out-Default\n} finally {\n");
+        let recorded = position("[IO.File]::WriteAllText('C:\\it''s\\cwd', $PWD.ProviderPath)");
+        let exit = position("if ($__fork_ade_rc) { exit $__fork_ade_rc }");
+        assert!(position("$LASTEXITCODE = $null") < position("\npwd\n"));
+        assert!(flushed < recorded && recorded < exit);
+        assert!(!wrapped[..recorded].contains("exit "));
+        assert!(wrapped.ends_with("elseif (-not $__fork_ade_ok) { exit 1 } else { exit 0 }"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reports_failing_commands_with_their_output() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = WorkspaceRegistry::default();
+        let root_path = registry.authorize(root.path()).unwrap();
+        let session = ShellSession::new(to_canon(&root_path), WorkspaceEnv::Local);
+        for (command, code) in [
+            ("pwd; cmd.exe /c exit 7", 7),
+            ("pwd; Get-Item ./missing", 1),
+            ("pwd; throw 'stop'", 1),
+        ] {
+            let result = session
+                .run(
+                    command.into(),
+                    None,
+                    None,
+                    Duration::from_secs(10),
+                    &registry,
+                    &Foreground::default(),
+                    false,
+                )
+                .unwrap();
+            assert_eq!(result.exit_code, Some(code), "{command}");
+            assert!(
+                command.contains("throw") || !result.stdout.trim().is_empty(),
+                "{command}"
+            );
+            assert_eq!(result.cwd_after, to_canon(&root_path), "{command}");
+        }
+    }
+
+    #[test]
+    fn falls_back_to_the_initial_cwd_after_the_tracked_one_is_deleted() {
+        let root = tempfile::tempdir().unwrap();
+        let inner = root.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let registry = WorkspaceRegistry::default();
+        let root_path = registry.authorize(root.path()).unwrap();
+        let session = ShellSession::new(to_canon(&root_path), WorkspaceEnv::Local);
+        let run = |command: &str, hint: Option<String>, pinned: bool| {
+            session.run(
+                command.into(),
+                hint,
+                None,
+                Duration::from_secs(10),
+                &registry,
+                &Foreground::default(),
+                pinned,
+            )
+        };
+        let moved = run("cd inner", None, false).unwrap().cwd_after;
+        std::fs::remove_dir(&inner).unwrap();
+        assert!(run("pwd", Some(moved), true).is_err());
+        assert!(run("pwd", None, true).is_err());
+        let recovered = run("pwd", None, false).unwrap();
+        assert_eq!(recovered.cwd_after, to_canon(&root_path));
+
+        // The fallback is still subject to authorization.
+        let session = ShellSession::new(to_canon(&root_path), WorkspaceEnv::Local);
+        session.state.lock().unwrap().cwd = to_canon(root_path.join("inner"));
+        let error = session
+            .run(
+                "pwd".into(),
+                None,
+                None,
+                Duration::from_secs(10),
+                &WorkspaceRegistry::default(),
+                &Foreground::default(),
+                false,
+            )
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("outside the authorized workspace"),
+            "{error}"
+        );
     }
 
     #[test]

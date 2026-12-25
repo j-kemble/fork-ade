@@ -13,6 +13,8 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Reduced streaming UI work and added regression coverage for interrupted history, session races, binary IPC, path guards, and reviewed writes.
 - Addressed review findings for compaction, shell lifecycle and cwd tracking, proxy deadlines, terminal paste, session recovery, and redaction.
 - Scoped pending-edit protection to the reviewed files, rejected incomplete provider streams, and covered session recovery after failed switches.
+- Bounded proxied streams, request bodies, DNS lookups, and concurrent requests; refused cross-origin body replays; and widened secret-file, shell-command, and private-key guards.
+- Fixed PowerShell output loss in agent shells, process-group reuse races, Linux secret-store overwrites, and lost chat drafts after failed writes or sends.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
@@ -448,6 +450,7 @@ symlinks), so this list is their notice:
 - `src/modules/ai/lib/prompt.ts`
 - `src/modules/ai/lib/proxyFetch.test.ts`
 - `src/modules/ai/lib/proxyFetch.ts`
+- `src/modules/ai/lib/raceAbort.ts`
 - `src/modules/ai/lib/redact.test.ts`
 - `src/modules/ai/lib/redact.ts`
 - `src/modules/ai/lib/security.test.ts`

@@ -94,4 +94,14 @@ describe("plan review", () => {
     store.enqueue(operation("c", "second", "third"));
     expect(conflict()).toBeUndefined();
   });
+
+  it("does not stay locked when composing the queue throws", async () => {
+    const store = usePlanStore.getState();
+    store.enqueue(operation("a", "first", "second"));
+    usePlanStore.setState(({ queue }) => ({
+      queue: queue.map((item) => ({ ...item, edits: [null as never] })),
+    }));
+    await expect(store.applyAll()).rejects.toThrow(TypeError);
+    expect(usePlanStore.getState().applying).toBe(false);
+  });
 });

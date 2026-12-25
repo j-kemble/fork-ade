@@ -1,8 +1,21 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { raceAbort } from "@/modules/ai/lib/raceAbort";
 
 type ResponseHead = { status: number; headers: [string, string][] };
 const decoder = new TextDecoder();
+// Matches REQUEST_BODY_CAP in net.rs.
+export const MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024;
+
+function checkBodySize(body: string | Uint8Array): void {
+  let size = body.length;
+  // UTF-8 needs at most three bytes per UTF-16 unit, so most strings can
+  // skip the exact count.
+  if (typeof body === "string" && size * 3 > MAX_REQUEST_BODY_BYTES)
+    size = Math.max(size, new Blob([body]).size);
+  if (size > MAX_REQUEST_BODY_BYTES)
+    throw new Error("HTTP request body exceeds 32 MiB");
+}
 
 function encodeBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -42,7 +55,7 @@ export function createProxyFetch(
     const headers = new Headers(init?.headers ?? request?.headers);
     const signal = init?.signal !== undefined ? init.signal : request?.signal;
     signal?.throwIfAborted();
-    const body = init?.body ?? request?.body;
+    const body = init?.body !== undefined ? init.body : request?.body;
     let bodyText: string | undefined;
     let bodyBase64: string | undefined;
     if (body != null) {
@@ -52,9 +65,16 @@ export function createProxyFetch(
       const contentType = response.headers.get("content-type");
       if (contentType && !headers.has("content-type"))
         headers.set("content-type", contentType);
-      if (typeof body === "string") bodyText = body;
-      else
-        bodyBase64 = encodeBase64(new Uint8Array(await response.arrayBuffer()));
+      if (typeof body === "string") {
+        checkBodySize(body);
+        bodyText = body;
+      } else {
+        const bytes = new Uint8Array(
+          await raceAbort(response.arrayBuffer(), signal),
+        );
+        checkBodySize(bytes);
+        bodyBase64 = encodeBase64(bytes);
+      }
     }
     signal?.throwIfAborted();
     const requestId = crypto.randomUUID();
@@ -103,6 +123,7 @@ export function createProxyFetch(
               ) as ResponseHead;
               if (isNullStatus(status) || method === "HEAD") {
                 const response = new Response(null, { status, headers });
+                cancelUpstream();
                 cleanup();
                 resolve(response);
                 return;

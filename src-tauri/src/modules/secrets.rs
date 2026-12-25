@@ -34,9 +34,40 @@ use tauri::Manager;
 #[derive(Default)]
 pub struct SecretsState {
     #[cfg(target_os = "linux")]
-    cache: Mutex<Option<HashMap<String, String>>>,
+    cache: Mutex<Option<CachedStore>>,
     #[cfg(not(target_os = "linux"))]
     _phantom: Mutex<()>,
+}
+
+#[cfg(target_os = "linux")]
+struct CachedStore {
+    stamp: Option<FileStamp>,
+    map: HashMap<String, String>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    ino: u64,
+    len: u64,
+    modified: std::time::SystemTime,
+}
+
+#[cfg(target_os = "linux")]
+fn file_stamp(path: &std::path::Path) -> Result<Option<FileStamp>, String> {
+    use std::os::unix::fs::MetadataExt;
+    let stamp = fs::metadata(path).and_then(|metadata| {
+        Ok(FileStamp {
+            ino: metadata.ino(),
+            len: metadata.len(),
+            modified: metadata.modified()?,
+        })
+    });
+    match stamp {
+        Ok(stamp) => Ok(Some(stamp)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -58,26 +89,22 @@ fn secure_store_dir(dir: &std::path::Path) -> std::io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
+    // chmod and every later write would follow a planted symlink.
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(std::io::Error::other(
+            "secrets directory must not be a symlink",
+        ));
+    }
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
 #[cfg(target_os = "linux")]
-fn read_store(app: &AppHandle) -> Result<HashMap<String, String>, String> {
-    read_store_at(&store_path(app)?)
-}
-
-#[cfg(target_os = "linux")]
 pub(crate) fn read_store_at(path: &std::path::Path) -> Result<HashMap<String, String>, String> {
-    if !path.exists() {
-        return Ok(HashMap::new());
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+        Err(error) => Err(error.to_string()),
     }
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    serde_json::from_slice::<HashMap<String, String>>(&bytes).map_err(|e| e.to_string())
-}
-
-#[cfg(target_os = "linux")]
-fn write_store(app: &AppHandle, map: &HashMap<String, String>) -> Result<(), String> {
-    write_store_at(&store_path(app)?, map)
 }
 
 #[cfg(target_os = "linux")]
@@ -97,37 +124,56 @@ pub(crate) fn write_store_at(
     file.write_all(&bytes).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(path).map_err(|e| e.error.to_string())?;
+    // Makes the rename durable. Some filesystems cannot sync a directory.
+    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn update_store(
-    app: &AppHandle,
-    state: &SecretsState,
-    update: impl FnOnce(&mut HashMap<String, String>),
-) -> Result<(), String> {
-    let mut guard = state.cache.lock().map_err(|e| e.to_string())?;
-    let mut next = match guard.as_ref() {
-        Some(map) => map.clone(),
-        None => read_store(app)?,
-    };
-    update(&mut next);
-    write_store(app, &next)?;
-    *guard = Some(next);
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn with_store<F, R>(app: &AppHandle, state: &SecretsState, f: F) -> Result<R, String>
-where
-    F: FnOnce(&mut HashMap<String, String>) -> R,
-{
-    let mut guard = state.cache.lock().map_err(|e| e.to_string())?;
-    if guard.is_none() {
-        *guard = Some(read_store(app)?);
+impl SecretsState {
+    fn read<R>(
+        &self,
+        path: &std::path::Path,
+        read: impl FnOnce(&HashMap<String, String>) -> R,
+    ) -> Result<R, String> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        // Stamp before reading: a racing edit then looks stale next time.
+        let stamp = file_stamp(path)?;
+        let cached = match cache.take() {
+            Some(cached) if cached.stamp == stamp => cached,
+            _ => CachedStore {
+                stamp,
+                map: read_store_at(path)?,
+            },
+        };
+        Ok(read(&cache.insert(cached).map))
     }
-    let map = guard.as_mut().expect("cache initialized above");
-    Ok(f(map))
+
+    fn update(
+        &self,
+        path: &std::path::Path,
+        update: impl FnOnce(&mut HashMap<String, String>),
+    ) -> Result<(), String> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        // Never start from the cache: that would undo external edits.
+        *cache = None;
+        let mut map = read_store_at(path)?;
+        update(&mut map);
+        write_store_at(path, &map)
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn with_state<R: Send + 'static>(
+    app: AppHandle,
+    run: impl FnOnce(&SecretsState, &std::path::Path) -> Result<R, String> + Send + 'static,
+) -> Result<R, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = store_path(&app)?;
+        run(&app.state::<SecretsState>(), &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -135,53 +181,61 @@ fn entry(service: &str, account: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(service, account).map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_os = "linux"))]
+fn read_password(service: &str, account: &str) -> Result<Option<String>, String> {
+    password_result(entry(service, account)?.get_password())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn password_result(result: keyring::Result<String>) -> Result<Option<String>, String> {
+    match result {
+        Ok(password) => Ok(Some(password)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn secrets_get(
     app: AppHandle,
-    state: tauri::State<'_, SecretsState>,
     service: String,
     account: String,
 ) -> Result<Option<String>, String> {
     #[cfg(target_os = "linux")]
     {
-        let _ = state; // capture
-        let key = key(&service, &account);
-        with_store(&app, &state, |m| m.get(&key).cloned())
+        with_state(app, move |state, path| {
+            state.read(path, |m| m.get(&key(&service, &account)).cloned())
+        })
+        .await
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (app, state);
-        tauri::async_runtime::spawn_blocking(move || {
-            let e = entry(&service, &account)?;
-            match e.get_password() {
-                Ok(v) => Ok(Some(v)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(err) => Err(err.to_string()),
-            }
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        let _ = app;
+        tauri::async_runtime::spawn_blocking(move || read_password(&service, &account))
+            .await
+            .map_err(|e| e.to_string())?
     }
 }
 
 #[tauri::command]
 pub async fn secrets_set(
     app: AppHandle,
-    state: tauri::State<'_, SecretsState>,
     service: String,
     account: String,
     password: String,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let key = key(&service, &account);
-        update_store(&app, &state, |m| {
-            m.insert(key, password);
+        with_state(app, move |state, path| {
+            state.update(path, |m| {
+                m.insert(key(&service, &account), password);
+            })
         })
+        .await
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (app, state);
+        let _ = app;
         tauri::async_runtime::spawn_blocking(move || {
             let e = entry(&service, &account)?;
             e.set_password(&password).map_err(|e| e.to_string())
@@ -194,20 +248,21 @@ pub async fn secrets_set(
 #[tauri::command]
 pub async fn secrets_delete(
     app: AppHandle,
-    state: tauri::State<'_, SecretsState>,
     service: String,
     account: String,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let key = key(&service, &account);
-        update_store(&app, &state, |m| {
-            m.remove(&key);
+        with_state(app, move |state, path| {
+            state.update(path, |m| {
+                m.remove(&key(&service, &account));
+            })
         })
+        .await
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (app, state);
+        let _ = app;
         tauri::async_runtime::spawn_blocking(move || {
             let e = entry(&service, &account)?;
             match e.delete_credential() {
@@ -217,6 +272,19 @@ pub async fn secrets_delete(
         })
         .await
         .map_err(|e| e.to_string())?
+    }
+}
+
+#[cfg(all(test, not(target_os = "linux")))]
+mod keyring_tests {
+    use super::password_result;
+
+    #[test]
+    fn only_a_missing_entry_reads_as_no_password() {
+        assert_eq!(password_result(Ok("p".into())), Ok(Some("p".into())));
+        assert_eq!(password_result(Err(keyring::Error::NoEntry)), Ok(None));
+        let locked = keyring::Error::NoStorageAccess("locked".into());
+        assert!(password_result(Err(locked)).is_err());
     }
 }
 
@@ -235,6 +303,68 @@ mod tests {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         secure_store_dir(&dir).unwrap();
         assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn refuses_a_symlinked_secrets_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TempDir::new().unwrap();
+        let target = root.path().join("target");
+        let link = root.path().join("app");
+        fs::create_dir(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(secure_store_dir(&link).is_err());
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o755);
+    }
+
+    #[test]
+    fn external_edits_are_visible_and_never_overwritten() {
+        let tmp = TempDir::new().unwrap();
+        let p = tmp.path().join("secrets.json");
+        let state = SecretsState::default();
+        let get = |name: &str| state.read(&p, |m| m.get(name).cloned()).unwrap();
+        let set = |name: &str, value: &str| {
+            let (name, value) = (name.to_owned(), value.to_owned());
+            state.update(&p, |m| {
+                m.insert(name, value);
+            })
+        };
+
+        assert_eq!(get("a"), None);
+        set("a", "1").unwrap();
+        assert_eq!(get("a").as_deref(), Some("1"));
+
+        write_store_at(&p, &HashMap::from([("b".into(), "2".into())])).unwrap();
+        assert_eq!(get("a"), None);
+        assert_eq!(get("b").as_deref(), Some("2"));
+
+        write_store_at(&p, &HashMap::from([("c".into(), "3".into())])).unwrap();
+        set("d", "4").unwrap();
+        assert_eq!((get("b"), get("c")), (None, Some("3".into())));
+
+        fs::remove_file(&p).unwrap();
+        assert_eq!(get("c"), None);
+        set("e", "5").unwrap();
+        assert_eq!(read_store_at(&p).unwrap().len(), 1);
+
+        fs::write(&p, b"not json").unwrap();
+        assert!(set("f", "6").is_err());
+        assert_eq!(fs::read(&p).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn unchanged_files_are_served_from_the_cache() {
+        let tmp = TempDir::new().unwrap();
+        let p = tmp.path().join("secrets.json");
+        write_store_at(&p, &HashMap::from([("a".into(), "1".into())])).unwrap();
+        let state = SecretsState::default();
+        state.read(&p, |_| ()).unwrap();
+        if let Some(cached) = state.cache.lock().unwrap().as_mut() {
+            cached.map.insert("a".into(), "cached".into());
+        }
+        let value = state.read(&p, |m| m["a"].clone()).unwrap();
+        assert_eq!(value, "cached");
     }
 
     #[test]
@@ -318,31 +448,29 @@ mod tests {
 #[tauri::command]
 pub async fn secrets_get_all(
     app: AppHandle,
-    state: tauri::State<'_, SecretsState>,
     service: String,
     accounts: Vec<String>,
 ) -> Result<Vec<Option<String>>, String> {
     #[cfg(target_os = "linux")]
     {
-        with_store(&app, &state, |m| {
-            accounts
-                .iter()
-                .map(|a| m.get(&key(&service, a)).cloned())
-                .collect()
+        with_state(app, move |state, path| {
+            state.read(path, |m| {
+                accounts
+                    .iter()
+                    .map(|a| m.get(&key(&service, a)).cloned())
+                    .collect()
+            })
         })
+        .await
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (app, state);
+        let _ = app;
         tauri::async_runtime::spawn_blocking(move || {
-            Ok(accounts
-                .into_iter()
-                .map(|a| {
-                    keyring::Entry::new(&service, &a)
-                        .ok()
-                        .and_then(|e| e.get_password().ok())
-                })
-                .collect())
+            accounts
+                .iter()
+                .map(|account| read_password(&service, account))
+                .collect()
         })
         .await
         .map_err(|e| e.to_string())?

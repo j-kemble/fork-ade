@@ -24,7 +24,7 @@ import {
   type ProviderId,
 } from "@/modules/ai/config";
 import { buildTools, type ToolContext } from "@/modules/ai/tools/tools";
-import { resolvePendingEditPaths } from "@/modules/ai/lib/approvalFiles";
+import { resolveNewPendingEditPaths } from "@/modules/ai/lib/approvalFiles";
 import { compactModelMessagesDetailed, pendingFileMutations } from "@/modules/ai/lib/compact";
 import type {
   ProviderKeys,
@@ -465,10 +465,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const contextLimit = getModelContextLimit(modelId, compatCtxOverride);
   const planInstructions = opts.planMode ? PLAN_MODE_PROMPT : null;
   const systemBytes = stableSystem + (planInstructions ?? "");
-  const pendingCanonicalPaths = await resolvePendingEditPaths(
-    pendingFileMutations(prunedHistory),
-    opts.toolContext,
-  );
+  const pendingCanonicalPaths = new Map<string, string>();
+  const resolvePending = (messages: typeof prunedHistory) =>
+    resolveNewPendingEditPaths(
+      pendingCanonicalPaths,
+      pendingFileMutations(messages),
+      opts.toolContext,
+    );
+  await resolvePending(prunedHistory);
   function compactHistory(messages: typeof prunedHistory) {
     const result = compactModelMessagesDetailed(
       messages,
@@ -514,13 +518,15 @@ export async function runAgentStream(opts: RunAgentOptions) {
     tools,
     stopWhen: stepCountIs(MAX_AGENT_STEPS),
     abortSignal: opts.abortSignal,
-    prepareStep: ({ stepNumber, messages }) => {
+    prepareStep: async ({ stepNumber, messages }) => {
       if (stepNumber === 0) {
         previous = prompt.messages;
         return {};
       }
       const newlyAdded = messages.slice(previous.length);
-      previous = compactHistory([...previous, ...newlyAdded]);
+      const history = [...previous, ...newlyAdded];
+      await resolvePending(history);
+      previous = compactHistory(history);
       if (provider === "anthropic")
         previous = rotateAnthropicCacheMarker(previous);
       return { messages: previous };

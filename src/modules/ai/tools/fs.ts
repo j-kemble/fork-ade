@@ -1,6 +1,7 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { tool } from "ai";
 import { z } from "zod";
+import { approvalPayload } from "@/modules/ai/lib/approvals";
 import { native } from "@/modules/ai/lib/native";
 import {
   checkReadable,
@@ -13,6 +14,7 @@ import {
 } from "@/modules/ai/lib/approvalFiles";
 import { describeRead, readWindow } from "@/modules/ai/lib/fileEdits";
 import { newQueuedEditId, usePlanStore } from "@/modules/ai/store/planStore";
+import { currentWorkspaceEnv } from "@/modules/workspace";
 import { resolvePath, type ToolContext } from "@/modules/ai/tools/context";
 
 export function buildFsTools(ctx: ToolContext) {
@@ -41,11 +43,14 @@ export function buildFsTools(ctx: ToolContext) {
       execute: async ({ path, offset, limit }) => {
         let abs = path;
         try {
+          const workspace = currentWorkspaceEnv();
           abs = resolvePath(path, ctx.getCwd());
-          const safety = await checkReadableCanonical(abs, native.canonicalize);
+          const safety = await checkReadableCanonical(abs, (target) =>
+            native.canonicalize(target, workspace),
+          );
           if (!safety.ok) return { error: safety.reason, path: abs };
           abs = safety.canonical;
-          const r = await native.readFile(abs);
+          const r = await native.readFile(abs, workspace);
           if (r.kind === "binary")
             return { error: "binary file refused", path: abs, size: r.size };
           if (r.kind === "toolarge") {
@@ -98,11 +103,14 @@ export function buildFsTools(ctx: ToolContext) {
       execute: async ({ path }) => {
         let abs = path;
         try {
+          const workspace = currentWorkspaceEnv();
           abs = resolvePath(path, ctx.getCwd());
-          const safety = await checkReadableCanonical(abs, native.canonicalize);
+          const safety = await checkReadableCanonical(abs, (target) =>
+            native.canonicalize(target, workspace),
+          );
           if (!safety.ok) return { error: safety.reason, path: abs };
           abs = safety.canonical;
-          const entries = await native.readDir(abs);
+          const entries = await native.readDir(abs, workspace);
           return {
             path: abs,
             entries: entries
@@ -130,6 +138,7 @@ export function buildFsTools(ctx: ToolContext) {
             ctx,
             toolCallId,
             path,
+            approvalPayload({ content }),
           );
           targetPath = abs;
           const plan = usePlanStore.getState();
@@ -179,6 +188,7 @@ export function buildFsTools(ctx: ToolContext) {
             ctx,
             toolCallId,
             path,
+            approvalPayload({}),
           );
           targetPath = abs;
           const plan = usePlanStore.getState();
