@@ -248,17 +248,21 @@ function npmPackages() {
   );
   const found = new Map();
   for (const entry of Object.values(report).flat()) {
-    entry.paths.forEach((dir, i) => {
+    for (const dir of entry.paths) {
       const manifest = JSON.parse(read(join(dir, "package.json")));
-      found.set(`${entry.name}@${entry.versions[i]}`, {
+      if (!manifest.version) {
+        throw new Error(`Missing version in ${join(dir, "package.json")}`);
+      }
+      const version = manifest.version;
+      found.set(`${entry.name}@${version}`, {
         name: entry.name,
-        version: entry.versions[i],
+        version,
         // Some manifests omit the field although they ship a license file.
         license: manifest.license ?? (entry.name === "khroma" ? "MIT" : ""),
         authors: entry.author ?? "",
         dir,
       });
-    });
+    }
   }
   for (const spec of bundledBuildTools) {
     const [first, nested] = spec.split("/");

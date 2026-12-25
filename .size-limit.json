@@ -8,13 +8,13 @@
       "dist/assets/alert-dialog-*.js",
       "dist/assets/xterm-*.js"
     ],
-    "limit": "540 KB",
+    "limit": "400 KB",
     "gzip": true
   },
   {
     "name": "total client JS",
     "path": ["dist/assets/*.js"],
-    "limit": "1600 KB",
+    "limit": "1650 KB",
     "gzip": true
   }
 ]

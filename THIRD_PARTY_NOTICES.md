@@ -384,7 +384,7 @@ listed in this file.
 - @codemirror/state 6.7.6, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/streamparser 6.0.0, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @codemirror/theme-one-dark 6.1.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-- @codemirror/view 6.44.3, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+- @codemirror/view 6.44.4, MIT. Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - @floating-ui/core 1.8.1, MIT. Copyright (c) 2021-present Floating UI contributors
 - @floating-ui/dom 1.8.1, MIT. Copyright (c) 2021-present Floating UI contributors
 - @floating-ui/react-dom 2.1.10, MIT. Copyright (c) 2021-present Floating UI contributors
@@ -479,7 +479,6 @@ listed in this file.
 - @tauri-apps/plugin-notification 2.8.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - @tauri-apps/plugin-opener 2.7.3, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - @tauri-apps/plugin-os 2.4.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
-- @tauri-apps/plugin-process 2.4.0, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - @tauri-apps/plugin-store 2.5.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - @tauri-apps/plugin-window-state 2.5.1, MIT OR Apache-2.0 (package ships no license file). Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - @types/debug 4.1.13, MIT. Copyright (c) Microsoft Corporation.
@@ -488,8 +487,6 @@ listed in this file.
 - @types/hast 3.0.5, MIT. Copyright (c) Microsoft Corporation.
 - @types/mdast 4.0.4, MIT. Copyright (c) Microsoft Corporation.
 - @types/ms 2.1.0, MIT. Copyright (c) Microsoft Corporation.
-- @types/react 19.3.4, MIT. Copyright (c) Microsoft Corporation.
-- @types/react-dom 19.3.0, MIT. Copyright (c) Microsoft Corporation.
 - @types/unist 2.0.11, MIT. Copyright (c) Microsoft Corporation.
 - @types/unist 3.0.3, MIT. Copyright (c) Microsoft Corporation.
 - @uiw/codemirror-extensions-basic-setup 4.25.15, MIT (package ships no license file). Copyright (c) 2021 uiw
@@ -525,7 +522,6 @@ listed in this file.
 - codemirror-languageserver 1.24.0, BSD-3-Clause. Copyright (c) 2021, Mahmud Ridwan
 - comma-separated-tokens 2.0.3, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - crelt 1.0.7, MIT. Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>
-- csstype 3.2.4, MIT. Copyright (c) 2017-2018 Fredrik Nicol
 - debug 4.4.3, MIT. Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca>; Copyright (c) 2018-2021 Josh Junon
 - decode-named-character-reference 1.3.0, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - dequal 2.0.3, MIT. Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
@@ -537,6 +533,7 @@ listed in this file.
 - eventsource-parser 3.1.1, MIT. Copyright (c) 2026 Espen Hovlandsdal <espen@hovlandsdal.com>
 - extend 3.0.2, MIT. Copyright (c) 2014 Stefan Thomas
 - get-nonce 1.0.1, MIT. Copyright (c) 2020 Anton Korzunov
+- has-flag 4.0.0, MIT. Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
 - hast-util-from-parse5 8.0.4, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - hast-util-parse-selector 4.0.0, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - hast-util-raw 9.2.2, MIT. Copyright (c) Titus Wormer <tituswormer@gmail.com>
@@ -629,6 +626,7 @@ listed in this file.
 - stringify-entities 4.0.5, MIT. Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>
 - style-mod 4.1.5, MIT. Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - style-to-object 2.0.2, MIT. Copyright (c) 2017 Menglin "Mark" Xu <mark@remarkablemark.org>
+- supports-color 7.2.0, MIT. Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
 - swr 2.4.1, MIT. Copyright (c) 2023 Vercel, Inc.
 - tailwind-merge 3.7.3, MIT. Copyright (c) 2021 Dany Castillo
 - tailwindcss 4.3.5, MIT. Copyright (c) Tailwind Labs, Inc.
@@ -658,7 +656,7 @@ listed in this file.
 - w3c-keyname 2.2.8, MIT. Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 - web-namespaces 2.0.1, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 - zod 4.6.7, MIT. Copyright (c) 2025 Colin McDonnell
-- zustand 5.1.0, MIT. Copyright (c) 2019 Paul Henschel
+- zustand 5.1.1, MIT. Copyright (c) 2019 Paul Henschel
 - zwitch 2.0.4, MIT. Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
 
 ## Rust crates
@@ -972,7 +970,6 @@ listed in this file.
 - tauri-plugin-notification 2.8.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-opener 2.7.3, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-os 2.4.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
-- tauri-plugin-process 2.4.0, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-store 2.5.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-window-state 2.5.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-runtime 2.13.1, Apache-2.0 OR MIT. Copyright (c) 2017 - Present Tauri Apps Contributors
@@ -1534,7 +1531,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ````
 
-### Applies to: @types/debug 4.1.13, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/react 19.3.4, @types/react-dom 19.3.0, @types/unist 2.0.11, @types/unist 3.0.3, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
+### Applies to: @types/debug 4.1.13, @types/estree 1.0.11, @types/estree-jsx 1.0.5, @types/hast 3.0.5, @types/mdast 4.0.4, @types/ms 2.1.0, @types/unist 2.0.11, @types/unist 3.0.3, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
 
 ````text
 MIT License

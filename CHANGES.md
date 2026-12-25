@@ -16,12 +16,15 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Adapted the CodeRabbit review config for Fork ADE: manual reviews only, with a check against targeting upstream.
 - Added third-party license notices that ship with the app.
 - Added an Omarchy-only live-aware default theme (colors, light/dark mode, Hyprland corner rounding and borders, terminal palette, and Auto editor syntax) and optimized Settings startup and theme-switching responsiveness.
+- Consolidated dependency updates, removed `react-scan` and unused `tauri-plugin-process`, upgraded pnpm to 11.29.1, pinned the Rust toolchain to 1.99.0, fixed macOS clippy errors, pinned GitHub Actions to commit SHAs, and hardened CI security checks and Dependabot grouping.
 
 Every file listed below as modified was changed by j-kemble. Files that support comments also
 carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
 symlinks), so this list is their notice:
 
 - `.size-limit.json`
+- `biome.json`
+- `knip.json`
 - `package.json`
 - `pnpm-lock.yaml`
 - `public/logo.png`
@@ -114,6 +117,7 @@ symlinks), so this list is their notice:
 - `public/logo-light.png`
 - `public/logo-light.svg`
 - `public/logo-system.svg`
+- `rust-toolchain.toml`
 - `scripts/check-license-notices.mjs`
 - `scripts/third-party-notices.mjs`
 - `scripts/third-party-vendored.mjs`
@@ -142,6 +146,7 @@ symlinks), so this list is their notice:
 - `AGENTS.md`
 - `CLAUDE.md`
 - `README.md`
+- `biome.json`
 - `docs/README.md`
 - `docs/architecture/ai-subsystem.md`
 - `docs/architecture/cli-control.md`
@@ -151,6 +156,7 @@ symlinks), so this list is their notice:
 - `docs/architecture/two-process-model.md`
 - `docs/contributing/testing.md`
 - `index.html`
+- `knip.json`
 - `package.json`
 - `pnpm-lock.yaml`
 - `public/logo.png`
@@ -264,6 +270,7 @@ symlinks), so this list is their notice:
 - `src/components/ai-elements/shimmer.tsx`
 - `src/components/ai-elements/tool.tsx`
 - `src/lib/external-link.ts`
+- `src/main.tsx`
 - `src/modules/agents/components/AgentLauncherPanel.tsx`
 - `src/modules/agents/components/AgentNotificationsBridge.tsx`
 - `src/modules/agents/components/NotificationBell.tsx`

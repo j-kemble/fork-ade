@@ -509,7 +509,7 @@ mod platform {
     use tauri::AppHandle;
 
     #[derive(Default)]
-    pub struct OmarchyWatchState;
+    pub struct OmarchyWatchState {}
 
     impl OmarchyWatchState {
         pub fn snapshot(&self) -> OmarchyThemeSnapshot {
@@ -581,6 +581,7 @@ foreground = "#c0caf5"
 accent = "#7aa2f7"
 "##;
 
+    #[cfg(target_os = "linux")]
     const LIGHT_COLORS: &str = r##"
 mode = "light"
 background = "#eff1f5"
