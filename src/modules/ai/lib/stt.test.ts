@@ -103,4 +103,39 @@ describe("aborting a transcription", () => {
       transcribeAudio(new Blob(["x"]), "whispercpp", keys, {}),
     ).resolves.toBe("ok");
   });
+
+  it("ignores an AudioContext that throws while closing", async () => {
+    const closeError = () => {
+      throw new Error("close threw");
+    };
+    close.mockImplementationOnce(closeError);
+    decode = async () => audio(1);
+    send.mockReset();
+    send.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    await expect(
+      transcribeAudio(new Blob(["x"]), "whispercpp", keys, {}),
+    ).resolves.toBe("ok");
+    const form = send.mock.calls[0][1].body as FormData;
+    const wav = form.get("file") as File;
+    expect([wav.name, wav.type]).toEqual(["audio.wav", "audio/wav"]);
+    expect(wav.size).toBe(46);
+    expect(close).toHaveBeenCalledOnce();
+
+    send.mockClear();
+    close.mockClear();
+    close.mockImplementationOnce(closeError);
+    decode = () => new Promise(() => {});
+    const abort = new AbortController();
+    const pending = transcribeAudio(
+      new Blob(["x"]),
+      "whispercpp",
+      keys,
+      {},
+      abort.signal,
+    );
+    setTimeout(() => abort.abort());
+    await expect(pending).rejects.toHaveProperty("name", "AbortError");
+    expect(close).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
 });

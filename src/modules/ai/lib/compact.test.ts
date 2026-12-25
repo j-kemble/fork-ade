@@ -121,6 +121,67 @@ describe("denied approvals that do not name their call", () => {
     ];
     expect(pending(interleaved, "r2")).toEqual(["a"]);
   });
+
+  const response = (
+    approvalId: string,
+    approved: boolean,
+    toolCallId?: string,
+  ) => ({
+    role: "tool",
+    content: [
+      { type: "tool-approval-response", approvalId, approved, toolCallId },
+    ],
+  });
+  const ids = (messages: object[]) => [
+    ...pendingFileMutations(messages as ModelMessage[]).keys(),
+  ];
+
+  it.each([
+    ["successful write", "write_file", { ok: true, path: "/repo/stale" }],
+    ["failed write", "write_file", { error: "conflict" }],
+    ["shell command", "bash_run", { exit_code: 0 }],
+  ])("skips a settled %s that never had a request", (_label, tool, value) => {
+    const result = {
+      type: "tool-result",
+      toolCallId: "stale",
+      output: { type: "json", value },
+    };
+    expect(
+      ids([
+        { role: "assistant", content: [call("stale", tool)] },
+        { role: "tool", content: [result] },
+        { role: "assistant", content: [call("later", "write_file")] },
+        { role: "assistant", content: [request("r")] },
+        response("r", false),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not offer an answered call to a later request", () => {
+    expect(
+      ids([
+        { role: "assistant", content: [call("first", "edit")] },
+        response("unknown", true, "first"),
+        { role: "assistant", content: [call("later", "edit"), request("r")] },
+        response("r", false),
+      ]),
+    ).toEqual(["first"]);
+  });
+
+  it("protects the read behind an approved write until its result", () => {
+    const history = [
+      readCall("read", "/repo/a"),
+      readResult("read", BIG, "/repo/a"),
+      ...Array.from({ length: 25 }, () => ({ role: "user", content: "next" })),
+      { role: "assistant", content: [call("a", "write_file"), request("r")] },
+      response("r", true),
+    ] as ModelMessage[];
+    expect(ids(history)).toEqual(["a"]);
+    const compact = (messages: ModelMessage[]) =>
+      isElided(compactModelMessagesDetailed(messages, 700, BIG).messages[1]);
+    expect(compact(history)).toBe(false);
+    expect(compact([...history, writeResult("a", "/repo/a")])).toBe(true);
+  });
 });
 
 describe("message sizes", () => {

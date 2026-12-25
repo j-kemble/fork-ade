@@ -130,7 +130,9 @@ async function toWav(blob: Blob, signal: AbortSignal): Promise<Blob> {
 
     return new Blob([buffer], { type: "audio/wav" });
   } finally {
-    void Promise.resolve(ctx.close()).catch(() => {});
+    void Promise.resolve()
+      .then(() => ctx.close())
+      .catch(() => {});
   }
 }
 

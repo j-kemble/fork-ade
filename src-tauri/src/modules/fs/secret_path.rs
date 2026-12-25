@@ -50,6 +50,9 @@ const PROFILE_DIRS: &[&str] = &[
     "mozilla/firefox/profiles",
 ];
 
+const MACHINE_ROOTS: &[&str] = &["windows", "programdata"];
+const APP_DATA: &[&str] = &["appdata", "application data"];
+
 // Parents of per-user directories. Roaming profiles are often redirected to
 // another drive or share, such as `D:\Profiles\me`.
 const PROFILE_ROOTS: &[&str] = &[
@@ -84,6 +87,8 @@ const SECRET_SUFFIXES: &[&str] = &[
     ".gpg",
     ".keystore",
     ".jks",
+    ".ppk",
+    ".kdbx",
     ".tfvars",
     ".tfstate",
 ];
@@ -142,32 +147,51 @@ pub(crate) fn secret_path(path: &Path) -> bool {
     // Bytes that are not UTF-8 turn into U+FFFD, which ends a name like any
     // other character that is not a letter.
     let mut path = fold_case(&super::to_canon(path));
-    // On Unix a backslash belongs to the name, unless this is a Windows path.
-    if path.starts_with(r"\\") || path.get(1..3) == Some(r":\") {
+    if uses_backslashes(&path) {
         path = path.replace('\\', "/");
     }
     let path = strip_prefixes(&path);
-    let literal = segments(&path, false);
-    let mut roots = vec![segments(&path, true)];
-    let mut profiles = roots.clone();
     // `//a/b/c` names a network share on Windows but `/a/b/c` on Unix, so both
     // readings are checked.
-    if let Some((share, inner)) = split_share(&path) {
-        roots.push(segments(inner, true));
-        profiles.extend([segments(share, true), segments(inner, true)]);
-    }
-
-    has_secret_segment(&literal)
-        || roots.iter().any(|segments| {
-            has_secret_segment(segments)
-                || SYSTEM_DIRS
-                    .iter()
-                    .any(|dir| matches_at(segments, 0, dir, false))
-                || PROTECTED_DIRS.iter().any(|dir| {
-                    (0..segments.len()).any(|start| matches_at(segments, start, dir, true))
+    let share = split_share(&path);
+    // Both readings are the same without such names.
+    let windows_names =
+        path.contains(':') || path.split('/').any(|segment| segment.ends_with(['.', ' ']));
+    [false, true]
+        .into_iter()
+        .take(1 + usize::from(windows_names))
+        .any(|windows| {
+            let mut roots = segments(&path, windows);
+            if let Some((_, inner)) = share {
+                roots.extend(segments(inner, windows));
+            }
+            roots.iter().any(|segments| in_secret_root(segments))
+                || share.is_some_and(|(share, _)| {
+                    segments(share, windows)
+                        .iter()
+                        .any(|path| in_profile_dir(path))
                 })
         })
-        || profiles.iter().any(|segments| in_profile_dir(segments))
+}
+
+fn in_secret_root(segments: &[&str]) -> bool {
+    has_secret_segment(segments)
+        || SYSTEM_DIRS
+            .iter()
+            .any(|dir| matches_at(segments, 0, dir, false))
+        || PROTECTED_DIRS
+            .iter()
+            .any(|dir| (0..segments.len()).any(|start| matches_at(segments, start, dir, true)))
+        || in_profile_dir(segments)
+}
+
+/// On Unix a backslash belongs to the name, unless the path is spelled like a
+/// Windows one.
+fn uses_backslashes(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+        || [r"\\", r".\", r"..\"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
 }
 
 // Case-insensitive filesystems also fold letters such as the long s, which
@@ -204,29 +228,62 @@ fn split_share(path: &str) -> Option<(&str, &str)> {
     (!server.is_empty() && end > 0).then(|| (share, &share[end..]))
 }
 
-fn segments(path: &str, windows_names: bool) -> Vec<&str> {
+/// Whether a segment leads to the parent directory. Windows ignores stream
+/// names, and dots and spaces after `.. `. `...` is no parent anywhere.
+pub(super) fn is_parent(segment: &str, windows_names: bool) -> bool {
+    if !windows_names {
+        return segment == "..";
+    }
+    let name = segment.split(':').next().unwrap_or_default();
+    name.strip_prefix("..").is_some_and(|rest| {
+        rest.is_empty()
+            || (rest.starts_with(' ') && rest.bytes().all(|byte| matches!(byte, b' ' | b'.')))
+    })
+}
+
+/// WSL mounts drives as `/mnt/c`.
+fn is_drive_mount(segments: &[&str]) -> bool {
+    matches!(segments, ["mnt", drive, ..] if matches!(drive.as_bytes(), [b'a'..=b'z']))
+}
+
+/// The segments of a path from the root, and those below a WSL drive mount. A
+/// `..` cannot climb out of a drive on Windows, but it can on Linux.
+fn segments(path: &str, windows_names: bool) -> Vec<Vec<&str>> {
     let mut parts = Vec::new();
+    let mut drive: Option<Vec<&str>> = None;
     for raw in path.split('/') {
-        // Windows ignores stream names, trailing dots and trailing spaces.
-        let segment = if windows_names {
-            raw.split(':').next().unwrap_or_default().trim_end()
-        } else {
-            raw
-        };
-        if segment == ".." {
+        if is_parent(raw, windows_names) {
             parts.pop();
+            if let Some(drive) = &mut drive {
+                drive.pop();
+            }
             continue;
         }
         let name = if windows_names {
-            segment.trim_end_matches(['.', ' '])
+            // Windows drops the stream name, trailing dots and trailing spaces.
+            let name = raw.split(':').next().unwrap_or_default();
+            name.trim_end_matches(['.', ' '])
+        } else if raw == "." {
+            ""
         } else {
-            segment
+            raw
         };
-        if !name.is_empty() && name != "." {
-            parts.push(name);
+        if name.is_empty() {
+            continue;
+        }
+        parts.push(name);
+        if let Some(drive) = &mut drive {
+            drive.push(name);
+        } else if parts.len() == 2 && is_drive_mount(&parts) {
+            drive = Some(Vec::new());
         }
     }
-    parts
+    // Having climbed out of the mount, the path can end up in another one.
+    let other = drive
+        .as_ref()
+        .filter(|drive| is_drive_mount(&parts) && parts.len() - 2 != drive.len())
+        .map(|_| parts[2..].to_vec());
+    [Some(parts), drive, other].into_iter().flatten().collect()
 }
 
 fn starts_with_letter(text: &str) -> bool {
@@ -252,30 +309,34 @@ fn matches_at(segments: &[&str], start: usize, dir: &str, copies: bool) -> bool 
     })
 }
 
+/// Whether a segment is one of the names or a backup such as `Windows.old`.
+/// `Windows11` is another name, so a separator has to follow.
+fn is_anchor(segment: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| {
+        segment.strip_prefix(name).is_some_and(|suffix| {
+            !suffix.starts_with(|c: char| c.is_ascii_digit()) && only_words(suffix, &[BACKUP_WORDS])
+        })
+    })
+}
+
 fn in_profile_dir(path: &[&str]) -> bool {
     let at = |start: usize| {
         PROFILE_DIRS
             .iter()
             .any(|dir| matches_at(path, start, dir, true))
     };
-    // WSL mounts drives as `/mnt/c`.
-    let offset = match path {
-        ["mnt", drive, ..] if drive.len() == 1 => 2,
-        _ => 0,
-    };
-    let root = path.get(offset).copied().unwrap_or_default();
-    if matches!(root, "windows" | "programdata") && (offset + 1..path.len()).any(at) {
+    let root = path.first().copied().unwrap_or_default();
+    if is_anchor(root, MACHINE_ROOTS) && (1..path.len()).any(at) {
         return true;
     }
-    if PROFILE_ROOTS.contains(&root)
-        && (at(offset + 2)
-            || matches!(path.get(offset + 2), Some(&("roaming" | "local"))) && at(offset + 3))
+    if is_anchor(root, PROFILE_ROOTS)
+        && (at(2) || matches!(path.get(2), Some(&("roaming" | "local"))) && at(3))
     {
         return true;
     }
-    path.iter().enumerate().any(|(index, segment)| {
-        matches!(*segment, "appdata" | "application data") && (index + 1..=index + 3).any(at)
-    })
+    path.iter()
+        .enumerate()
+        .any(|(index, segment)| is_anchor(segment, APP_DATA) && (index + 1..=index + 3).any(at))
 }
 
 /// Whether any segment names a secret, as in `.env/settings`.

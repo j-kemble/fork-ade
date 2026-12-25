@@ -16,11 +16,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::cancel::EarlyCancels;
+use crate::modules::fs::file::canonical_display;
 use crate::modules::proc::group::ProcessGroup;
 
 #[cfg(windows)]
 use crate::modules::workspace::validate_wsl_distro_name;
-use crate::modules::workspace::{authorize_spawn_cwd, WorkspaceEnv, WorkspaceRegistry};
+use crate::modules::workspace::{
+    authorize_spawn_cwd, resolve_path, WorkspaceEnv, WorkspaceRegistry,
+};
 
 use background::{BackgroundLogResponse, BackgroundProc, BackgroundProcInfo};
 use session::{SessionRunOutput, ShellSession};
@@ -56,7 +59,7 @@ pub async fn shell_run_command(
     tauri::async_runtime::spawn_blocking(move || {
         let registry = app.state::<WorkspaceRegistry>();
         let cwd = authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?
-            .map(|path| crate::modules::fs::file::canonical_display(&path, &workspace))
+            .map(|path| canonical_display(&path, &workspace))
             .transpose()?;
         run_blocking(
             command,
@@ -305,15 +308,19 @@ pub fn shell_session_open(
     workspace: Option<WorkspaceEnv>,
 ) -> Result<u32, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
-    authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?;
-    let initial = match cwd.as_deref().filter(|s| !s.is_empty()) {
-        Some(c) => c.to_string(),
+    // Each run compares this path with where it resolves by then.
+    let initial = match authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)? {
+        Some(canonical) => canonical_display(&canonical, &workspace)?,
         None => {
-            if let WorkspaceEnv::Wsl { distro } = &workspace {
+            let home = if let WorkspaceEnv::Wsl { distro } = &workspace {
                 crate::modules::workspace::wsl_home(distro.clone())?
             } else {
                 crate::modules::fs::to_canon(dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")))
-            }
+            };
+            std::fs::canonicalize(resolve_path(&home, &workspace))
+                .ok()
+                .and_then(|canonical| canonical_display(&canonical, &workspace).ok())
+                .unwrap_or(home)
         }
     };
     let session = Arc::new(ShellSession::new(initial, workspace));
@@ -392,7 +399,7 @@ pub async fn shell_bg_spawn(
         let registry = app.state::<WorkspaceRegistry>();
         let workspace = WorkspaceEnv::from_option(workspace);
         let canonical = authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?
-            .map(|path| crate::modules::fs::file::canonical_display(&path, &workspace))
+            .map(|path| canonical_display(&path, &workspace))
             .transpose()?;
         if pinned_cwd.unwrap_or(false) && canonical != cwd {
             return Err("conflict: reviewed cwd now resolves elsewhere".into());

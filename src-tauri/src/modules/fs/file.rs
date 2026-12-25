@@ -1,5 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use std::{
@@ -11,7 +11,7 @@ use serde::Serialize;
 use tauri::Emitter;
 use tempfile::NamedTempFile;
 
-use super::secret_path::secret_path;
+use super::secret_path::{is_parent, secret_path};
 use crate::modules::workspace::{resolve_path, WorkspaceEnv};
 
 const MAX_READ_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
@@ -231,51 +231,54 @@ struct FileWrittenEvent {
 
 static WRITES: Mutex<()> = Mutex::new(());
 
-/// Writes `content` next to the target. A new file gets the permissions the
-/// umask allows, applied by the kernel when it is created. The replacement of
-/// an existing file stays private until that file's permissions are copied.
-fn stage(parent: &Path, content: &[u8], new_file: bool) -> std::io::Result<NamedTempFile> {
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    if new_file {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o666));
-    }
-    #[cfg(not(unix))]
-    let _ = new_file;
-    let mut tmp = builder.tempfile_in(parent)?;
+/// Writes `content` to a file that stays private until it replaces the target.
+fn stage(parent: &Path, content: &[u8]) -> std::io::Result<NamedTempFile> {
+    let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(content)?;
+    tmp.as_file().sync_all()?;
     Ok(tmp)
 }
 
-fn ensure_writable_non_secret(target: &Path) -> std::io::Result<()> {
+/// The permissions the umask and the directory allow for a new file, which
+/// only the kernel knows without changing the umask of the whole process.
+#[cfg(unix)]
+fn new_file_permissions(parent: &Path) -> std::io::Result<fs::Permissions> {
+    use std::os::unix::fs::PermissionsExt;
+    let probe = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o666))
+        .tempfile_in(parent)?;
+    Ok(probe.as_file().metadata()?.permissions())
+}
+
+/// A canonical path. On Windows without the verbatim prefix, which would give
+/// `..`, trailing dots and trailing spaces another meaning in names added to it.
+fn canonical_base(path: &Path) -> std::io::Result<PathBuf> {
+    let canonical = fs::canonicalize(path)?;
+    #[cfg(windows)]
+    let canonical = PathBuf::from(super::to_canon(&canonical));
+    Ok(canonical)
+}
+
+/// Resolves the deepest part of a path that exists and appends the rest.
+fn resolve_through_ancestor(path: &Path) -> std::io::Result<PathBuf> {
     use std::io::{Error, ErrorKind};
-    if secret_path(target) {
-        return Err(Error::new(ErrorKind::PermissionDenied, SECRET_REFUSED));
-    }
-    let mut ancestor = target;
-    let mut suffix = Vec::new();
-    while !ancestor.as_os_str().is_empty() {
-        match fs::canonicalize(ancestor) {
+    let parts: Vec<_> = path.components().collect();
+    for end in (0..=parts.len()).rev() {
+        // `C:` alone is the current directory of that drive, not its root.
+        if matches!(parts[..end], [Component::Prefix(_)]) {
+            break;
+        }
+        let existing: PathBuf = if end == 0 {
+            Component::CurDir.as_os_str().into()
+        } else {
+            parts[..end].iter().collect()
+        };
+        match canonical_base(&existing) {
             Ok(mut resolved) => {
-                for segment in suffix.into_iter().rev() {
-                    resolved.push(segment);
-                }
-                if secret_path(&resolved) {
-                    return Err(Error::new(ErrorKind::PermissionDenied, SECRET_REFUSED));
-                }
-                return Ok(());
+                resolved.extend(&parts[end..]);
+                return Ok(resolved);
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                if let Some(name) = ancestor.file_name() {
-                    suffix.push(name.to_os_string());
-                }
-                match ancestor.parent() {
-                    Some(parent) if parent != ancestor => ancestor = parent,
-                    _ => break,
-                }
-            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
     }
@@ -285,6 +288,67 @@ fn ensure_writable_non_secret(target: &Path) -> std::io::Result<()> {
     ))
 }
 
+/// Drops parent segments without climbing above the root, a drive or a share.
+fn drop_parents(path: &Path, windows_names: bool) -> PathBuf {
+    let parts: Vec<_> = path.components().collect();
+    let drive_mount = windows_names
+        && matches!(
+            parts[..],
+            [Component::RootDir, Component::Normal(mnt), Component::Normal(drive), ..]
+                if mnt == "mnt"
+                    && matches!(drive.as_encoded_bytes(), [letter] if letter.is_ascii_alphabetic())
+        );
+    let mut kept: Vec<Component> = Vec::new();
+    let mut floor = if drive_mount { 3 } else { 0 };
+    for part in parts {
+        let parent = match part {
+            Component::Prefix(_) | Component::RootDir => {
+                floor = floor.max(kept.len() + 1);
+                false
+            }
+            Component::CurDir => continue,
+            Component::ParentDir => true,
+            Component::Normal(name) => is_parent(&name.to_string_lossy(), windows_names),
+        };
+        if !parent {
+            kept.push(part);
+        } else if kept.len() > floor {
+            kept.pop();
+        }
+    }
+    kept.iter().collect()
+}
+
+/// Resolves until no parent segment is left, because dropping one can put a
+/// link back on the path. `security.ts` does the same in `settlePath`.
+fn settle_path(start: &Path, windows_names: bool) -> std::io::Result<PathBuf> {
+    let mut path = start.to_path_buf();
+    for _ in 0..4 {
+        let next = drop_parents(&path, windows_names);
+        if next == path {
+            return Ok(path);
+        }
+        path = resolve_through_ancestor(&next)?;
+    }
+    Err(std::io::Error::other("parent segments remain"))
+}
+
+fn ensure_writable_non_secret(target: &Path) -> std::io::Result<()> {
+    let refuse_secret = |path: &Path| {
+        if secret_path(path) {
+            let kind = std::io::ErrorKind::PermissionDenied;
+            return Err(std::io::Error::new(kind, SECRET_REFUSED));
+        }
+        Ok(())
+    };
+    refuse_secret(target)?;
+    let start = resolve_through_ancestor(target)?;
+    for windows_names in [false, true] {
+        refuse_secret(&settle_path(&start, windows_names)?)?;
+    }
+    Ok(())
+}
+
 fn write_atomic(
     target: &Path,
     content: &[u8],
@@ -292,54 +356,83 @@ fn write_atomic(
     expected_not_exists: bool,
     exclude_secrets: bool,
 ) -> std::io::Result<u64> {
+    write_atomic_with(
+        target,
+        content,
+        expected_mtime,
+        expected_not_exists,
+        exclude_secrets,
+        || {},
+    )
+}
+
+/// Runs `on_staged` between writing the content and putting it in place.
+fn write_atomic_with(
+    target: &Path,
+    content: &[u8],
+    expected_mtime: Option<u64>,
+    expected_not_exists: bool,
+    exclude_secrets: bool,
+    on_staged: impl FnOnce(),
+) -> std::io::Result<u64> {
     use std::io::{Error, ErrorKind};
 
-    let parent = target
-        .parent()
-        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "path has no parent"))?;
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(Error::new(ErrorKind::InvalidInput, "path has no parent"));
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    if exclude_secrets {
+        ensure_writable_non_secret(target)?;
+    }
+    let directory = canonical_base(parent)?;
+    let tmp = stage(&directory, content)?;
+    on_staged();
+
+    // Writing can be slow, so only the checks and the rename are serialized.
     let _guard = WRITES
         .lock()
         .map_err(|_| Error::other("file write lock poisoned"))?;
     if exclude_secrets {
         ensure_writable_non_secret(target)?;
     }
-    let original = match fs::symlink_metadata(target) {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+    if canonical_base(parent)? != directory {
+        return Err(Error::other(
+            "conflict: directory changed while the file was written",
+        ));
+    }
+    let target = directory.join(name);
+    let existing = |result: std::io::Result<fs::Metadata>| match result {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     };
-    let existing_perms = match fs::metadata(target) {
-        Ok(metadata) if metadata.is_file() => Some(metadata.permissions()),
-        Ok(_) => None,
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let is_new = existing_perms.is_none() && original.is_none();
-    let tmp = stage(parent, content, is_new)?;
-    tmp.as_file().sync_all()?;
-    if expected_not_exists && original.is_some() {
+    // A dangling link is an entry without a file behind it.
+    let has_entry = existing(fs::symlink_metadata(&target))?.is_some();
+    let current = existing(fs::metadata(&target))?.filter(fs::Metadata::is_file);
+    if expected_not_exists && has_entry {
         return Err(Error::new(
             ErrorKind::AlreadyExists,
             "conflict: file already exists",
         ));
     }
-    if let Some(expected) = expected_mtime {
-        // Reads report the mtime behind a symlink, so compare the same one.
-        let current = fs::metadata(target).ok();
-        if !current
-            .is_some_and(|metadata| metadata.is_file() && mtime_millis(&metadata) == expected)
-        {
-            return Err(Error::other("conflict: file changed since it was reviewed"));
-        }
+    // Reads report the mtime behind a symlink, so compare the same one.
+    if expected_mtime.is_some() && expected_mtime != current.as_ref().map(mtime_millis) {
+        return Err(Error::other("conflict: file changed since it was reviewed"));
     }
-    if exclude_secrets {
-        ensure_writable_non_secret(target)?;
+    #[cfg(unix)]
+    if !has_entry {
+        tmp.as_file()
+            .set_permissions(new_file_permissions(&directory)?)?;
     }
-    if let Some(perms) = existing_perms {
-        tmp.as_file().set_permissions(perms)?;
+    if let Some(metadata) = current {
+        tmp.as_file().set_permissions(metadata.permissions())?;
     }
     let file = if expected_not_exists {
-        tmp.persist_noclobber(target).map_err(|error| {
+        tmp.persist_noclobber(&target).map_err(|error| {
             if error.error.kind() == ErrorKind::AlreadyExists {
                 Error::new(ErrorKind::AlreadyExists, "conflict: file already exists")
             } else {
@@ -347,7 +440,7 @@ fn write_atomic(
             }
         })?
     } else {
-        tmp.persist(target).map_err(|e| e.error)?
+        tmp.persist(&target).map_err(|e| e.error)?
     };
     Ok(mtime_millis(&file.metadata()?))
 }
@@ -476,7 +569,24 @@ mod tests {
             wsl_canonical_path("C:/Users/me", "Ubuntu").unwrap(),
             "/mnt/c/Users/me"
         );
+        assert_eq!(
+            wsl_canonical_path("//wsl$/ubuntu/home/me", "Ubuntu").unwrap(),
+            "/home/me"
+        );
+        assert_eq!(wsl_canonical_path("C:/", "Ubuntu").unwrap(), "/mnt/c/");
         assert!(wsl_canonical_path("//wsl$/Other/etc/passwd", "Ubuntu").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wsl_guest_paths_survive_a_round_trip_through_the_host() {
+        let workspace = WorkspaceEnv::Wsl {
+            distro: "Ubuntu".into(),
+        };
+        for guest in ["/home/me/repo", "/mnt/c/Users/me", "/mnt/d/"] {
+            let host = resolve_path(guest, &workspace);
+            assert_eq!(canonical_display(&host, &workspace).unwrap(), guest);
+        }
     }
 
     #[cfg(unix)]
@@ -561,12 +671,221 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn replacements_stay_private_while_staged() {
+    fn content_stays_private_while_staged() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let staged = stage(dir.path(), b"text", false).unwrap();
-        let mode = staged.as_file().metadata().unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let target = dir.path().join("new.txt");
+        write_atomic_with(&target, b"text", None, true, false, || {
+            let staged = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+            assert_eq!(fs::read(staged.path()).unwrap(), b"text");
+            assert_eq!(mode(&staged.path()), 0o600);
+        })
+        .unwrap();
+        let plain = dir.path().join("plain.txt");
+        fs::write(&plain, "").unwrap();
+        assert_eq!(mode(&target), mode(&plain));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_and_versions_are_read_after_staging() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.txt");
+        fs::write(&target, "old").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic_with(&target, b"new", None, false, false, || {
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o751)).unwrap();
+        })
+        .unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o751);
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+    }
+
+    #[test]
+    fn changes_made_while_staging_are_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.txt");
+        let version = write_atomic(&target, b"old", None, true, false).unwrap();
+        let error = write_atomic_with(&target, b"new", Some(version), false, false, || {
+            let file = fs::File::options().write(true).open(&target).unwrap();
+            file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+                .unwrap();
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+
+        fs::remove_file(&target).unwrap();
+        let error = write_atomic_with(&target, b"new", None, true, false, || {
+            fs::write(&target, "other").unwrap();
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"other");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn concurrent_exclusive_creates_leave_one_winner() {
+        const WRITERS: usize = 6;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.txt");
+        let barrier = std::sync::Barrier::new(WRITERS);
+        let content = |writer: usize| vec![b'a' + writer as u8; 64 * 1024];
+        let winners: Vec<_> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..WRITERS)
+                .map(|writer| {
+                    let (target, barrier) = (&target, &barrier);
+                    scope.spawn(move || {
+                        write_atomic_with(target, &content(writer), None, true, false, || {
+                            barrier.wait();
+                        })
+                    })
+                })
+                .collect();
+            writers
+                .into_iter()
+                .enumerate()
+                .filter_map(|(writer, handle)| handle.join().unwrap().ok().map(|_| writer))
+                .collect()
+        });
+        assert_eq!(winners.len(), 1);
+        assert_eq!(fs::read(&target).unwrap(), content(winners[0]));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_counts_as_an_existing_entry() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        symlink(dir.path().join("gone"), &link).unwrap();
+        let error = write_atomic(&link, b"text", None, true, false).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        write_atomic(&link, b"text", None, false, false).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_file());
+        assert!(!dir.path().join("gone").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_retargeted_while_staging_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["first", "second", ".ssh"] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let link = dir.path().join("link");
+        for (destination, guarded, expected) in [
+            (".ssh", true, SECRET_REFUSED),
+            ("second", true, "conflict"),
+            ("second", false, "conflict"),
+        ] {
+            let _ = fs::remove_file(&link);
+            symlink(dir.path().join("first"), &link).unwrap();
+            let target = link.join("note.txt");
+            let error = write_atomic_with(&target, b"text", None, false, guarded, || {
+                fs::remove_file(&link).unwrap();
+                symlink(dir.path().join(destination), &link).unwrap();
+            })
+            .unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+            for name in ["first", "second", ".ssh"] {
+                let left = fs::read_dir(dir.path().join(name)).unwrap().count();
+                assert_eq!(left, 0, "{name}");
+            }
+        }
+    }
+
+    // The cwd belongs to the whole process, so the test runs itself again in
+    // the directory it needs.
+    #[test]
+    fn bare_names_are_written_to_the_current_directory() {
+        const CHILD: &str = "FORK_ADE_TEST_BARE_WRITE";
+        if let Ok(expected) = std::env::var(CHILD) {
+            let result = write_atomic(Path::new("notes.txt"), b"text", None, true, true);
+            match expected.as_str() {
+                "written" => assert!(result.is_ok(), "{result:?}"),
+                _ => assert_eq!(result.unwrap_err().to_string(), SECRET_REFUSED),
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join(".ssh");
+        fs::create_dir(&secrets).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let test = format!("{module}::bare_names_are_written_to_the_current_directory");
+        for (cwd, expected) in [(dir.path(), "written"), (&secrets, "refused")] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test, "--nocapture"])
+                .env(CHILD, expected)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{stdout}");
+            assert!(stdout.contains("1 passed"), "{stdout}");
+            let written = fs::read(cwd.join("notes.txt")).ok();
+            assert_eq!(written.is_some(), expected == "written");
+            assert!(written.is_none_or(|text| text == b"text"));
+        }
+    }
+
+    #[test]
+    fn parent_segments_are_dropped_like_in_the_frontend_guard() {
+        for (path, literal, windows) in [
+            ("/a/../b", "/b", "/b"),
+            ("/a/.. /b", "/a/.. /b", "/b"),
+            ("/a/.. ./b", "/a/.. ./b", "/b"),
+            ("/a/.. .x/b", "/a/.. .x/b", "/a/.. .x/b"),
+            ("/a/.../b", "/a/.../b", "/a/.../b"),
+            ("/../../b", "/b", "/b"),
+            ("/mnt/c/a/../../../x", "/x", "/mnt/c/x"),
+            ("/mnt/cc/../../x", "/x", "/x"),
+        ] {
+            let drop = |windows_names| drop_parents(Path::new(path), windows_names);
+            assert_eq!(drop(false), Path::new(literal), "{path}");
+            assert_eq!(drop(true), Path::new(windows), "{path}");
+        }
+        #[cfg(windows)]
+        for (path, expected) in [
+            (r"C:\a\..\..\b", "C:/b"),
+            ("C:/a/.. /.. ./b", "C:/b"),
+            ("//server/share/../../b", "//server/share/b"),
+        ] {
+            assert_eq!(drop_parents(Path::new(path), true), Path::new(expected));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarded_writes_follow_links_around_parent_segments() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".ssh/deep")).unwrap();
+        fs::create_dir_all(root.join("data/deep")).unwrap();
+        symlink(root.join(".ssh"), root.join("keys")).unwrap();
+        symlink(root.join(".ssh/deep"), root.join("deep-keys")).unwrap();
+        symlink(root.join("data/deep"), root.join("deep")).unwrap();
+        let check = |path: String| ensure_writable_non_secret(&root.join(path));
+        for parent in ["..", ".. ", ".. .", "..:stream"] {
+            assert!(check(format!("gone/{parent}/keys/new")).is_err());
+            assert!(check(format!("deep-keys/gone/{parent}/{parent}/new")).is_err());
+            assert!(check(format!("deep/gone/{parent}/new")).is_ok());
+            assert!(check(format!("gone/{parent}/new")).is_ok());
+        }
+        for name in ["...", "a ", "a:b", r"a\b"] {
+            assert!(check(format!("gone/{name}/new")).is_ok(), "{name}");
+        }
+        let loops = root.join("loop");
+        symlink(&loops, &loops).unwrap();
+        assert!(check("loop/new".into()).is_err());
     }
 
     #[cfg(unix)]

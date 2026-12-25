@@ -210,6 +210,9 @@ fn read_dir_sync(
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
+            if name.starts_with('.') && !show_hidden {
+                return None;
+            }
             let (meta, was_symlink) = if exclude_secrets {
                 non_secret_metadata(&entry.path())?
             } else {
@@ -230,10 +233,6 @@ fn read_dir_sync(
             } else {
                 EntryKind::File
             };
-
-            if name.starts_with('.') && !show_hidden {
-                return None;
-            }
 
             let size = meta.len();
             let mtime = meta
@@ -369,6 +368,49 @@ mod tests {
         assert_eq!(listed[0].0, "broken");
         assert!(listed[0].1);
         assert_eq!(listed[1..], [("plain".to_string(), false, 5)]);
+    }
+
+    #[test]
+    fn hidden_entries_are_listed_only_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for name in ["notes.txt", ".plain", ".env"] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.join("notes.txt"), root.join(".link")).unwrap();
+            symlink("gone.txt", root.join(".broken")).unwrap();
+        }
+        let names = |show_hidden, exclude_secrets| {
+            let mut names: Vec<_> = read_dir_sync(&root, show_hidden, false, exclude_secrets)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect();
+            names.sort();
+            names
+        };
+        for exclude_secrets in [false, true] {
+            assert_eq!(names(false, exclude_secrets), ["notes.txt"]);
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                names(true, false),
+                [".broken", ".env", ".link", ".plain", "notes.txt"]
+            );
+            assert_eq!(
+                names(true, true),
+                [".broken", ".link", ".plain", "notes.txt"]
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(names(true, false), [".env", ".plain", "notes.txt"]);
+            assert_eq!(names(true, true), [".plain", "notes.txt"]);
+        }
     }
 
     fn sorted(mut v: Vec<&str>) -> Vec<&str> {

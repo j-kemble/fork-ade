@@ -139,6 +139,32 @@ describe("redactSensitive", () => {
     "password: |",
     "secretary=Jane",
     "secretKeyRef: db",
+    "pass: 12 failed: 0, skipped: 3",
+    "tokens: 42",
+    "access_tokens=12",
+    "run access_tokens=12 fake tail",
+    "PREV_PAGE_TOKEN=abc",
+    "response.next_token=abc config.max_tokens=5",
+    '{"page.next_token":"abc","nextContinuationToken":"def"}',
+    "PUBLIC_SIGNING_KEY=abc",
+    "VERIFICATION_SIGNING_KEY=abc",
+    "SIGNING_KEY_ID=abc ENCRYPTION_KEY_PATH=/x MASTER_KEY_REF=db",
+    '{"publicSigningKey":"abc","signingKeyId":"b","masterKeyRef":"c"}',
+    "master_keyboard=qwerty",
+    "https://api.key:443/x",
+    "connect api.key:443",
+    "app.secret.path=/etc/app",
+    "PWD=/Users/dev/project",
+    "SESSION=main",
+    "cookie: chocolate chip",
+    "COOKIE=true",
+    "SESSION_ID=42",
+    "session_id=abc",
+    "PHP_SESSION_ID=abc",
+    '{"session_id":42,"sessionId":true}',
+    '{"passwordless":"yes","password1x":"b"}',
+    '{"TOKEN_FOO":"abc","token_backup_plan":"def"}',
+    '{"my_session_id":"abc"}',
   ])("keeps the harmless values in %j", (text) => {
     expect(redactSensitive(text)).toBe(text);
   });
@@ -151,6 +177,26 @@ describe("redactSensitive", () => {
     ["x-_API_KEY=abc", "x-_API_KEY=<REDACTED>"],
     ["GH_TOKEN_VALUE=abc", "GH_TOKEN_VALUE=<REDACTED>"],
     ["TOKEN_FOO=abc", "TOKEN_FOO=<REDACTED>"],
+    ["pass=1234 fake tail", "pass=<REDACTED>"],
+    ["pass: 1234 fake tail", "pass=<REDACTED>"],
+    ["pass: 5 fail: 2 hunter2", "pass=<REDACTED>"],
+    ["pass=5 fail: 2", "pass=<REDACTED>"],
+    ["access_tokens=12 fake tail", "access_tokens=<REDACTED>"],
+    ["ACCESS_NEXT_TOKEN=abc", "ACCESS_NEXT_TOKEN=<REDACTED>"],
+    ["REFRESH_NEXT_TOKEN=abc", "REFRESH_NEXT_TOKEN=<REDACTED>"],
+    ["refresh_next_token=abc", "refresh_next_token=<REDACTED>"],
+    ["auth.next_token=abc", "auth.next_token=<REDACTED>"],
+    ["ENCRYPTION_KEY=abc", "ENCRYPTION_KEY=<REDACTED>"],
+    ["JWT_SIGNING_KEY=abc", "JWT_SIGNING_KEY=<REDACTED>"],
+    ["masterKey: abc", "masterKey=<REDACTED>"],
+    ["app.encryption.key=abc", "app.encryption.key=<REDACTED>"],
+    ["api.key=abc", "api.key=<REDACTED>"],
+    ["api.key: abc", "api.key=<REDACTED>"],
+    ["run stripe.private.key := abc now", "run stripe.private.key=<REDACTED> now"],
+    ["process.env.API_KEY=abc", "process.env.API_KEY=<REDACTED>"],
+    ["db.password:abc", "db.password=<REDACTED>"],
+    ["SESSION_ID=abc", "SESSION_ID=<REDACTED>"],
+    ["export COOKIE='a=b; c=d'", "export COOKIE='<REDACTED>'"],
     ["FOO_TOKEN_BAR=abc", "FOO_TOKEN_BAR=<REDACTED>"],
     ["ACCESS_TOKEN_URL=abc", "ACCESS_TOKEN_URL=<REDACTED>"],
     ["VIDEOS_TOKEN=abc", "VIDEOS_TOKEN=<REDACTED>"],
@@ -285,6 +331,139 @@ describe("redaction runtime", () => {
     const start = performance.now();
     redactSensitive(text);
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe("structured JSON values", () => {
+  const hidden = "<REDACTED>";
+  const redactParsed = (text: string) => JSON.parse(redactSensitive(text));
+
+  it("replaces every leaf and keeps the keys, layout and siblings", () => {
+    const value = {
+      password: "before",
+      note: "public",
+      credentials: { id: 7 },
+      tokens: ["kept"],
+      access_tokens: [["a", 1], { "b, ]": -2.5e3, c: [true, null, {}] }, []],
+      secret: { 'quo"te': 'x"]}', path: "C:\\", deep: { list: ["{"] }, e: "" },
+      count: [1, 2],
+      api_key: "after",
+    };
+    const expected = {
+      ...value,
+      password: hidden,
+      access_tokens: [
+        [hidden, hidden],
+        { "b, ]": hidden, c: [hidden, hidden, {}] },
+        [],
+      ],
+      secret: {
+        'quo"te': hidden,
+        path: hidden,
+        deep: { list: [hidden] },
+        e: hidden,
+      },
+      api_key: hidden,
+    };
+    for (const indent of [undefined, 2, "\t"]) {
+      const text = JSON.stringify(value, null, indent);
+      expect(redactSensitive(text)).toBe(
+        JSON.stringify(expected, null, indent),
+      );
+      // The same document as a string in another one, and once more.
+      let nested = JSON.stringify({ line: text, n: 1 }, null, indent);
+      expect(JSON.parse(redactParsed(nested).line)).toEqual(expected);
+      nested = JSON.stringify([nested, "public"]);
+      const [inner, sibling] = redactParsed(nested);
+      expect(JSON.parse(JSON.parse(inner).line)).toEqual(expected);
+      expect(sibling).toBe("public");
+    }
+  });
+
+  it.each([
+    ['{"token" : [ 1 ,\n "a" ]}', '{"token" : [ "<REDACTED>" ,\n "<REDACTED>" ]}'],
+    ['{"secret": {}, "token": [ ]}', '{"secret": {}, "token": [ ]}'],
+    ["{'token': ['a', None, 5]}", "{'token': ['<REDACTED>', '<REDACTED>', '<REDACTED>']}"],
+    [
+      "['secret' => ['user' => 'a', 'b']]",
+      "['secret' => ['user' => '<REDACTED>', '<REDACTED>']]",
+    ],
+    [
+      '{"secret": {id: 5, url: http://a:b@c/d x, }}',
+      '{"secret": {id: "<REDACTED>", url: "<REDACTED>", }}',
+    ],
+    [
+      String.raw`log "{\"token\":[\"a\\\"]\",7]}" password=abc x`,
+      String.raw`log "{\"token\":[\"<REDACTED>\",\"<REDACTED>\"]}" password=<REDACTED> x`,
+    ],
+    [
+      'DB_PASSWORD="x" {"token":["a"]} run API_KEY=abc now',
+      'DB_PASSWORD="<REDACTED>" {"token":["<REDACTED>"]} run API_KEY=<REDACTED> now',
+    ],
+    [
+      `{"tokens":{"a":1},"auth_tokens":{"sk-${"a".repeat(24)}":1}}`,
+      '{"tokens":{"a":1},"auth_tokens":{"<REDACTED:openai-key>":"<REDACTED>"}}',
+    ],
+  ])("handles %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it("redacts what follows a cut off or malformed structure", () => {
+    const text = '{"n":1,"secret":{"a":["zqzq",{"b":"zqzq"}],"c":"zqzq"}}';
+    const inner = text.indexOf("zqzq");
+    for (let end = inner; end < text.length; end++) {
+      const out = redactSensitive(text.slice(0, end));
+      expect(out).not.toMatch(/[zq]/);
+      expect(out.startsWith('{"n":1,"secret":{"a":[')).toBe(true);
+    }
+    for (const broken of [
+      '{"secret":["a"} s3cr "s3cr"',
+      '{"secret":{"a":[1}, s3cr]} s3cr',
+      '{"secret":["a" s3cr: "s3cr", @@ s3cr',
+      `{"secret":["a", don't s3cr] s3cr`,
+    ])
+      expect(redactSensitive(broken)).not.toContain("s3cr");
+  });
+
+  it("ends a cut off structure with the string around it", () => {
+    const line = '{"secret":["s3cr",{"a":"s3cr';
+    for (const cut of [line, `${line}"}}`, '{"secret":["a",']) {
+      const out = redactParsed(JSON.stringify({ line: cut, token_id: "kept" }));
+      expect(out.line).not.toContain("s3cr");
+      expect(out.token_id).toBe("kept");
+    }
+  });
+
+  it("leaves text that looks like its placeholders alone", () => {
+    const fake = "\ufdd00\ufdd1 \ufdd09\ufdd1";
+    expect(redactSensitive(fake)).toBe(fake);
+    expect(redactSensitive(`${fake} {"token":["a"]}`)).not.toContain('"a"');
+  });
+
+  const size = 160_000;
+  const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length));
+  it.each([
+    ["dense leaves", `{"secret":[${fill("1,")}2]}`],
+    ["string leaves", `{"secret":{${fill('"a":"b",')}"c":1}}`],
+    ["deep nesting", `{"secret":${"[".repeat(size / 2)}${"]".repeat(size / 2)}}`],
+    ["nested secret keys", fill('{"secret":')],
+    ["short containers", fill('{"token":["a"]},')],
+    ["nonnumeric candidates", fill('"token":x,')],
+    ["weak near misses", fill('"pass":12345,')],
+    ["long weak numbers", `"pass":${fill("1.")}`],
+    ["escaped containers", fill(String.raw`{\"token\":[\"a\"]},`)],
+    ["escaped cut off containers", fill(String.raw`"{\"token\":[\"a",`)],
+    ["cut off containers", fill('{"token":["a')],
+    ["mismatched containers", fill('{"token":[}')],
+    ["backslashes", `{"token":["${"\\".repeat(size)}`],
+    ["dotted names", fill("a.token.")],
+    ["dotted assignments", fill("api.key=a ")],
+    ["pagination names", `${fill("next_page_")}x_token=a`],
+    ["test summaries", `pass: 5${fill(" fail: 2")} x`],
+  ])("handles %s in linear time", (_label, text) => {
+    const start = performance.now();
+    redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(400);
   });
 });
 
@@ -469,6 +648,21 @@ describe("credential shapes", () => {
     "dbPass",
     "cookie",
     "session",
+    "ACCESS_NEXT_TOKEN",
+    "REFRESH_NEXT_TOKEN",
+    "refresh_next_token",
+    "encryption_key",
+    "encryptionKey",
+    "jwtSigningKey",
+    "MASTER_KEY",
+    "api.key",
+    "private.key",
+    "password_backup",
+    "apiKeyBak",
+    "password1",
+    "dbPassword2",
+    "session_id",
+    "sessionId",
   ])("redacts JSON credentials named %s", (key) => {
     expect(redactSensitive(JSON.stringify({ [key]: "credential text" }))).toBe(
       JSON.stringify({ [key]: "<REDACTED>" }),

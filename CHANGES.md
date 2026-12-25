@@ -17,6 +17,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Fixed PowerShell output loss in agent shells, process-group reuse races, Linux secret-store overwrites, and lost chat drafts after failed writes or sends.
 - Refined redaction and secret-path precision, preserved metadata on `Response.clone()`, enforced aggregate stream queue caps, bounded Linux secret-store locking, and hardened opened-file checks across reads, writes, grep, and directory listings.
 - Checked AI file reads against the file actually opened, shared one secret-path guard between Rust and TypeScript, locked the Linux secret store across processes, and capped proxy memory, unread stream data, and stalled DNS lookups.
+- Closed edge cases in agent shell cwd recovery, Windows and WSL path spellings, atomic writes, structured-value redaction, denied approvals, composer draft recovery, and inline completion caching.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
@@ -459,6 +460,7 @@ symlinks), so this list is their notice:
 - `src/modules/ai/lib/redact.ts`
 - `src/modules/ai/lib/security.test.ts`
 - `src/modules/ai/lib/security.ts`
+- `src/modules/ai/lib/securityWindows.test.ts`
 - `src/modules/ai/lib/sessions.test.ts`
 - `src/modules/ai/lib/stt.test.ts`
 - `src/modules/ai/lib/stt.ts`

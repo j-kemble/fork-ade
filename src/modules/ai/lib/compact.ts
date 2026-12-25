@@ -118,7 +118,7 @@ function indexFileMutations(messages: readonly ModelMessage[]) {
   const approvals = new Map<string, string>();
   // Keep unclaimed calls across messages so a call and its approval request
   // split across adjacent assistant messages still pair up in order.
-  const unclaimed: string[] = [];
+  const unclaimed = new Set<string>();
 
   for (const [index, message] of messages.entries()) {
     if (!Array.isArray(message.content)) continue;
@@ -129,22 +129,25 @@ function indexFileMutations(messages: readonly ModelMessage[]) {
         callId &&
         NEEDS_APPROVAL.has(part.toolName ?? "")
       )
-        unclaimed.push(callId);
+        unclaimed.add(callId);
       if (part.type === "tool-approval-request" && part.approvalId) {
-        const requested = callId ?? unclaimed[0];
-        if (requested) approvals.set(part.approvalId, requested);
-        const claimed = requested ? unclaimed.indexOf(requested) : -1;
-        if (claimed >= 0) unclaimed.splice(claimed, 1);
+        const requested = callId ?? unclaimed.values().next().value;
+        if (requested) {
+          approvals.set(part.approvalId, requested);
+          unclaimed.delete(requested);
+        }
       }
-      if (
-        part.type === "tool-approval-response" &&
-        part.approved === false &&
-        part.approvalId
-      ) {
-        const denied = approvals.get(part.approvalId);
-        if (denied) pending.delete(denied);
+      if (part.type === "tool-approval-response") {
+        const answered =
+          callId ?? (part.approvalId && approvals.get(part.approvalId));
+        if (answered) {
+          unclaimed.delete(answered);
+          // An approved call stays pending until its result arrives.
+          if (part.approved === false) pending.delete(answered);
+        }
       }
       if (!callId) continue;
+      if (part.type === "tool-result") unclaimed.delete(callId);
 
       const path = fileMutationPath(part);
       if (path) pending.set(callId, path);

@@ -27,6 +27,8 @@
  *    into a protected directory.
  */
 
+import { IS_WINDOWS } from "@/lib/platform";
+
 // Everything down to `isProfileDir` is mirrored in
 // src-tauri/src/modules/fs/secret_path.rs. Add shared cases to
 // secret_path_cases.json, which the tests on both sides run.
@@ -39,8 +41,8 @@ const START = "(?:^|[^a-z])";
 // Secret under any name around them, even with a source file extension.
 const SECRET_NAMES = [
   String.raw`\.(?:env|envrc|git-credentials|vault-token|npmrc|netrc|pgpass|pypirc)${END}`,
-  // Private keys, keystores and Terraform state.
-  String.raw`\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|tfvars|tfstate)${END}`,
+  // Private keys, keystores, password databases and Terraform state.
+  String.raw`\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|ppk|kdbx|tfvars|tfstate)${END}`,
   // key4.db and logins.json hold Firefox passwords.
   String.raw`${START}(?:_netrc|key4\.db|logins\.json|id_(?:rsa|dsa|ecdsa|ed25519))${END}`,
 ].map((pattern) => new RegExp(pattern));
@@ -124,8 +126,16 @@ const PROFILE_DIRS = [
 
 // Parents of per-user directories. Roaming profiles are often redirected to
 // another drive or share, such as `D:\Profiles\me`.
-const PROFILE_ROOTS =
-  /^(?:users|documents and settings|profiles?|roaming)\$?$|^home\$$/;
+const PROFILE_ROOTS = [
+  "users",
+  "documents and settings",
+  "profile",
+  "profiles",
+  "roaming",
+].flatMap((name) => [name, `${name}$`]);
+PROFILE_ROOTS.push("home$");
+const MACHINE_ROOTS = ["windows", "programdata"];
+const APP_DATA = ["appdata", "application data"];
 
 function matchesAt(
   segments: string[],
@@ -148,29 +158,41 @@ function containsDir(segments: string[], dir: string, copies = false): boolean {
   return segments.some((_, index) => matchesAt(segments, index, dir, copies));
 }
 
+/**
+ * Whether a segment is one of the names, or with `copies` also a backup such as
+ * `Windows.old`. `Windows11` is another name, so a separator has to follow.
+ */
+function isAnchor(segment: string, names: string[], copies: boolean): boolean {
+  return names.some((name) => {
+    if (!segment.startsWith(name)) return false;
+    const suffix = segment.slice(name.length);
+    return (
+      !suffix ||
+      (copies && !/^[a-z\d]/.test(suffix) && BACKUP_SUFFIX.test(suffix))
+    );
+  });
+}
+
 /** Where application data can start in a path below a Windows profile. */
-function profileDataStarts(path: string[]): number[] {
-  // WSL mounts drives as `/mnt/c`.
-  const offset = path[0] === "mnt" && path[1]?.length === 1 ? 2 : 0;
-  const root = path[offset] ?? "";
+function profileDataStarts(path: string[], copies: boolean): number[] {
+  const root = path[0] ?? "";
+  const machine = isAnchor(root, MACHINE_ROOTS, copies);
   const starts: number[] = [];
   path.forEach((segment, index) => {
-    if (segment === "appdata" || segment === "application data")
+    if (isAnchor(segment, APP_DATA, copies))
       starts.push(index + 1, index + 2, index + 3);
-    if (index > offset && (root === "windows" || root === "programdata"))
-      starts.push(index);
+    if (index > 0 && machine) starts.push(index);
   });
-  if (PROFILE_ROOTS.test(root)) {
-    starts.push(offset + 2);
-    if (/^(?:roaming|local)$/.test(path[offset + 2] ?? ""))
-      starts.push(offset + 3);
+  if (isAnchor(root, PROFILE_ROOTS, copies)) {
+    starts.push(2);
+    if (path[2] === "roaming" || path[2] === "local") starts.push(3);
   }
   return starts;
 }
 
 function isProfileDir(paths: string[][], dir: string, copies = false): boolean {
   return paths.some((path) =>
-    profileDataStarts(path).some((start) =>
+    profileDataStarts(path, copies).some((start) =>
       matchesAt(path, start, dir, copies),
     ),
   );
@@ -238,49 +260,94 @@ type PathReadings = {
   roots: string[][];
   /** Readings that may start with a profile, such as `//server/profiles$`. */
   profiles: string[][];
-  /** The segments as written, without the Windows rules for names. */
-  literal: string[];
 };
+
+/**
+ * On Unix a backslash belongs to the name, unless the path is spelled like a
+ * Windows one.
+ */
+function usesBackslashes(path: string): boolean {
+  return IS_WINDOWS || /^(?:[a-z]:[\\/]|\\\\|\.\.?\\)/i.test(path);
+}
 
 /**
  * `//a/b/c` names a network share on Windows but `/a/b/c` on Unix. A relative
  * path may climb to the root, so `../../etc` is read as `/etc` too.
  */
 function readPath(path: string): PathReadings {
-  const slashed = foldCase(path)
-    .replace(/\\/g, "/")
+  const folded = foldCase(path);
+  const slashed = (
+    usesBackslashes(folded) ? folded.replace(/\\/g, "/") : folded
+  )
     .replace(/^\/\/[?.]\/(?:unc\/)?/, "//")
     .replace(/^\/\/([a-z]:\/)/, "$1")
     .replace(/^[a-z]:/, "");
-  const full = toSegments(slashed, true);
   const share = /^\/\/[^/]+(\/[^/]+)(\/[\s\S]*)?$/.exec(slashed);
-  const roots = share ? [full, toSegments(share[2] ?? "", true)] : [full];
-  return {
-    roots,
-    profiles: share
-      ? [...roots, toSegments(share[1] + (share[2] ?? ""), true)]
-      : roots,
-    literal: toSegments(slashed, false),
-  };
+  const readings: PathReadings = { roots: [], profiles: [] };
+  for (const windowsNames of [false, true]) {
+    // Both readings are the same without such names.
+    if (windowsNames && !/:|[. ](?:\/|$)/.test(slashed)) break;
+    const roots = readSegments(slashed, windowsNames);
+    if (share) {
+      const inner = share[2] ?? "";
+      roots.push(...readSegments(inner, windowsNames));
+      readings.profiles.push(...readSegments(share[1] + inner, windowsNames));
+    }
+    readings.roots.push(...roots);
+    readings.profiles.push(...roots);
+  }
+  return readings;
 }
 
-function toSegments(path: string, windowsNames: boolean): string[] {
+/**
+ * Whether a segment leads to the parent directory. Windows ignores stream
+ * names, and dots and spaces after `.. `. `...` is no parent anywhere.
+ */
+function isParentSegment(segment: string, windowsNames: boolean): boolean {
+  if (!windowsNames) return segment === "..";
+  return /^\.\.(?: [ .]*)?$/.test(segment.split(":", 1)[0]);
+}
+
+/** Drops the stream name, trailing dots and trailing spaces like Windows. */
+function windowsName(segment: string): string {
+  const name = segment.split(":", 1)[0];
+  let end = name.length;
+  while (end > 0 && (name[end - 1] === "." || name[end - 1] === " ")) end--;
+  return name.slice(0, end);
+}
+
+/** WSL mounts drives as `/mnt/c`. */
+function isDriveMount(segments: string[]): boolean {
+  return segments[0] === "mnt" && /^[a-z]$/.test(segments[1] ?? "");
+}
+
+/**
+ * The segments of a path from the root, and those below a WSL drive mount. A
+ * `..` cannot climb out of a drive on Windows, but it can on Linux.
+ */
+function readSegments(path: string, windowsNames: boolean): string[][] {
   const segments: string[] = [];
+  let drive: string[] | undefined;
   for (const raw of path.split("/")) {
-    // Windows ignores stream names, trailing dots and trailing spaces.
-    const segment = windowsNames ? raw.split(":")[0].trimEnd() : raw;
-    if (segment === "..") {
+    if (isParentSegment(raw, windowsNames)) {
       segments.pop();
+      drive?.pop();
       continue;
     }
-    const name = windowsNames
-      ? segment.replace(/[. ]+$/, "")
-      : segment === "."
-        ? ""
-        : segment;
-    if (name) segments.push(name);
+    const name = windowsNames ? windowsName(raw) : raw === "." ? "" : raw;
+    if (!name) continue;
+    segments.push(name);
+    if (drive) drive.push(name);
+    else if (segments.length === 2 && isDriveMount(segments)) drive = [];
   }
-  return segments;
+  const readings = [segments];
+  if (drive) {
+    readings.push(drive);
+    // Having climbed out of the mount, the path can end up in another one.
+    if (segments.length - 2 !== drive.length && isDriveMount(segments))
+      readings.push(segments.slice(2));
+  }
+  return readings;
 }
 
 export function checkReadable(path: string): SafetyResult {
@@ -293,8 +360,8 @@ export function checkReadable(path: string): SafetyResult {
     return { ok: false, reason: "Refused: path contains control bytes." };
   }
 
-  const { roots, profiles, literal } = readPath(path);
-  for (const segments of [literal, ...roots]) {
+  const { roots, profiles } = readPath(path);
+  for (const segments of roots) {
     const secret = findSecretSegment(segments);
     if (secret !== undefined) {
       return {
@@ -369,6 +436,8 @@ async function resolveThroughAncestor(
   path: string,
   canonicalize: (p: string) => Promise<string>,
 ): Promise<CanonicalResult> {
+  const backslashes = usesBackslashes(path);
+  const trailing = backslashes ? /[\\/]$/ : /\/$/;
   let ancestor = path;
   let suffix = "";
   while (ancestor) {
@@ -376,9 +445,7 @@ async function resolveThroughAncestor(
       const resolved = await canonicalize(ancestor);
       return {
         ok: true,
-        canonical: suffix
-          ? resolved.replace(/[\\/]$/, "") + suffix
-          : resolved,
+        canonical: suffix ? resolved.replace(trailing, "") + suffix : resolved,
       };
     } catch (error) {
       if (!isMissingPathError(error)) return unresolvedPath(error);
@@ -387,10 +454,10 @@ async function resolveThroughAncestor(
         /^[/\\]{2}[^/\\]+[/\\][^/\\]+[/\\]?$/i.test(ancestor)
       )
         break;
-      ancestor = ancestor.replace(/[\\/]+$/, "");
+      while (trailing.test(ancestor)) ancestor = ancestor.slice(0, -1);
       const separator = Math.max(
         ancestor.lastIndexOf("/"),
-        ancestor.lastIndexOf("\\"),
+        backslashes ? ancestor.lastIndexOf("\\") : -1,
       );
       if (separator < 0) {
         // `C:name` is relative to another drive's directory, not to this one.
@@ -410,40 +477,91 @@ async function resolveThroughAncestor(
   return unresolvedPath("no existing parent directory");
 }
 
+const DRIVE_MOUNT = /^\/mnt\/[a-zA-Z](?=\/|$)/;
+const WINDOWS_ROOT = /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i;
+
 /**
- * Removes `.` and `..` from a composed path. A backslash only separates names
- * below a drive or share, on Unix it belongs to the name.
+ * Removes `.` and parent segments from a composed path, without climbing above
+ * a drive or share. Other names stay as they are spelled.
  */
-function collapseDots(path: string): string {
-  const root = /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.exec(path)?.[0] ?? "";
+function collapseDots(path: string, windowsNames: boolean): string {
+  const root =
+    WINDOWS_ROOT.exec(path)?.[0] ??
+    (windowsNames ? DRIVE_MOUNT.exec(path)?.[0] : undefined) ??
+    "";
+  const separator = usesBackslashes(path) ? /[\\/]/ : "/";
   const segments: string[] = [];
   let changed = false;
-  for (const segment of path.slice(root.length).split(root ? /[\\/]/ : "/")) {
-    if (segment === "..") segments.pop();
+  for (const segment of path.slice(root.length).split(separator)) {
+    const parent = isParentSegment(segment, windowsNames);
+    if (parent) segments.pop();
     else if (segment && segment !== ".") segments.push(segment);
-    changed ||= segment === "." || segment === "..";
+    changed ||= parent || segment === ".";
   }
   return changed ? `${root}/${segments.join("/")}` : path;
 }
 
+/** On Unix, `a\..\b` is one name, but it is too ambiguous to pass on. */
+function hidesParentSegment(path: string): boolean {
+  if (usesBackslashes(path)) return false;
+  return path.split("/").some((name) => {
+    const parts = name.split("\\");
+    return parts.length > 1 && parts.some((part) => isParentSegment(part, true));
+  });
+}
+
 /**
- * Resolves until no `..` is left. Dropping one can put a link that was never
- * resolved back on the path, as in `missing/../link/file`.
+ * Resolves until no parent segment is left. Dropping one can put a link that
+ * was never resolved back on the path, as in `missing/../link/file`.
  */
-async function resolveCanonical(
+async function settlePath(
   path: string,
+  windowsNames: boolean,
   canonicalize: (p: string) => Promise<string>,
 ): Promise<CanonicalResult> {
-  let next = path;
+  let current = path;
   for (let attempt = 0; attempt < 4; attempt++) {
+    const next = collapseDots(current, windowsNames);
+    if (next === current) {
+      if (hidesParentSegment(current)) break;
+      return { ok: true, canonical: current };
+    }
     const resolved = await resolveThroughAncestor(next, canonicalize);
     if (!resolved.ok) return resolved;
-    next = collapseDots(resolved.canonical);
-    if (next !== resolved.canonical) continue;
-    if (next.split(/[\\/]/).includes("..")) break;
-    return resolved;
+    current = resolved.canonical;
   }
   return unresolvedPath("parent segments remain");
+}
+
+/**
+ * Checks where a path leads by the rules for names on Unix and on Windows, and
+ * returns the spelling that belongs to the file system it is on.
+ */
+async function resolveChecked(
+  path: string,
+  canonicalize: (p: string) => Promise<string>,
+  check: (path: string) => SafetyResult,
+): Promise<CanonicalResult> {
+  const initial = check(path);
+  if (!initial.ok) return initial;
+  // Parent segments are only dropped after the links before them are resolved.
+  const resolved = await resolveThroughAncestor(path, canonicalize);
+  if (!resolved.ok) return resolved;
+  const start = resolved.canonical;
+  const literal = await settlePath(start, false, canonicalize);
+  if (!literal.ok) return literal;
+  const windows = await settlePath(start, true, canonicalize);
+  if (!windows.ok) return windows;
+  // Always recheck - even when canonicalize returns the same string, the
+  // checks themselves can have OS-specific gaps (NTFS streams, trailing
+  // dot/space) that warrant a second pass against the comparison form.
+  for (const { canonical } of [literal, windows]) {
+    const recheck = check(canonical);
+    if (!recheck.ok) return recheck;
+  }
+  return IS_WINDOWS || WINDOWS_ROOT.test(start) || DRIVE_MOUNT.test(start)
+    ? windows
+    : literal;
 }
 
 /**
@@ -456,31 +574,18 @@ async function resolveCanonical(
  * The returned path can still be swapped before it is used. Reads close that
  * gap natively: `excludeSecrets` makes Rust check the file it really opened.
  */
-export async function checkReadableCanonical(
+export function checkReadableCanonical(
   path: string,
   canonicalize: (p: string) => Promise<string>,
 ): Promise<CanonicalResult> {
-  const initial = checkReadable(path);
-  if (!initial.ok) return initial;
-  const resolved = await resolveCanonical(path, canonicalize);
-  if (!resolved.ok) return resolved;
-  // Always recheck - even when canonicalize returns the same string, the
-  // checks themselves can have OS-specific gaps (NTFS streams, trailing
-  // dot/space) that warrant a second pass against the comparison form.
-  const recheck = checkReadable(resolved.canonical);
-  return recheck.ok ? resolved : recheck;
+  return resolveChecked(path, canonicalize, checkReadable);
 }
 
-export async function checkWritableCanonical(
+export function checkWritableCanonical(
   path: string,
   canonicalize: (p: string) => Promise<string>,
 ): Promise<CanonicalResult> {
-  const initial = checkWritable(path);
-  if (!initial.ok) return initial;
-  const resolved = await resolveCanonical(path, canonicalize);
-  if (!resolved.ok) return resolved;
-  const recheck = checkWritable(resolved.canonical);
-  return recheck.ok ? resolved : recheck;
+  return resolveChecked(path, canonicalize, checkWritable);
 }
 
 export function stripTerminalControls(text: string): string {

@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -25,6 +26,8 @@ import { useSnippetsStore } from "@/modules/ai/store/snippetsStore";
 
 export type FileAttachment = {
   id: string;
+  /** The file behind the attachment, whichever version of it was read. */
+  slot?: string;
   name: string;
   kind: "image" | "text" | "selection";
   mediaType: string;
@@ -47,15 +50,86 @@ export function restoreField<T extends string | readonly unknown[]>(
   return current.length ? current : sent;
 }
 
-/** Merges sent items back ahead of items added while the send was in flight. */
+/** Puts cleared items back ahead of the current ones, which win by key. */
 export function restoreItems<T>(
   current: readonly T[],
-  sent: readonly T[],
+  cleared: readonly T[],
   key: (item: T) => string,
 ): T[] {
-  if (!current.length) return [...sent];
-  const seen = new Set(sent.map(key));
-  return [...sent, ...current.filter((item) => !seen.has(key(item)))];
+  const present = new Set(current.map(key));
+  return [...cleared.filter((item) => !present.has(key(item))), ...current];
+}
+
+export type DraftItems = {
+  files: FileAttachment[];
+  snippets: Snippet[];
+  commands: SlashCommandMeta[];
+};
+
+type DraftState = DraftItems & {
+  /** What each unfinished send took out of the draft. */
+  cleared: ReadonlyMap<DraftItems, DraftItems>;
+};
+
+type DraftAction =
+  | { type: "edit"; edit: (items: DraftItems) => Partial<DraftItems> }
+  | { type: "clear" | "restore" | "forget"; sent: DraftItems };
+
+export const EMPTY_DRAFT: DraftState = {
+  files: [],
+  snippets: [],
+  commands: [],
+  cleared: new Map(),
+};
+
+/**
+ * Only the item instances that were sent leave the draft, and only what left it
+ * comes back, so edits made while a send starts are kept.
+ */
+export function draftReducer(
+  state: DraftState,
+  action: DraftAction,
+): DraftState {
+  if (action.type === "edit") return { ...state, ...action.edit(state) };
+  const { sent } = action;
+  const cleared = new Map(state.cleared);
+  if (action.type === "clear") {
+    const split = <T,>(current: T[], items: T[]) => {
+      const submitted = new Set(items);
+      return {
+        taken: current.filter((item) => submitted.has(item)),
+        kept: current.filter((item) => !submitted.has(item)),
+      };
+    };
+    const files = split(state.files, sent.files);
+    const snippets = split(state.snippets, sent.snippets);
+    const commands = split(state.commands, sent.commands);
+    cleared.set(sent, {
+      files: files.taken,
+      snippets: snippets.taken,
+      commands: commands.taken,
+    });
+    return {
+      files: files.kept,
+      snippets: snippets.kept,
+      commands: commands.kept,
+      cleared,
+    };
+  }
+  const taken = cleared.get(sent);
+  if (!taken) return state;
+  cleared.delete(sent);
+  if (action.type === "forget") return { ...state, cleared };
+  return {
+    files: restoreItems(
+      state.files,
+      taken.files,
+      (file) => file.slot ?? file.id,
+    ),
+    snippets: restoreItems(state.snippets, taken.snippets, ({ id }) => id),
+    commands: restoreItems(state.commands, taken.commands, ({ name }) => name),
+    cleared,
+  };
 }
 
 export async function sendComposerDraft(
@@ -84,6 +158,17 @@ export async function sendComposerDraft(
     if (chat.messages.length <= sentBefore) onUnsent?.();
     throw error;
   }
+}
+
+/** Adds a file from a known path, or replaces an older version of it. */
+export function attachFile(
+  files: FileAttachment[],
+  attachment: FileAttachment,
+): FileAttachment[] {
+  const older = files.find((file) => file.slot === attachment.slot);
+  if (!older) return [...files, attachment];
+  if (older.id === attachment.id) return files;
+  return files.map((file) => (file === older ? attachment : file));
 }
 
 export const MAX_TEXT_INLINE = 200_000;
@@ -136,9 +221,13 @@ export function AiComposerProvider({ children }: ProviderProps) {
     status === "awaiting-approval";
 
   const [value, setValue] = useState("");
-  const [files, setFiles] = useState<FileAttachment[]>([]);
-  const [pickedSnippets, setPickedSnippets] = useState<Snippet[]>([]);
-  const [pickedCommands, setPickedCommands] = useState<SlashCommandMeta[]>([]);
+  const [draft, dispatchDraft] = useReducer(draftReducer, EMPTY_DRAFT);
+  const { files, snippets: pickedSnippets, commands: pickedCommands } = draft;
+  const editDraft = useCallback(
+    (edit: (items: DraftItems) => Partial<DraftItems>) =>
+      dispatchDraft({ type: "edit", edit }),
+    [],
+  );
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const focusSignal = useChatStore((s) => s.focusSignal);
@@ -169,7 +258,7 @@ export function AiComposerProvider({ children }: ProviderProps) {
     if (pendingSelections.length === 0) return;
     const drained = consumeSelections();
     if (drained.length === 0) return;
-    setFiles((prev) => {
+    editDraft(({ files: prev }) => {
       const existing = new Set(prev.map((f) => f.id));
       const next: FileAttachment[] = [];
       for (const sel of drained) {
@@ -185,9 +274,9 @@ export function AiComposerProvider({ children }: ProviderProps) {
           source: sel.source,
         });
       }
-      return next.length ? [...prev, ...next] : prev;
+      return { files: next.length ? [...prev, ...next] : prev };
     });
-  }, [pendingSelections, consumeSelections]);
+  }, [pendingSelections, consumeSelections, editDraft]);
 
   const voice = useWhisperRecording({
     onResult: (transcript: string) => {
@@ -203,25 +292,34 @@ export function AiComposerProvider({ children }: ProviderProps) {
       const att = await readAttachment(f);
       if (att) next.push(att);
     }
-    if (next.length) setFiles((prev) => [...prev, ...next]);
+    if (next.length)
+      editDraft((items) => ({ files: [...items.files, ...next] }));
   };
 
   const removeFile = (id: string) =>
-    setFiles((prev) => prev.filter((f) => f.id !== id));
+    editDraft((items) => ({ files: items.files.filter((f) => f.id !== id) }));
 
   const addSnippet = (s: Snippet) =>
-    setPickedSnippets((prev) =>
-      prev.some((p) => p.id === s.id) ? prev : [...prev, s],
-    );
+    editDraft(({ snippets }) => ({
+      snippets: snippets.some((p) => p.id === s.id)
+        ? snippets
+        : [...snippets, s],
+    }));
   const removeSnippet = (id: string) =>
-    setPickedSnippets((prev) => prev.filter((s) => s.id !== id));
+    editDraft(({ snippets }) => ({
+      snippets: snippets.filter((s) => s.id !== id),
+    }));
 
   const addCommand = (cmd: SlashCommandMeta) =>
-    setPickedCommands((prev) =>
-      prev.some((p) => p.name === cmd.name) ? prev : [...prev, cmd],
-    );
+    editDraft(({ commands }) => ({
+      commands: commands.some((p) => p.name === cmd.name)
+        ? commands
+        : [...commands, cmd],
+    }));
   const removeCommand = (name: string) =>
-    setPickedCommands((prev) => prev.filter((c) => c.name !== name));
+    editDraft(({ commands }) => ({
+      commands: commands.filter((c) => c.name !== name),
+    }));
 
   const attachFileByPath = useCallback(async (path: string) => {
     try {
@@ -236,25 +334,22 @@ export function AiComposerProvider({ children }: ProviderProps) {
         return;
       }
       const name = path.split(/[\\/]/).pop() || path;
-      const id = `path-${path}`;
-      setFiles((prev) => {
-        if (prev.some((f) => f.id === id)) return prev;
-        const att: FileAttachment = {
-          id,
-          name,
-          kind: "text",
-          mediaType: "text/plain",
-          text: result.content,
-          size: result.size,
-        };
-        return [...prev, att];
-      });
+      const attachment: FileAttachment = {
+        id: `path-${result.mtime}-${result.size}-${safety.canonical}`,
+        slot: `path-${safety.canonical}`,
+        name,
+        kind: "text",
+        mediaType: "text/plain",
+        text: result.content,
+        size: result.size,
+      };
+      editDraft((items) => ({ files: attachFile(items.files, attachment) }));
       // Open the AI panel & focus the input so the user sees the chip.
       useChatStore.getState().focusInput();
     } catch (e) {
       toast.error(`Could not attach file: ${String(e)}`);
     }
-  }, []);
+  }, [editDraft]);
 
   // Listen for explorer's "Attach to Agent" event.
   useEffect(() => {
@@ -296,8 +391,7 @@ export function AiComposerProvider({ children }: ProviderProps) {
       const outcome = tryRunSlashCommand(commandSource);
       if (outcome.kind === "handled") {
         setValue("");
-        setPickedCommands([]);
-        setPickedSnippets([]);
+        editDraft(() => ({ commands: [], snippets: [] }));
         if (outcome.toast) console.info(outcome.toast);
         return;
       }
@@ -362,26 +456,23 @@ export function AiComposerProvider({ children }: ProviderProps) {
     }
 
     if (!sessionId || isChatBusy(sessionId)) return;
+    const sent: DraftItems = {
+      files,
+      snippets: pickedSnippets,
+      commands: pickedCommands,
+    };
     const clearDraft = () => {
-      setValue((draft) => (draft === value ? "" : draft));
-      setFiles((draft) => (draft === files ? [] : draft));
-      setPickedSnippets((draft) => (draft === pickedSnippets ? [] : draft));
-      setPickedCommands((draft) => (draft === pickedCommands ? [] : draft));
+      setValue((text) => (text === value ? "" : text));
+      dispatchDraft({ type: "clear", sent });
       requestAnimationFrame(() => textareaRef.current?.focus());
     };
     const restoreDraft = () => {
-      setValue((draft) => restoreField(draft, value));
-      setFiles((draft) => restoreItems(draft, files, (file) => file.id));
-      setPickedSnippets((draft) =>
-        restoreItems(draft, pickedSnippets, (snippet) => snippet.id),
-      );
-      setPickedCommands((draft) =>
-        restoreItems(draft, pickedCommands, (command) => command.name),
-      );
+      setValue((text) => restoreField(text, value));
+      dispatchDraft({ type: "restore", sent });
     };
-    void sendComposerDraft(sessionId, parts, clearDraft, restoreDraft).catch(
-      () => toast.error("Could not send the message."),
-    );
+    void sendComposerDraft(sessionId, parts, clearDraft, restoreDraft)
+      .catch(() => toast.error("Could not send the message."))
+      .finally(() => dispatchDraft({ type: "forget", sent }));
   };
 
   const stop = () => {
@@ -421,7 +512,8 @@ export function AiComposerProvider({ children }: ProviderProps) {
 }
 
 async function readAttachment(file: File): Promise<FileAttachment | null> {
-  const id = `${file.name}-${file.size}-${file.lastModified}`;
+  // The browser hides the path, so files that merely look alike stay apart.
+  const id = `file-${crypto.randomUUID()}`;
   if (file.type.startsWith("image/")) {
     const url = await readAsDataURL(file);
     return {

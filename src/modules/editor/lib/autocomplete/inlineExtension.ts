@@ -27,6 +27,8 @@ import { type CompletionDeps, requestCompletion } from "./provider";
 export type AutocompletePrefs = CompletionDeps & {
   enabled: boolean;
   trigger: "auto" | "manual";
+  /** The custom endpoint behind `openai-compatible`. */
+  openaiCompatibleEndpointId?: string;
 };
 
 export type AutocompleteContext = {
@@ -227,11 +229,12 @@ function suggestionKey(
   prefix: string,
   suffix: string,
   lang: string | null,
+  unit: string,
   prefs: AutocompletePrefs,
 ): string {
   const p = prefix.length > CACHE_TAIL ? prefix.slice(-CACHE_TAIL) : prefix;
   const s = suffix.length > CACHE_HEAD ? suffix.slice(0, CACHE_HEAD) : suffix;
-  return JSON.stringify([prefs.provider, prefs.modelId, lang, p, s]);
+  return JSON.stringify([prefs.provider, prefs.modelId, lang, unit, p, s]);
 }
 
 export function hasProviderKey(prefs: AutocompletePrefs): boolean {
@@ -245,18 +248,31 @@ export function hasProviderKey(prefs: AutocompletePrefs): boolean {
   }
 }
 
+/** Everything the active provider's request depends on, including its key. */
+function requestInputs(prefs: AutocompletePrefs): unknown[] {
+  const model = [prefs.provider, prefs.modelId];
+  switch (prefs.provider) {
+    case "lmstudio":
+      return [...model, prefs.lmstudioBaseURL];
+    case "mlx":
+      return [...model, prefs.mlxBaseURL];
+    case "ollama":
+      return [...model, prefs.ollamaBaseURL];
+    case "openai-compatible":
+      return [
+        ...model,
+        prefs.openaiCompatibleEndpointId,
+        prefs.openaiCompatibleBaseURL,
+        prefs.apiKey,
+      ];
+    default:
+      return [...model, prefs.apiKey];
+  }
+}
+
 function prefsMatch(a: AutocompletePrefs, b: AutocompletePrefs): boolean {
-  return (
-    a.enabled === b.enabled &&
-    a.trigger === b.trigger &&
-    a.provider === b.provider &&
-    a.modelId === b.modelId &&
-    a.apiKey === b.apiKey &&
-    a.lmstudioBaseURL === b.lmstudioBaseURL &&
-    a.mlxBaseURL === b.mlxBaseURL &&
-    a.ollamaBaseURL === b.ollamaBaseURL &&
-    a.openaiCompatibleBaseURL === b.openaiCompatibleBaseURL
-  );
+  const inputs = requestInputs(b);
+  return requestInputs(a).every((input, index) => input === inputs[index]);
 }
 
 export async function isCompletionPathSafe(path: string, canonicalize: (path: string) => Promise<string>): Promise<boolean> {
@@ -270,6 +286,7 @@ function shouldTrigger(
   isManual: boolean,
 ): boolean {
   if (!prefs.enabled) return false;
+  if (!isManual && prefs.trigger === "manual") return false;
   if (!hasProviderKey(prefs)) return false;
   const sel = state.selection.main;
   if (sel.from !== sel.to) return false;
@@ -301,6 +318,7 @@ export class CompletionDriver implements PluginValue {
   private inflightKey: string | null = null;
   private cache = new LRU<string, string>(CACHE_SIZE);
   private target = "";
+  private active: AutocompletePrefs | null = null;
   private destroyed = false;
 
   constructor(
@@ -378,6 +396,15 @@ export class CompletionDriver implements PluginValue {
     }
   }
 
+  /** Forgets the work for another provider, endpoint, model or key. */
+  private activate(prefs: AutocompletePrefs) {
+    if (this.active && !prefsMatch(this.active, prefs)) {
+      this.cancelInFlight();
+      this.cache.clear();
+    }
+    this.active = prefs;
+  }
+
   private clearGhost() {
     if (this.view.state.field(suggestionField)) {
       this.view.dispatch({ effects: setSuggestion.of(null) });
@@ -395,6 +422,7 @@ export class CompletionDriver implements PluginValue {
     const prefs = this.ctx.getPrefs();
     const state = this.view.state;
     if (!shouldTrigger(state, prefs, isManual)) return;
+    this.activate(prefs);
     const path = this.ctx.getPath();
     if (!path) return;
     const workspace = currentWorkspaceEnv();
@@ -411,7 +439,9 @@ export class CompletionDriver implements PluginValue {
     if (!safe || this.destroyed || this.ctx.getPath() !== path ||
       workspaceScopeKey(currentWorkspaceEnv()) !== scope || this.view.state !== state) return;
     const current = this.ctx.getPrefs();
-    if (!current.enabled || !prefsMatch(current, prefs) || !shouldTrigger(state, current, isManual)) return;
+    if (!shouldTrigger(state, current, isManual)) return;
+    this.activate(current);
+    if (!prefsMatch(current, prefs)) return;
 
     const cursor = state.selection.main.from;
     const doc = state.doc;
@@ -422,7 +452,8 @@ export class CompletionDriver implements PluginValue {
     );
 
     const lang = this.ctx.getLanguage();
-    const key = suggestionKey(prefix, suffix, lang, prefs);
+    const unit = state.facet(indentUnit);
+    const key = suggestionKey(prefix, suffix, lang, unit, prefs);
 
     const cached = this.cache.get(key);
     if (cached !== undefined) {
@@ -445,7 +476,7 @@ export class CompletionDriver implements PluginValue {
           suffix,
           filename: path,
           language: lang,
-          indentUnit: state.facet(indentUnit) || null,
+          indentUnit: unit || null,
         },
         prefs,
         signal,
@@ -465,19 +496,19 @@ export class CompletionDriver implements PluginValue {
     }
 
     const latest = this.ctx.getPrefs();
-    if (!latest.enabled || workspaceScopeKey(currentWorkspaceEnv()) !== scope) return;
-    if (!prefsMatch(latest, prefs)) return;
+    if (workspaceScopeKey(currentWorkspaceEnv()) !== scope) return;
+    if (!shouldTrigger(state, latest, isManual) || !prefsMatch(latest, prefs)) return;
 
     const cursorLine = doc.lineAt(cursor);
     const lineSoFar = doc.sliceString(cursorLine.from, cursor);
     const lineSuffix = doc.sliceString(cursor, cursorLine.to);
-    const unit = state.facet(indentUnit) || "  ";
+    const step = unit || "  ";
     const trimmed = reindentClosers(
       normalizeIndent(
         capToLineSuffix(trimSuggestion(raw, prefix, suffix), lineSuffix),
-        unit,
+        step,
       ),
-      unit,
+      step,
       lineSoFar,
     );
     // Only cache non-empty: empty often comes from a flaky reasoning-only

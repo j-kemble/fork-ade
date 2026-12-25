@@ -1289,6 +1289,11 @@ async fn stream_request(
     };
     match result {
         Err(error) if error != CANCELLED => {
+            // Nobody listens to a cancelled request any more.
+            let cancelled = *flight.receiver.borrow();
+            if cancelled {
+                return Ok(());
+            }
             let _ = on_event.send(frame(4, error.as_bytes()));
             Err(error)
         }
@@ -2934,6 +2939,41 @@ mod tests {
         );
         assert_stream_error(first, None, false);
         assert_eq!(server.finish().len(), 1);
+    }
+
+    #[test]
+    fn cancelled_streams_emit_no_error_frame() {
+        let state = NetState::default();
+        for cancel in [true, false] {
+            if cancel {
+                state.cancel("id".into());
+            }
+            let mut flight = state.register(Some("id".into())).unwrap();
+            let (channel, events) = event_channel();
+            let error = redirect_mode(Some("invalid")).err().unwrap();
+            let result = block_on(stream_request(
+                Err(error.clone()),
+                false,
+                RequestPolicy::default(),
+                tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT,
+                &mut flight,
+                &channel,
+            ));
+            drop(flight);
+            let events: Vec<_> = events.try_iter().collect();
+            if cancel {
+                assert!(result.is_ok() && events.is_empty(), "{events:?}");
+            } else {
+                assert_eq!(result.unwrap_err(), error);
+                assert!(
+                    matches!(&events[..], [AiStreamEvent::Error { message }] if *message == error),
+                    "{events:?}"
+                );
+            }
+            let flights = state.in_flight.lock().unwrap();
+            assert!(flights.active.is_empty());
+            assert_eq!(flights.active_count, 0);
+        }
     }
 
     #[test]

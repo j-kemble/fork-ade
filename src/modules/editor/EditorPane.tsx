@@ -367,6 +367,7 @@ export const EditorPane = memo(
               lmstudioBaseURL: s.lmstudioBaseURL,
               mlxBaseURL: s.mlxBaseURL,
               ollamaBaseURL: s.ollamaBaseURL,
+              openaiCompatibleEndpointId: compatEp?.id,
               openaiCompatibleBaseURL:
                 compatEp?.baseURL ?? s.openaiCompatibleBaseURL,
             };

@@ -152,6 +152,31 @@ describe("checkReadable - protected directories", () => {
     expect(checkWritable("c:/PROGRAM FILES/x")).toMatchObject({ ok: false });
   });
 
+  it.each([
+    "/mnt/c/Windows",
+    "/mnt/D/Program Files/a",
+    "/mnt/c/Program Files (x86)/a",
+    "/mnt/c/ProgramData/a",
+    "/mnt/c/../Windows/a",
+    "/mnt/c/repo/.. /.. ./Windows/a",
+    "//wsl.localhost/Ubuntu/mnt/c/Windows/a",
+  ])("rejects writes but not reads under the mounted system path %s", (path) => {
+    expect(checkWritable(path).ok).toBe(false);
+    expect(checkReadable(path).ok).toBe(true);
+  });
+
+  it.each([
+    "/mnt/c/Users/dev/project",
+    "/mnt/cache/Windows/a",
+    "/mnt/7/Windows/a",
+    "/mnt/c/WindowsTools/a",
+    "/data/mnt/c/Windows/a",
+    "/repo/Windows.old/a",
+    "C:/Windows.old/a",
+  ])("allows writes to %s", (path) => {
+    expect(checkWritable(path)).toEqual({ ok: true });
+  });
+
   it("allows reads in user directories not under any protected dir", () => {
     expect(checkReadable("/home/me/Documents/notes.txt")).toMatchObject({
       ok: true,
@@ -279,6 +304,109 @@ describe("canonical checks - unresolved paths", () => {
     expect(
       (await checkReadableCanonical("/repo/a\\..\\b.txt", resolve)).ok,
     ).toBe(false);
+  });
+
+  describe.each(["..", ".. ", ".. .", "..:stream", ".. .:x"])(
+    "with the parent spelling %j",
+    (parent) => {
+      const checks = [checkReadableCanonical, checkWritableCanonical];
+
+      it("resolves a link before the parent and one it uncovers", async () => {
+        const lookups: string[] = [];
+        const resolve = async (path: string) => {
+          lookups.push(path);
+          if (path === "/repo") return path;
+          if (path === "/repo/deep") return "/data/a/b";
+          if (path === "/data/a") return path;
+          if (path === "/data/a/link") return "/home/me/.ssh";
+          throw missingError;
+        };
+        for (const check of checks) {
+          lookups.length = 0;
+          const result = await check(`/repo/deep/${parent}/link/new`, resolve);
+          expect(result.ok).toBe(false);
+          expect(lookups).toContain("/data/a/link");
+          expect(lookups).not.toContain("/repo/link");
+          expect(
+            (await check(`/repo/gone/${parent}/deep/x`, resolve)).ok,
+          ).toBe(true);
+          expect(lookups).toContain("/repo/deep");
+        }
+      });
+
+      it("keeps the literal spelling of a safe Unix path", async () => {
+        const resolve = async (path: string) => {
+          if (path === "/repo") return path;
+          throw missingError;
+        };
+        for (const check of checks)
+          expect(await check(`/repo/gone/${parent}/new.txt`, resolve)).toEqual({
+            ok: true,
+            canonical:
+              parent === ".." ? "/repo/new.txt" : `/repo/gone/${parent}/new.txt`,
+          });
+      });
+
+      it("clamps at a drive, a share and a drive mount", async () => {
+        const roots = ["C:/", "//server/share", "/mnt/c"];
+        for (const root of roots) {
+          const resolve = async (path: string) => {
+            if (path === "/") return path;
+            if (path.replace(/\/$/, "") === root.replace(/\/$/, "")) return root;
+            throw missingError;
+          };
+          const base = root.replace(/\/$/, "");
+          const up = `${base}/gone/${parent}/${parent}/${parent}`;
+          for (const check of checks)
+            expect(await check(`${up}/x.txt`, resolve)).toEqual({
+              ok: true,
+              canonical: `${base}/x.txt`,
+            });
+          expect(
+            (await checkWritableCanonical(`${up}/Windows/x`, resolve)).ok,
+          ).toBe(false);
+          expect((await checkReadableCanonical(`${up}/etc/x`, resolve)).ok).toBe(
+            false,
+          );
+        }
+      });
+
+      it("refuses it behind a backslash in a Unix name", async () => {
+        const path = `/repo/a\\${parent}\\b.txt`;
+        for (const check of checks)
+          expect((await check(path, async (p) => p)).ok).toBe(false);
+      });
+    },
+  );
+
+  it.each([
+    "/repo/.../a.txt",
+    "/repo/name /a.txt",
+    "/repo/12:30.txt",
+    "/repo/a\\b.txt",
+    "/repo/end\\",
+    "/repo/.. .x/a.txt",
+  ])("keeps the Unix name %j", async (path) => {
+    const missing = async (candidate: string) => {
+      if (candidate === "/repo") return candidate;
+      // Only the part before the backslash exists, under another name.
+      if (candidate === "/repo/a") return "/elsewhere";
+      throw missingError;
+    };
+    for (const check of [checkReadableCanonical, checkWritableCanonical])
+      for (const resolve of [missing, async (existing: string) => existing])
+        expect(await check(path, resolve)).toEqual({
+          ok: true,
+          canonical: path,
+        });
+  });
+
+  it("gives up on a path that keeps growing parent segments", async () => {
+    const resolve = async (path: string) => {
+      if (path === "/repo" || path === "/") return "/repo/a/../b";
+      throw missingError;
+    };
+    expect((await checkReadableCanonical("/repo/x", resolve)).ok).toBe(false);
   });
 
   it("judges a missing file by its resolved parent", async () => {

@@ -1,6 +1,12 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-import { EditorState, type TransactionSpec } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import {
+  Compartment,
+  EditorState,
+  Transaction,
+  type TransactionSpec,
+} from "@codemirror/state";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
+import { indentUnit } from "@codemirror/language";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ canonicalize: vi.fn(), request: vi.fn() }));
@@ -139,12 +145,14 @@ describe("completion driver", () => {
     getLanguage: () => "typescript",
   };
 
+  const indent = new Compartment();
+
   function setup() {
     const doc = "const value = ";
     let state = EditorState.create({
       doc,
       selection: { anchor: doc.length },
-      extensions: [inlineCompletion(context)],
+      extensions: [inlineCompletion(context), indent.of(indentUnit.of("  "))],
     });
     const dispatch = vi.fn((spec: TransactionSpec) => {
       state = state.update(spec).state;
@@ -208,6 +216,122 @@ describe("completion driver", () => {
     env.current = { kind: "local" };
     await trigger(driver);
     expect(mock.request).toHaveBeenCalledTimes(2);
+  });
+
+  const cloud: AutocompletePrefs = {
+    ...prefs,
+    provider: "openai",
+    apiKey: "key-a",
+  };
+  const compatible: AutocompletePrefs = {
+    ...prefs,
+    provider: "openai-compatible",
+    apiKey: "key-a",
+    openaiCompatibleEndpointId: "a",
+    openaiCompatibleBaseURL: "http://localhost:1",
+  };
+
+  it.each([
+    ["an unused URL", prefs, { ollamaBaseURL: "http://other", apiKey: "k" }],
+    ["a local URL", cloud, { lmstudioBaseURL: "http://other" }],
+    ["another endpoint", prefs, { openaiCompatibleEndpointId: "b" }],
+  ])("keeps a completion when %s changes meanwhile", async (_l, from, change) => {
+    for (const during of ["check", "request"]) {
+      const { driver, dispatch } = setup();
+      current = from;
+      let resume = () => {};
+      const paused = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      if (during === "check")
+        mock.canonicalize.mockImplementationOnce(async (path: string) => {
+          await paused;
+          return path;
+        });
+      else
+        mock.request.mockImplementationOnce(async () => {
+          await paused;
+          return "compute();";
+        });
+      await trigger(driver);
+      expect(dispatch).not.toHaveBeenCalled();
+      current = { ...from, ...change };
+      resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatch).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([
+    ["the local URL", prefs, { lmstudioBaseURL: "http://localhost:9" }],
+    ["the cloud key", cloud, { apiKey: "key-b" }],
+    ["the model", cloud, { modelId: "other" }],
+    ["the endpoint", compatible, { openaiCompatibleEndpointId: "b" }],
+    ["the endpoint key", compatible, { apiKey: "key-b" }],
+    ["the endpoint URL", compatible, { openaiCompatibleBaseURL: "http://b" }],
+  ])("misses the warm cache when %s changes", async (_l, from, change) => {
+    const { driver, dispatch } = setup();
+    current = from;
+    await trigger(driver);
+    await trigger(driver);
+    expect(mock.request).toHaveBeenCalledOnce();
+    current = { ...from, ...change };
+    await trigger(driver);
+    expect(mock.request).toHaveBeenCalledTimes(2);
+    expect(mock.request.mock.lastCall?.[1]).toBe(current);
+    expect(dispatch).toHaveBeenCalledTimes(3);
+  });
+
+  it("misses the warm cache when the indent unit changes", async () => {
+    const { driver, view } = setup();
+    await trigger(driver);
+    view.dispatch({ effects: indent.reconfigure(indentUnit.of("\t")) });
+    await trigger(driver);
+    expect(mock.request).toHaveBeenCalledTimes(2);
+    expect(mock.request.mock.lastCall?.[0].indentUnit).toBe("\t");
+  });
+
+  it("aborts the request of a provider that is no longer active", async () => {
+    const { driver, dispatch } = setup();
+    mock.request.mockReturnValueOnce(new Promise(() => {}));
+    await trigger(driver);
+    const signal: AbortSignal = mock.request.mock.lastCall?.[2];
+    expect(signal.aborted).toBe(false);
+    current = { ...prefs, lmstudioBaseURL: "http://localhost:9" };
+    await trigger(driver);
+    expect(signal.aborted).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("stops an automatic run after switching to manual mode", async () => {
+    const type = (driver: CompletionDriver, view: EditorView) =>
+      driver.update({
+        docChanged: true,
+        selectionSet: true,
+        transactions: [
+          view.state.update({
+            annotations: Transaction.userEvent.of("input.type"),
+          }),
+        ],
+      } as unknown as ViewUpdate);
+
+    const idle = setup();
+    type(idle.driver, idle.view);
+    current = { ...prefs, trigger: "manual" };
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mock.canonicalize).not.toHaveBeenCalled();
+    expect(mock.request).not.toHaveBeenCalled();
+
+    current = prefs;
+    const running = setup();
+    mock.request.mockImplementationOnce(async () => {
+      current = { ...prefs, trigger: "manual" };
+      return "compute();";
+    });
+    type(running.driver, running.view);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mock.request).toHaveBeenCalledOnce();
+    expect(running.dispatch).not.toHaveBeenCalled();
   });
 
   it("drops a result when the document changed after the cursor", async () => {
