@@ -7,8 +7,9 @@ const AUTH_HEADER =
   /\b(Authorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
 const URL_USERINFO = /([a-z][a-z\d+.-]{0,31}):\/\/([^\s/?#"'<>`\\]+)@/gi;
 const ENV_NAME = /\b\w+(?:[-.]\w+){0,8}(?=\s*[:=])/g;
-// `api.key:443` is a host and its port, so a dotted name needs more than that.
-const DOTTED_ASSIGN = /[^\S\r\n]*(?::?=|:[^\S\r\n])/y;
+// `https://api.key:443/x` or `connect api.key:443` is a host and port, not
+// a secret assignment.
+const HOST_PORT = /:\d{1,5}(?=$|[/?#\s,;)\\\]}"'])/y;
 
 // Names are matched as `_word_word_`, see `nameForms`. Pagination and model
 // tokens are harmless, but only if nothing else is in the name.
@@ -47,7 +48,7 @@ const WEAK_JSON_NAME = /_(?:pass|cookie|session)_$|^_session_id_$/;
 const WEAK_ENV_NAMES = new Set(["SESSION_ID", "COOKIE"]);
 // Holds either several tokens or how many there are.
 const PLURAL_NAME = /(?:access|auth|refresh|session)_?tokens_$/;
-const COUNT = String.raw`\d{1,5}(?:[.,/:]\d{1,5})*(?:%|ms|s)?`;
+const COUNT = String.raw`\d{1,5}(?:[.,/:]\d{1,5})?(?:%|ms|s)?`;
 const WEAK_VALUE = new RegExp(
   String.raw`^(?:[+-]?${COUNT}|true|false|yes|no|null|none)?[,;.)\]}]*$`,
   "i",
@@ -56,7 +57,7 @@ const WEAK_VALUE = new RegExp(
 const SUMMARY_WORD =
   "(?:pass(?:ed)?|fail(?:ed|ures?)?|errors?|warnings?|skip(?:ped)?|todo|pending|cancelled|total|done)";
 const SUMMARY_VALUE = new RegExp(
-  String.raw`^${COUNT}(?:[,;]?[ \t]+(?:${SUMMARY_WORD}:[ \t]*${COUNT}|${COUNT}[ \t]+${SUMMARY_WORD}))*[,;.)\]}]*$`,
+  String.raw`^${COUNT}(?:[,;]?[ \t]+(?:${SUMMARY_WORD}:[ \t]*${COUNT}|${COUNT}[ \t]+${SUMMARY_WORD}))+[,;.)\]}]*$`,
   "i",
 );
 const FLAG_VALUE = /^(?:true|false|null|undefined)[,;)\]}]*$/i;
@@ -519,12 +520,19 @@ function numberValue(
 }
 
 // Stands for a redacted structure, whose punctuation the patterns for plain
-// text would misread. Both are noncharacters, which no text should contain.
-const PLACEHOLDER = /\ufdd0(\d{1,9})\ufdd1/g;
+// text would misread. Both are noncharacters; literal U+FDD0 is doubled once a
+// structure is emitted so it cannot collide with a placeholder.
+const PLACEHOLDER = /\ufdd0(?:\ufdd0|(\d{1,9})\ufdd1)/g;
+const SENTINEL = /\ufdd0/g;
 
 function redactJson(text: string, structures: string[]): string {
   const chunks: string[] = [];
   let cursor = 0;
+  let escapeSentinels = false;
+  const pushRaw = (slice: string) =>
+    chunks.push(
+      escapeSentinels ? slice.replace(SENTINEL, "\ufdd0\ufdd0") : slice,
+    );
   const scanner = new Scanner(text);
   JSON_KEY.lastIndex = 0;
   for (
@@ -537,11 +545,19 @@ function redactJson(text: string, structures: string[]): string {
     if (!strength) continue;
     const start = index + match.length;
     if (text[start] === "{" || text[start] === "[") {
+      if (
+        !escapeSentinels &&
+        structures.length === 0 &&
+        text.includes("\ufdd0")
+      ) {
+        escapeSentinels = true;
+        for (let i = 0; i < chunks.length; i++) {
+          chunks[i] = chunks[i].replace(SENTINEL, "\ufdd0\ufdd0");
+        }
+      }
       const { redacted, end } = redactStructure(text, start, keyQuote);
-      chunks.push(
-        text.slice(cursor, start),
-        `\ufdd0${structures.push(redacted) - 1}\ufdd1`,
-      );
+      pushRaw(text.slice(cursor, start));
+      chunks.push(`\ufdd0${structures.push(redacted) - 1}\ufdd1`);
       cursor = end;
       JSON_KEY.lastIndex = end;
       continue;
@@ -557,14 +573,17 @@ function redactJson(text: string, structures: string[]): string {
       value = numberValue(text, start, strength, keyQuote);
     }
     if (!value) continue;
-    chunks.push(
-      text.slice(cursor, start),
-      `${value.quote}<REDACTED>${value.quote}`,
-    );
+    pushRaw(text.slice(cursor, start));
+    chunks.push(`${value.quote}<REDACTED>${value.quote}`);
     cursor = value.end;
     JSON_KEY.lastIndex = value.end;
   }
-  return cursor ? chunks.join("") + text.slice(cursor) : text;
+  return cursor
+    ? chunks.join("") +
+        (escapeSentinels
+          ? text.slice(cursor).replace(SENTINEL, "\ufdd0\ufdd0")
+          : text.slice(cursor))
+    : text;
 }
 
 /**
@@ -628,7 +647,10 @@ function isBenignValue(
   if (FLAG_VALUE.test(value)) return true;
   if (strength === "plural") return /^\d[\d.,_]*$/.test(value);
   if (strength !== "weak") return false;
-  return WEAK_VALUE.test(value) || (isSummary && SUMMARY_VALUE.test(value));
+  return (
+    (WEAK_VALUE.test(value) && !isLongNumber(value, 0, value.length)) ||
+    (isSummary && SUMMARY_VALUE.test(value))
+  );
 }
 
 function redactAssignments(text: string): string {
@@ -636,13 +658,10 @@ function redactAssignments(text: string): string {
   let cursor = 0;
   const scanner = new Scanner(text);
   for (const found of text.matchAll(ENV_NAME)) {
-    let { 0: name, index } = found;
+    const { 0: name, index } = found;
     if (index < cursor) continue;
     const nameEnd = index + name.length;
-    if (name.includes(".") && matchEnd(DOTTED_ASSIGN, text, nameEnd) < 0) {
-      name = name.slice(name.lastIndexOf(".") + 1);
-      index = nameEnd - name.length;
-    }
+    if (name.includes(".") && matchEnd(HOST_PORT, text, nameEnd) >= 0) continue;
     const strength = classifyAssignment(name);
     if (!strength) continue;
     const value = findValue(scanner, index, nameEnd);
@@ -692,9 +711,8 @@ export function redactSensitive(text: string): string {
     ),
   );
   return structures.length
-    ? out.replace(
-        PLACEHOLDER,
-        (match, index: string) => structures[Number(index)] ?? match,
+    ? out.replace(PLACEHOLDER, (match, index?: string) =>
+        index === undefined ? "\ufdd0" : (structures[Number(index)] ?? match),
       )
     : out;
 }

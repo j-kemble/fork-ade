@@ -423,13 +423,12 @@ fn write_atomic_with(
     if expected_mtime.is_some() && expected_mtime != current.as_ref().map(mtime_millis) {
         return Err(Error::other("conflict: file changed since it was reviewed"));
     }
-    #[cfg(unix)]
-    if !has_entry {
-        tmp.as_file()
-            .set_permissions(new_file_permissions(&directory)?)?;
-    }
     if let Some(metadata) = current {
         tmp.as_file().set_permissions(metadata.permissions())?;
+    } else {
+        #[cfg(unix)]
+        tmp.as_file()
+            .set_permissions(new_file_permissions(&directory)?)?;
     }
     let file = if expected_not_exists {
         tmp.persist_noclobber(&target).map_err(|error| {
@@ -1042,5 +1041,27 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"payload");
         // The pre-staged symlink target must not have been written through.
         assert_eq!(std::fs::read(&outside).unwrap(), b"untouched");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_dangling_symlink_uses_new_file_permissions() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("dangling.txt");
+        symlink(dir.path().join("missing-target"), &link).unwrap();
+
+        let err = write_atomic(&link, b"nope", None, true, false).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+
+        let sibling = dir.path().join("sibling.txt");
+        std::fs::write(&sibling, b"ok").unwrap();
+        let expected_mode = std::fs::metadata(&sibling).unwrap().permissions().mode() & 0o777;
+
+        write_atomic(&link, b"replaced", None, false, false).unwrap();
+        let meta = std::fs::symlink_metadata(&link).unwrap();
+        assert!(meta.file_type().is_file());
+        assert_eq!(meta.permissions().mode() & 0o777, expected_mode);
+        assert_eq!(std::fs::read(&link).unwrap(), b"replaced");
     }
 }

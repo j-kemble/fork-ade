@@ -165,6 +165,11 @@ export function attachFile(
   files: FileAttachment[],
   attachment: FileAttachment,
 ): FileAttachment[] {
+  if (!attachment.slot) {
+    return files.some((file) => file.id === attachment.id)
+      ? files
+      : [...files, attachment];
+  }
   const older = files.find((file) => file.slot === attachment.slot);
   if (!older) return [...files, attachment];
   if (older.id === attachment.id) return files;

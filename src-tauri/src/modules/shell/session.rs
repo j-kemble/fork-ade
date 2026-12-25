@@ -129,7 +129,11 @@ impl ShellSession {
         };
         let hint = hint.filter(|hint| !hint.is_empty() && (state.pristine || pinned));
         if pinned {
-            let cwd = hint.as_deref().unwrap_or(&state.cwd);
+            let cwd = hint
+                .as_deref()
+                .map(str::trim)
+                .filter(|hint| !hint.is_empty())
+                .ok_or("conflict: pinned shell run requires a reviewed cwd")?;
             let current = display(authorize_spawn_cwd(registry, Some(cwd), workspace)?)?;
             return if current == cwd {
                 Ok(current)
@@ -600,5 +604,46 @@ mod tests {
         assert_eq!(result.cwd_after, to_canon(root_path.join("inner")));
         assert_eq!(run("cd /").cwd_after, result.cwd_after);
         assert_eq!(run("pwd").stdout.trim(), result.cwd_after);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pinned_run_requires_a_reviewed_cwd_hint() {
+        let root = tempfile::tempdir().unwrap();
+        let inner = root.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let registry = WorkspaceRegistry::default();
+        let root_path = registry.authorize(root.path()).unwrap();
+        let session = ShellSession::new(to_canon(&root_path), WorkspaceEnv::Local);
+        let moved = session
+            .run(
+                "cd inner".into(),
+                None,
+                None,
+                Duration::from_secs(3),
+                &registry,
+                &Foreground::default(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(moved.cwd_after, to_canon(root_path.join("inner")));
+
+        let marker = root_path.join("ran");
+        for hint in [None, Some(String::new()), Some("   ".into())] {
+            let Err(error) = session.run(
+                format!("touch '{}'", marker.display()),
+                hint.clone(),
+                None,
+                Duration::from_secs(3),
+                &registry,
+                &Foreground::default(),
+                true,
+            ) else {
+                panic!("expected conflict error for {hint:?}");
+            };
+            assert!(error.contains("conflict"), "{hint:?}: {error}");
+            assert!(!marker.exists(), "{hint:?}");
+            assert_eq!(session.current_cwd(), moved.cwd_after, "{hint:?}");
+        }
     }
 }

@@ -245,6 +245,9 @@ describe("draft items around a send", () => {
     expect(attachFile(files, newer)).toEqual([newer, files[1]]);
     const other = file("path-1-b", "path-b");
     expect(attachFile(files, other)).toEqual([...files, other]);
+    const slotless = file("file-2");
+    expect(attachFile(files, slotless)).toEqual([...files, slotless]);
+    expect(attachFile(files, file("file-1"))).toBe(files);
   });
 
   it("restores nothing once the message is in the history", async () => {

@@ -153,6 +153,9 @@ describe("redactSensitive", () => {
     "master_keyboard=qwerty",
     "https://api.key:443/x",
     "connect api.key:443",
+    "https://db.password:5432/app",
+    "pass: 5/10",
+    "pass: 98.5%",
     "app.secret.path=/etc/app",
     "PWD=/Users/dev/project",
     "SESSION=main",
@@ -192,6 +195,13 @@ describe("redactSensitive", () => {
     ["app.encryption.key=abc", "app.encryption.key=<REDACTED>"],
     ["api.key=abc", "api.key=<REDACTED>"],
     ["api.key: abc", "api.key=<REDACTED>"],
+    ["api.key:abcsecret", "api.key=<REDACTED>"],
+    ["api.key:abc def", "api.key=<REDACTED>"],
+    ["db.password:abc def", "db.password=<REDACTED>"],
+    ["api.key:123456", "api.key=<REDACTED>"],
+    ["pass=12345.67890.11111", "pass=<REDACTED>"],
+    ["pass: 12345.67890.11111", "pass=<REDACTED>"],
+    ["pass=12345.67890", "pass=<REDACTED>"],
     ["run stripe.private.key := abc now", "run stripe.private.key=<REDACTED> now"],
     ["process.env.API_KEY=abc", "process.env.API_KEY=<REDACTED>"],
     ["db.password:abc", "db.password=<REDACTED>"],
@@ -437,7 +447,18 @@ describe("structured JSON values", () => {
   it("leaves text that looks like its placeholders alone", () => {
     const fake = "\ufdd00\ufdd1 \ufdd09\ufdd1";
     expect(redactSensitive(fake)).toBe(fake);
-    expect(redactSensitive(`${fake} {"token":["a"]}`)).not.toContain('"a"');
+    expect(redactSensitive(`${fake} {"token":["a"]}`)).toBe(
+      `${fake} {"token":["<REDACTED>"]}`,
+    );
+    expect(redactSensitive('\ufdd0\ufdd00\ufdd1 {"token":["a"]}')).toBe(
+      '\ufdd0\ufdd00\ufdd1 {"token":["<REDACTED>"]}',
+    );
+    expect(redactSensitive('\ufdd0{"token":["a"]}')).toBe(
+      '\ufdd0{"token":["<REDACTED>"]}',
+    );
+    expect(redactSensitive('{"token":{"\ufdd00\ufdd1":"secret"}}')).toBe(
+      '{"token":{"\ufdd00\ufdd1":"<REDACTED>"}}',
+    );
   });
 
   const size = 160_000;
@@ -460,6 +481,7 @@ describe("structured JSON values", () => {
     ["dotted assignments", fill("api.key=a ")],
     ["pagination names", `${fill("next_page_")}x_token=a`],
     ["test summaries", `pass: 5${fill(" fail: 2")} x`],
+    ["sentinel placeholders", `${fill("\ufdd00\ufdd1")}{"token":["a"]}`],
   ])("handles %s in linear time", (_label, text) => {
     const start = performance.now();
     redactSensitive(text);
