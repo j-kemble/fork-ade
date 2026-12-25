@@ -37,7 +37,7 @@
     "@ai-sdk/groq": "^3.0.86",
     "@ai-sdk/openai": "^3.0.150",
     "@ai-sdk/openai-compatible": "^2.0.96",
-    "@ai-sdk/react": "^3.0.355",
+    "@ai-sdk/react": "^4.0.213",
     "@ai-sdk/xai": "^3.0.156",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
