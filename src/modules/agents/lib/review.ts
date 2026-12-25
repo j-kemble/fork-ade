@@ -1,4 +1,5 @@
-import { useChatStore } from "@/modules/ai/store/chatStore";
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { isChatBusy, useChatStore } from "@/modules/ai/store/chatStore";
 import {
   useManagedAgentsStore,
   type ManagedAgent,
@@ -25,12 +26,22 @@ function canReview(m: ManagedAgent): boolean {
 }
 
 function fireReview(m: ManagedAgent): void {
-  const store = useManagedAgentsStore.getState();
-  store.markReviewed(m.leafId);
-  store.setPhase(m.leafId, "reviewing");
   void (async () => {
     const { getOrCreateChat } = await import("@/modules/ai/store/chatRuntime");
+    const store = useManagedAgentsStore.getState();
+    const current = store.get(m.leafId);
+    if (!current || !canReview(current)) return;
+    if (useChatStore.getState().activeSessionId !== m.sessionId || isChatBusy(m.sessionId)) {
+      store.setPendingReview(m.leafId, true);
+      return;
+    }
     const chat = getOrCreateChat(m.sessionId);
+    if (isChatBusy(m.sessionId)) {
+      store.setPendingReview(m.leafId, true);
+      return;
+    }
+    store.markReviewed(m.leafId);
+    store.setPhase(m.leafId, "reviewing");
     void chat.sendMessage({
       role: "user",
       parts: [{ type: "text", text: buildReviewDirective(m) }],

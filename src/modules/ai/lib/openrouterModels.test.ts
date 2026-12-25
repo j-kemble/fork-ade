@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -10,17 +11,21 @@ import {
   loadOpenRouterCatalog,
   parseOpenRouterModels,
   toOpenRouterModelInfo,
-} from "./openrouterModels";
+} from "@/modules/ai/lib/openrouterModels";
 
 function responseFor(id: string, contextLength = 100_000) {
   const body = JSON.stringify({
     data: [{ id, context_length: contextLength, supported_parameters: [] }],
   });
-  return {
-    status: 200,
-    headers: {},
-    body: Array.from(new TextEncoder().encode(body)),
-  };
+  const encoder = new TextEncoder();
+  const head = encoder.encode(JSON.stringify({ status: 200, headers: [] }));
+  const payload = encoder.encode(body);
+  const frame = new ArrayBuffer(4 + head.length + payload.length);
+  new DataView(frame).setUint32(0, head.length);
+  const bytes = new Uint8Array(frame);
+  bytes.set(head, 4);
+  bytes.set(payload, 4 + head.length);
+  return frame;
 }
 
 function deferred<T>() {

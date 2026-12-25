@@ -1,4 +1,5 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { invoke } from "@tauri-apps/api/core";
 import type { UIMessage } from "@ai-sdk/react";
 import { LazyStore } from "@tauri-apps/plugin-store";
 
@@ -21,41 +22,87 @@ export type LoadedSessions = {
   activeId: string | null;
 };
 
+const KEY_MESSAGES = "messages";
+const operations = new Map<string, Promise<unknown>>();
+
+function sessionStore(id: string): LazyStore {
+  if (id.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(id))
+    throw new Error("Invalid session ID");
+  return new LazyStore(`fork-ade-ai-session-${id}.json`, {
+    defaults: {},
+    autoSave: false,
+  });
+}
+
+function serialize<T>(id: string, operation: () => Promise<T>): Promise<T> {
+  const next = (operations.get(id) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(operation);
+  operations.set(id, next);
+  const release = () => {
+    if (operations.get(id) === next) operations.delete(id);
+  };
+  void next.then(release, release);
+  return next;
+}
+
+function withSessionStore<T>(
+  id: string,
+  operation: (store: LazyStore) => Promise<T>,
+): Promise<T> {
+  return serialize(id, async () => {
+    const session = sessionStore(id);
+    try {
+      return await operation(session);
+    } finally {
+      await session.close();
+    }
+  });
+}
+
 export async function loadAll(): Promise<LoadedSessions> {
-  // One IPC roundtrip via entries() rather than two parallel get()s. Per-
-  // session messages are loaded lazily via `loadMessages` only when a
-  // session is opened, so cold boot stays at a single store call.
-  const entries = await store.entries();
-  let sessions: SessionMeta[] | undefined;
-  let activeId: string | null | undefined;
-  for (const [k, v] of entries) {
-    if (k === KEY_SESSIONS) sessions = v as SessionMeta[];
-    else if (k === KEY_ACTIVE) activeId = v as string | null;
-  }
+  const [sessions, activeId] = await Promise.all([
+    store.get<SessionMeta[]>(KEY_SESSIONS),
+    store.get<string | null>(KEY_ACTIVE),
+  ]);
   return { sessions: sessions ?? [], activeId: activeId ?? null };
 }
 
-export async function loadMessages(id: string): Promise<UIMessage[] | null> {
-  return (await store.get<UIMessage[]>(messagesKey(id))) ?? null;
+export function loadMessages(id: string): Promise<UIMessage[] | null> {
+  return withSessionStore(id, async (session) => {
+    const messages = await session.get<UIMessage[]>(KEY_MESSAGES);
+    if (messages != null) return messages;
+    const legacy = await store.get<UIMessage[]>(messagesKey(id));
+    if (legacy == null) return null;
+    await session.set(KEY_MESSAGES, legacy);
+    await session.save();
+    await store.delete(messagesKey(id));
+    await store.save();
+    return legacy;
+  });
 }
 
-export async function saveSessionsList(sessions: SessionMeta[]): Promise<void> {
-  await store.set(KEY_SESSIONS, sessions);
+export function saveSessionsList(sessions: SessionMeta[]): Promise<void> {
+  return serialize(":index", () => store.set(KEY_SESSIONS, sessions));
 }
 
-export async function saveActiveId(id: string | null): Promise<void> {
-  await store.set(KEY_ACTIVE, id);
+export function saveActiveId(id: string | null): Promise<void> {
+  return serialize(":index", () => store.set(KEY_ACTIVE, id));
 }
 
-export async function saveMessages(
-  id: string,
-  messages: UIMessage[],
-): Promise<void> {
-  await store.set(messagesKey(id), messages);
+export function saveMessages(id: string, messages: UIMessage[]): Promise<void> {
+  return withSessionStore(id, async (session) => {
+    await session.set(KEY_MESSAGES, messages);
+    await session.save();
+  });
 }
 
-export async function deleteSessionData(id: string): Promise<void> {
-  await store.delete(messagesKey(id));
+export function deleteSessionData(id: string): Promise<void> {
+  return serialize(id, async () => {
+    await invoke("ai_session_file_delete", { sessionId: id });
+    await store.delete(messagesKey(id));
+    await store.save();
+  });
 }
 
 export function newSessionId(): string {
@@ -65,17 +112,38 @@ export function newSessionId(): string {
 export function deriveTitle(messages: UIMessage[]): string {
   for (const m of messages) {
     if (m.role !== "user") continue;
-    for (const p of m.parts) {
-      if (p.type !== "text") continue;
-      const text = (p as { text: string }).text
+    let attachmentTitle: string | undefined;
+    for (const part of m.parts) {
+      if (part.type === "file") {
+        attachmentTitle ??=
+          part.filename ??
+          (part.mediaType.startsWith("image/")
+            ? "Image attachment"
+            : "File attachment");
+      }
+      if (part.type !== "text") continue;
+      const selection = /<selection[^>]*source="(editor|terminal)"/.exec(
+        part.text,
+      );
+      const filename = /<file[^>]*(?:name|path)="([^"]+)"/.exec(part.text)?.[1];
+      if (selection) {
+        attachmentTitle ??=
+          selection[1] === "editor" ? "Editor selection" : "Terminal selection";
+      }
+      if (filename) attachmentTitle ??= filename.split(/[\\/]/).pop();
+      const text = part.text
         .replace(/<terminal-context[\s\S]*?<\/terminal-context>\s*/g, "")
+        .replace(/<env[\s\S]*?<\/env>\s*/g, "")
         .replace(/<selection[\s\S]*?<\/selection>\s*/g, "")
         .replace(/<file[\s\S]*?<\/file>\s*/g, "")
         .trim();
-      if (!text) continue;
-      const first = text.split("\n")[0].trim();
-      return first.length > 40 ? `${first.slice(0, 40)}…` : first;
+      if (text) return truncateTitle(text.split("\n")[0].trim());
     }
+    if (attachmentTitle) return truncateTitle(attachmentTitle);
   }
   return "New chat";
+}
+
+function truncateTitle(title: string): string {
+  return title.length > 40 ? `${title.slice(0, 40)}…` : title;
 }

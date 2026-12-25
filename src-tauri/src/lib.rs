@@ -29,6 +29,36 @@ fn get_launch_files(state: State<'_, LaunchFiles>) -> Vec<String> {
     std::mem::take(&mut *state.0.lock().expect("LaunchFiles mutex poisoned"))
 }
 
+fn ai_session_filename(id: &str) -> Result<String, String> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err("invalid AI session ID".into());
+    }
+    Ok(format!("fork-ade-ai-session-{id}.json"))
+}
+
+fn remove_ai_session_file(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn ai_session_file_delete(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
+    let filename = ai_session_filename(&session_id)?;
+    let path = tauri_plugin_store::resolve_store_path(&app, filename)
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || remove_ai_session_file(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 enum LaunchEntry {
     Dir(PathBuf),
     File(PathBuf),
@@ -239,6 +269,7 @@ pub fn run() {
         .manage(pty::PtyState::default())
         .manage(control_state)
         .manage(shell::ShellState::default())
+        .manage(net::NetState::default())
         .manage(secrets::SecretsState::default())
         .manage(fs::watch::FsWatchState::default())
         .manage(history::HistoryState::default())
@@ -287,6 +318,7 @@ pub fn run() {
             fs::search::fs_search,
             fs::search::fs_list_files,
             fs::grep::fs_grep,
+            fs::grep::fs_grep_cancel,
             fs::grep::fs_grep_interactive,
             fs::grep::fs_glob,
             git::commands::git_resolve_repo,
@@ -311,6 +343,8 @@ pub fn run() {
             shell::shell_run_command,
             shell::shell_session_open,
             shell::shell_session_run,
+            shell::shell_session_cwd,
+            shell::shell_cancel,
             shell::shell_session_close,
             shell::shell_bg_spawn,
             shell::shell_bg_logs,
@@ -333,8 +367,10 @@ pub fn run() {
             secrets::secrets_delete,
             secrets::secrets_get_all,
             net::lm_ping,
+            ai_session_file_delete,
             net::ai_http_request,
             net::ai_http_stream,
+            net::ai_http_cancel,
             history::history_suggest,
             history::history_commands,
             history::history_record,
@@ -350,6 +386,9 @@ pub fn run() {
                 // Servers exit on stdin EOF, but destructors are not guaranteed
                 // on process exit; kill explicitly.
                 tauri::RunEvent::Exit => {
+                    if let Some(state) = app.try_state::<shell::ShellState>() {
+                        state.kill_all();
+                    }
                     if let Some(state) = app.try_state::<lsp::LspState>() {
                         state.kill_all();
                     }
@@ -397,8 +436,29 @@ pub fn run() {
 
 #[cfg(test)]
 mod launch_target_tests {
-    use super::{resolve_launch_target, LaunchEntry, LaunchTarget};
+    use super::{
+        ai_session_filename, remove_ai_session_file, resolve_launch_target, LaunchEntry,
+        LaunchTarget,
+    };
     use std::path::PathBuf;
+
+    #[test]
+    fn session_cleanup_validates_ids_and_removes_only_the_requested_file() {
+        let directory = tempfile::tempdir().unwrap();
+        for invalid in ["", "../other", "a/b", "a\\b", "C:foo", ".dot"] {
+            assert!(ai_session_filename(invalid).is_err());
+        }
+        let file = directory
+            .path()
+            .join(ai_session_filename("s-test_1").unwrap());
+        let other = directory.path().join("fork-ade-ai-sessions.json");
+        std::fs::write(&file, "chat").unwrap();
+        std::fs::write(&other, "index").unwrap();
+        remove_ai_session_file(&file).unwrap();
+        remove_ai_session_file(&file).unwrap();
+        assert!(!file.exists());
+        assert!(other.exists());
+    }
 
     #[test]
     fn no_entries_resolves_to_empty() {

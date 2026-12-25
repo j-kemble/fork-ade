@@ -1,6 +1,7 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 "use client";
 
+import { checkShellCommand } from "@/modules/ai/lib/security";
 import {
   Collapsible,
   CollapsibleContent,
@@ -50,6 +51,9 @@ const TOOL_META: Record<string, { label: string; icon: typeof File01Icon }> = {
   suggest_command: { label: "Suggest", icon: SparklesIcon },
   open_preview: { label: "Preview", icon: EyeIcon },
   run_subagent: { label: "Subagent", icon: RobotIcon },
+  spawn_coding_agent: { label: "Spawn coding agent", icon: RobotIcon },
+  send_to_agent: { label: "Send to agent", icon: RobotIcon },
+  read_agent_output: { label: "Read agent output", icon: RobotIcon },
   todo_write: { label: "Todos", icon: CheckListIcon },
 };
 
@@ -92,17 +96,17 @@ function deriveSummary(toolName: string, input: unknown): string | null {
       return str("command");
     case "bash_logs":
     case "bash_kill":
-      return str("id");
+      return typeof i.handle === "number" ? String(i.handle) : null;
     case "grep":
       return str("pattern") ?? str("query");
     case "glob":
       return str("pattern");
     case "suggest_command":
-      return str("intent") ?? str("description");
+      return str("command") ?? str("explanation");
     case "open_preview":
       return str("path") ?? str("url");
     case "run_subagent":
-      return str("agent") ?? str("task");
+      return [str("type"), str("description")].filter(Boolean).join(": ") || null;
     case "todo_write": {
       const items = Array.isArray(i.todos) ? i.todos : null;
       return items
@@ -152,7 +156,7 @@ const ToolImpl = ({
   const isError = state === "output-error";
   const open = defaultOpen ?? isError;
   const isHeavy = HEAVY_CONTENT_TOOLS.has(toolName);
-  // For heavy tools, only show details on error — never the streamed input
+  // For heavy tools, only show details on error - never the streamed input
   // body, which is huge and re-renders per token.
   const showInputBody = !isHeavy && Boolean(input);
   const showOutputBody = !isHeavy && output !== undefined;
@@ -222,7 +226,7 @@ const ToolImpl = ({
 };
 
 // For heavy tools, the only thing that should trigger a re-render is a
-// state transition or the path summary changing — NOT every input-content
+// state transition or the path summary changing - NOT every input-content
 // token. We compare the cheap derived summary instead of the input ref.
 export const Tool = memo(ToolImpl, (a, b) => {
   if (a.toolName !== b.toolName || a.state !== b.state) return false;
@@ -500,11 +504,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
   }
 
   if (toolName === "glob") {
-    const matches = Array.isArray(o.matches)
-      ? (o.matches as string[])
-      : Array.isArray(o.paths)
-        ? (o.paths as string[])
-        : [];
+    const matches = Array.isArray(o.hits) ? (o.hits as { path: string; rel: string }[]) : [];
     if (matches.length === 0) {
       return (
         <div className="text-[11px] italic text-muted-foreground">
@@ -515,8 +515,8 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     return (
       <div className="max-h-60 overflow-auto rounded bg-muted/30 px-2 py-1 font-mono text-[11px]">
         {matches.slice(0, 300).map((p) => (
-          <div key={p} className="truncate text-muted-foreground">
-            {p}
+          <div key={p.path} className="truncate text-muted-foreground">
+            {p.rel || p.path}
           </div>
         ))}
       </div>
@@ -561,14 +561,22 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     );
   }
 
+  if (toolName === "bash_logs" && typeof o.bytes === "string") {
+    return <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded bg-muted/30 p-2 font-mono text-[11px]">{o.bytes}</pre>;
+  }
+
+  if (toolName === "bash_kill" && typeof o.handle === "number") {
+    return <span className="font-mono text-[11px]">Stopped process {o.handle}</span>;
+  }
+
   if (toolName === "bash_background") {
-    const handle = typeof o.handle === "string" ? o.handle : null;
+    const handle = typeof o.handle === "number" ? o.handle : null;
     const cmd = typeof o.command === "string" ? o.command : "";
     return (
       <div className="space-y-0.5 font-mono text-[11px]">
         <div className="flex items-center gap-1.5">
           <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          {handle ? <span className="text-foreground">{handle}</span> : null}
+          {handle !== null ? <span className="text-foreground">{handle}</span> : null}
           <span className="text-muted-foreground">running</span>
         </div>
         {cmd ? (
@@ -692,7 +700,7 @@ function formatBytes(n: number): string {
 }
 
 function CodeBlockMini({ code }: { code: string; language: string }) {
-  // Tool input/output is debug-grade detail — JSON arrives pre-formatted and
+  // Tool input/output is debug-grade detail - JSON arrives pre-formatted and
   // file content is shown in the editor diff tab. Highlighting here is not
   // worth the parser hop.
   return (
@@ -710,10 +718,10 @@ function SuggestCommandCard({
   explanation: string | null;
 }) {
   const [inserted, setInserted] = useState(false);
+  const safety = checkShellCommand(command);
   const onInsert = () => {
-    const ok = useChatStore
-      .getState()
-      .live.injectIntoActivePty(command);
+    if (!safety.ok) return;
+    const ok = useChatStore.getState().live.injectIntoActivePty(command);
     if (ok) setInserted(true);
   };
   return (
@@ -728,7 +736,8 @@ function SuggestCommandCard({
         <button
           type="button"
           onClick={onInsert}
-          disabled={inserted}
+          disabled={inserted || !safety.ok}
+          title={safety.ok ? undefined : safety.reason}
           className={cn(
             "shrink-0 flex items-center gap-1 px-2.5 text-[11px] font-medium",
             "border-l border-border/60",
@@ -750,7 +759,7 @@ function SuggestCommandCard({
   );
 }
 
-// Compatibility re-exports — the previous API exposed these subcomponents,
+// Compatibility re-exports - the previous API exposed these subcomponents,
 // but the new compact <Tool /> takes everything via props. Kept as no-ops
 // to avoid breaking accidental imports.
 export const ToolHeader = () => null;

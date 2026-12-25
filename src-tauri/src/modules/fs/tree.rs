@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
@@ -131,86 +132,89 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 /// opts into the per-entry `gitignored` flag; off by default so non-explorer
 /// callers pay nothing.
 #[tauri::command]
-pub fn fs_read_dir(
+pub async fn fs_read_dir(
     path: String,
     show_hidden: bool,
     git_decorations: Option<bool>,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<Vec<DirEntry>, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root = resolve_path(&path, &workspace);
-    let read = std::fs::read_dir(&root).map_err(|e| {
-        log::debug!("fs_read_dir({}) failed: {e}", root.display());
-        e.to_string()
-    })?;
+    super::blocking(move || {
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let root = resolve_path(&path, &workspace);
+        let read = std::fs::read_dir(&root).map_err(|e| {
+            log::debug!("fs_read_dir({}) failed: {e}", root.display());
+            e.to_string()
+        })?;
 
-    // Gate on a real repo: outside one the walk is pointless and would probe
-    // each child for a nested `.git`, which trips macOS folder-access prompts.
-    let git_decorations = git_decorations.unwrap_or(false) && in_git_repo(&root);
-    let git_visible = if git_decorations {
-        git_non_ignored_names(&root, show_hidden)
-    } else {
-        HashSet::new()
-    };
-
-    let mut entries: Vec<DirEntry> = read
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-
-            // `metadata()` follows symlinks → it returns the target's stat in
-            // one syscall (file_type + size + mtime all derived from it). We
-            // fall back to `symlink_metadata` for broken symlinks so we don't
-            // silently drop them from the listing.
-            let (meta, was_symlink) = match std::fs::metadata(entry.path()) {
-                Ok(m) => (Some(m), false),
-                Err(_) => (entry.metadata().ok(), true),
-            };
-            let meta = meta?;
-
-            let kind = if was_symlink {
-                EntryKind::Symlink
-            } else if meta.is_dir() {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            };
-
-            if name.starts_with('.') && !show_hidden {
-                return None;
-            }
-
-            let size = meta.len();
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
-
-            let gitignored = git_decorations && !git_visible.contains(&name);
-            Some(DirEntry {
-                name,
-                kind,
-                size,
-                mtime,
-                gitignored,
-            })
-        })
-        .collect();
-
-    entries.sort_by(|a, b| {
-        let rank = |k: &EntryKind| match k {
-            EntryKind::Dir => 0,
-            EntryKind::Symlink => 1,
-            EntryKind::File => 2,
+        // Gate on a real repo: outside one the walk is pointless and would probe
+        // each child for a nested `.git`, which trips macOS folder-access prompts.
+        let git_decorations = git_decorations.unwrap_or(false) && in_git_repo(&root);
+        let git_visible = if git_decorations {
+            git_non_ignored_names(&root, show_hidden)
+        } else {
+            HashSet::new()
         };
-        rank(&a.kind)
-            .cmp(&rank(&b.kind))
-            .then_with(|| natural_cmp(&a.name, &b.name))
-    });
 
-    Ok(entries)
+        let mut entries: Vec<DirEntry> = read
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+
+                // `metadata()` follows symlinks → it returns the target's stat in
+                // one syscall (file_type + size + mtime all derived from it). We
+                // fall back to `symlink_metadata` for broken symlinks so we don't
+                // silently drop them from the listing.
+                let (meta, was_symlink) = match std::fs::metadata(entry.path()) {
+                    Ok(m) => (Some(m), false),
+                    Err(_) => (entry.metadata().ok(), true),
+                };
+                let meta = meta?;
+
+                let kind = if was_symlink {
+                    EntryKind::Symlink
+                } else if meta.is_dir() {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                };
+
+                if name.starts_with('.') && !show_hidden {
+                    return None;
+                }
+
+                let size = meta.len();
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+
+                let gitignored = git_decorations && !git_visible.contains(&name);
+                Some(DirEntry {
+                    name,
+                    kind,
+                    size,
+                    mtime,
+                    gitignored,
+                })
+            })
+            .collect();
+
+        entries.sort_by(|a, b| {
+            let rank = |k: &EntryKind| match k {
+                EntryKind::Dir => 0,
+                EntryKind::Symlink => 1,
+                EntryKind::File => 2,
+            };
+            rank(&a.kind)
+                .cmp(&rank(&b.kind))
+                .then_with(|| natural_cmp(&a.name, &b.name))
+        });
+
+        Ok(entries)
+    })
+    .await
 }
 
 /// Lists immediate subdirectories of `path`. Kept for the CwdBreadcrumb.
@@ -218,33 +222,36 @@ pub fn fs_read_dir(
 /// Symlinks to directories are included (matches shell `cd` semantics).
 /// Hidden entries are filtered by dot-prefix only.
 #[tauri::command]
-pub fn list_subdirs(
+pub async fn list_subdirs(
     path: String,
     show_hidden: bool,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<Vec<String>, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root = resolve_path(&path, &workspace);
-    let read = std::fs::read_dir(&root).map_err(|e| {
-        log::debug!("list_subdirs({}) read_dir failed: {e}", root.display());
-        e.to_string()
-    })?;
+    super::blocking(move || {
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let root = resolve_path(&path, &workspace);
+        let read = std::fs::read_dir(&root).map_err(|e| {
+            log::debug!("list_subdirs({}) read_dir failed: {e}", root.display());
+            e.to_string()
+        })?;
 
-    let mut dirs: Vec<String> = read
-        .filter_map(Result::ok)
-        .filter(|entry| match entry.file_type() {
-            Ok(t) if t.is_dir() => true,
-            Ok(t) if t.is_symlink() => std::fs::metadata(entry.path())
-                .map(|m| m.is_dir())
-                .unwrap_or(false),
-            _ => false,
-        })
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| show_hidden || !name.starts_with('.'))
-        .collect();
+        let mut dirs: Vec<String> = read
+            .filter_map(Result::ok)
+            .filter(|entry| match entry.file_type() {
+                Ok(t) if t.is_dir() => true,
+                Ok(t) if t.is_symlink() => std::fs::metadata(entry.path())
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false),
+                _ => false,
+            })
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| show_hidden || !name.starts_with('.'))
+            .collect();
 
-    dirs.sort_by(|a, b| natural_cmp(a, b));
-    Ok(dirs)
+        dirs.sort_by(|a, b| natural_cmp(a, b));
+        Ok(dirs)
+    })
+    .await
 }
 
 #[cfg(test)]

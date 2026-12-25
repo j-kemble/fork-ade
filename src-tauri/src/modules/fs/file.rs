@@ -1,7 +1,11 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
-use std::{fs, io::Write};
+use std::{
+    fs,
+    io::{Read, Write},
+};
 
 use serde::Serialize;
 use tauri::Emitter;
@@ -62,7 +66,10 @@ pub async fn fs_read_file(
     force: Option<bool>,
 ) -> Result<ReadResult, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
-    read_file_sync(&resolve_path(&path, &workspace), force.unwrap_or(false))
+    super::blocking(move || {
+        read_file_sync(&resolve_path(&path, &workspace), force.unwrap_or(false))
+    })
+    .await
 }
 
 fn read_file_sync(p: &Path, force: bool) -> Result<ReadResult, String> {
@@ -71,6 +78,9 @@ fn read_file_sync(p: &Path, force: bool) -> Result<ReadResult, String> {
         e.to_string()
     })?;
 
+    if !meta.is_file() {
+        return Err("path is not a regular file".into());
+    }
     let size = meta.len();
     let limit = if force {
         FORCE_MAX_READ_BYTES
@@ -81,10 +91,32 @@ fn read_file_sync(p: &Path, force: bool) -> Result<ReadResult, String> {
         return Ok(ReadResult::TooLarge { size, limit });
     }
 
-    let bytes = std::fs::read(p).map_err(|e| {
-        log::debug!("fs_read_file read({}) failed: {e}", p.display());
-        e.to_string()
-    })?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(p).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("path is not a regular file".into());
+    }
+    if meta.len() > limit {
+        return Ok(ReadResult::TooLarge {
+            size: meta.len(),
+            limit,
+        });
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let size = bytes.len() as u64;
+    if size > limit {
+        return Ok(ReadResult::TooLarge { size, limit });
+    }
 
     // Null-byte sniff on the first chunk. Not perfect (misses UTF-16 BOM
     // cases) but catches the common "this is a PNG" mistake cheaply.
@@ -110,17 +142,71 @@ struct FileWrittenEvent {
     source: Option<String>,
 }
 
-/// Atomic write via O_EXCL tempfile in the target's parent, then rename.
-/// The random suffix is what blocks pre-staged symlink attacks.
-fn write_atomic(target: &Path, content: &[u8]) -> std::io::Result<()> {
-    let parent = target.parent().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
-    })?;
+static WRITES: Mutex<()> = Mutex::new(());
+
+fn write_atomic(
+    target: &Path,
+    content: &[u8],
+    expected_mtime: Option<u64>,
+    expected_not_exists: bool,
+) -> std::io::Result<u64> {
+    use std::io::{Error, ErrorKind};
+
+    let parent = target
+        .parent()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "path has no parent"))?;
     let mut tmp = NamedTempFile::new_in(parent)?;
-    tmp.as_file_mut().write_all(content)?;
-    tmp.as_file_mut().sync_all()?;
-    tmp.persist(target).map_err(|e| e.error)?;
-    Ok(())
+    tmp.write_all(content)?;
+    let _guard = WRITES
+        .lock()
+        .map_err(|_| Error::other("file write lock poisoned"))?;
+    let original = match fs::symlink_metadata(target) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    match fs::metadata(target) {
+        Ok(metadata) if metadata.is_file() => {
+            tmp.as_file().set_permissions(metadata.permissions())?;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                tmp.as_file()
+                    .set_permissions(fs::Permissions::from_mode(0o644))?;
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    tmp.as_file().sync_all()?;
+    if expected_not_exists && original.is_some() {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            "conflict: file already exists",
+        ));
+    }
+    if let Some(expected) = expected_mtime {
+        let current = fs::symlink_metadata(target).ok();
+        if !current
+            .is_some_and(|metadata| metadata.is_file() && mtime_millis(&metadata) == expected)
+        {
+            return Err(Error::other("conflict: file changed since it was reviewed"));
+        }
+    }
+    let file = if expected_not_exists {
+        tmp.persist_noclobber(target).map_err(|error| {
+            if error.error.kind() == ErrorKind::AlreadyExists {
+                Error::new(ErrorKind::AlreadyExists, "conflict: file already exists")
+            } else {
+                error.error
+            }
+        })?
+    } else {
+        tmp.persist(target).map_err(|e| e.error)?
+    };
+    Ok(mtime_millis(&file.metadata()?))
 }
 
 /// Returns the new mtime so the editor can track disk state for conflict
@@ -131,20 +217,22 @@ pub async fn fs_write_file(
     content: String,
     workspace: Option<WorkspaceEnv>,
     source: Option<String>,
+    expected_mtime: Option<u64>,
+    expected_not_exists: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
-    let target = resolve_path(&path, &workspace);
-    let original_permissions = fs::metadata(&target).ok().map(|m| m.permissions());
-    write_atomic(&target, content.as_bytes()).map_err(|e| {
-        log::warn!("fs_write_file({}) failed: {e}", target.display());
-        e.to_string()
-    })?;
-
-    if let Some(perms) = original_permissions {
-        let _ = fs::set_permissions(&target, perms);
-    }
-    let mtime = fs::metadata(&target).map(|m| mtime_millis(&m)).unwrap_or(0);
+    let write_path = path.clone();
+    let mtime = super::blocking(move || {
+        write_atomic(
+            &resolve_path(&write_path, &workspace),
+            content.as_bytes(),
+            expected_mtime,
+            expected_not_exists.unwrap_or(false),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await?;
     let _ = app.emit(
         "fs:file-written",
         FileWrittenEvent {
@@ -161,38 +249,150 @@ pub async fn fs_canonicalize(
     path: String,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<String, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let p = resolve_path(&path, &workspace);
-    let canon = std::fs::canonicalize(&p).map_err(|e| e.to_string())?;
-    Ok(super::to_canon(&canon))
+    super::blocking(move || {
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let p = resolve_path(&path, &workspace);
+        let canon = std::fs::canonicalize(&p).map_err(|e| e.to_string())?;
+        canonical_display(&canon, &workspace)
+    })
+    .await
+}
+
+pub(crate) fn canonical_display(
+    canonical: &Path,
+    #[cfg_attr(not(windows), allow(unused_variables))] workspace: &WorkspaceEnv,
+) -> Result<String, String> {
+    let canonical = super::to_canon(canonical);
+    #[cfg(windows)]
+    if let WorkspaceEnv::Wsl { distro } = workspace {
+        return wsl_canonical_path(&canonical, distro);
+    }
+    Ok(canonical)
+}
+
+#[cfg(any(windows, test))]
+fn wsl_canonical_path(canonical: &str, distro: &str) -> Result<String, String> {
+    if let Some((drive, suffix)) = canonical.split_once(":/") {
+        if drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic() {
+            return Ok(format!("/mnt/{}/{suffix}", drive.to_ascii_lowercase()));
+        }
+    }
+    if let Some(unc) = canonical.strip_prefix("//") {
+        let mut parts = unc.splitn(3, '/');
+        let server = parts.next().unwrap_or_default();
+        let share = parts.next().unwrap_or_default();
+        if (server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$"))
+            && share.eq_ignore_ascii_case(distro)
+        {
+            return Ok(format!("/{}", parts.next().unwrap_or_default()));
+        }
+    }
+    Err("canonical path is outside the WSL workspace".into())
 }
 
 #[tauri::command]
 pub async fn fs_stat(path: String, workspace: Option<WorkspaceEnv>) -> Result<FileStat, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let p = resolve_path(&path, &workspace);
-    let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
-    // fs::metadata follows symlinks, so the link check needs symlink_metadata.
-    let kind = if std::fs::symlink_metadata(&p)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        StatKind::Symlink
-    } else if meta.is_dir() {
-        StatKind::Dir
-    } else {
-        StatKind::File
-    };
-    Ok(FileStat {
-        size: meta.len(),
-        mtime: mtime_millis(&meta),
-        kind,
+    super::blocking(move || {
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let p = resolve_path(&path, &workspace);
+        let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+        // fs::metadata follows symlinks, so the link check needs symlink_metadata.
+        let kind = if std::fs::symlink_metadata(&p)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            StatKind::Symlink
+        } else if meta.is_dir() {
+            StatKind::Dir
+        } else {
+            StatKind::File
+        };
+        Ok(FileStat {
+            size: meta.len(),
+            mtime: mtime_millis(&meta),
+            kind,
+        })
     })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wsl_canonical_paths_stay_in_their_distro() {
+        assert_eq!(
+            wsl_canonical_path("//wsl.localhost/Ubuntu/etc/passwd", "Ubuntu").unwrap(),
+            "/etc/passwd"
+        );
+        assert_eq!(
+            wsl_canonical_path("C:/Users/me", "Ubuntu").unwrap(),
+            "/mnt/c/Users/me"
+        );
+        assert!(wsl_canonical_path("//wsl$/Other/etc/passwd", "Ubuntu").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_at_a_symlink_preserves_its_target_permissions() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("link");
+        fs::write(&target, "original").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&target, &link).unwrap();
+
+        write_atomic(&link, b"updated", None, false).unwrap();
+        assert_eq!(fs::read(&link).unwrap(), b"updated");
+        assert_eq!(
+            fs::metadata(&link).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+    }
+
+    #[test]
+    fn detects_version_and_create_conflicts_without_replacing_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reviewed.txt");
+        let version = write_atomic(&path, b"first", None, true).unwrap();
+        assert!(write_atomic(&path, b"later", None, true)
+            .unwrap_err()
+            .to_string()
+            .contains("conflict"));
+        assert!(write_atomic(&path, b"later", Some(version + 1), false)
+            .unwrap_err()
+            .to_string()
+            .contains("conflict"));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        write_atomic(&path, b"later", Some(version), false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"later");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o644
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_fifo_without_opening_it_for_reading() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pipe");
+        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(read_file_sync(&path, false)
+            .err()
+            .unwrap()
+            .contains("regular file"));
+    }
 
     #[test]
     fn read_file_classifies_utf8_as_text() {
@@ -256,7 +456,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.txt");
         std::fs::write(&target, b"old").unwrap();
-        write_atomic(&target, b"new").unwrap();
+        write_atomic(&target, b"new", None, false).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
@@ -273,7 +473,7 @@ mod tests {
         let legacy = dir.path().join(".note.txt.fork-ade.tmp");
         symlink(&outside, &legacy).unwrap();
 
-        write_atomic(&target, b"payload").unwrap();
+        write_atomic(&target, b"payload", None, false).unwrap();
 
         assert_eq!(std::fs::read(&target).unwrap(), b"payload");
         // The pre-staged symlink target must not have been written through.

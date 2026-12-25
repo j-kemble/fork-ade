@@ -1,31 +1,39 @@
-import type { ProviderKeys } from "./keyring";
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { createProxyFetch, proxyFetch } from "@/modules/ai/lib/proxyFetch";
+import type { ProviderKeys } from "@/modules/ai/lib/keyring";
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+const STT_TIMEOUT_OPENAI_MS = 120_000;
 const STT_TIMEOUT_GROQ_MS = 30_000;
 const STT_TIMEOUT_WHISPERCPP_MS = 180_000;
 
-async function fetchWithTimeout(
-  input: RequestInfo | URL,
-  init: RequestInit = {},
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(input, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+const openAIFetch = createProxyFetch({
+  headerTimeoutMs: STT_TIMEOUT_OPENAI_MS,
+});
+const loopbackFetch = createProxyFetch({
+  allowPrivateNetwork: true,
+  loopbackOnly: true,
+  headerTimeoutMs: STT_TIMEOUT_WHISPERCPP_MS,
+});
+
+function deadline(timeout: number, signal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeout);
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
-async function transcribeOpenAI(blob: Blob, apiKey: string): Promise<string> {
+async function transcribeOpenAI(
+  blob: Blob,
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const [{ createOpenAI }, { experimental_transcribe: transcribe }] =
     await Promise.all([import("@ai-sdk/openai"), import("ai")]);
-  const openai = createOpenAI({ apiKey });
+  const openai = createOpenAI({ apiKey, fetch: openAIFetch });
   const buf = new Uint8Array(await blob.arrayBuffer());
   const { text } = await transcribe({
     model: openai.transcription("whisper-1"),
     audio: buf,
+    abortSignal: deadline(STT_TIMEOUT_OPENAI_MS, signal),
   });
   return text;
 }
@@ -35,6 +43,7 @@ async function transcribeViaRest(
   blob: Blob,
   apiKey: string | null,
   model: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const form = new FormData();
   form.append("file", blob, "audio.webm");
@@ -42,13 +51,14 @@ async function transcribeViaRest(
   form.append("response_format", "text");
 
   const headers: Record<string, string> = {};
-  if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  const res = await fetchWithTimeout(`${baseURL}/audio/transcriptions`, {
+  const res = await proxyFetch(`${baseURL}/audio/transcriptions`, {
     method: "POST",
     headers,
     body: form,
-  }, STT_TIMEOUT_GROQ_MS);
+    signal: deadline(STT_TIMEOUT_GROQ_MS, signal),
+  });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(
@@ -70,7 +80,8 @@ async function toWav(blob: Blob): Promise<Blob> {
     const view = new DataView(buffer);
 
     const writeStr = (offset: number, s: string) => {
-      for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+      for (let i = 0; i < s.length; i++)
+        view.setUint8(offset + i, s.charCodeAt(i));
     };
 
     writeStr(0, "RIFF");
@@ -90,7 +101,7 @@ async function toWav(blob: Blob): Promise<Blob> {
     let offset = 44;
     for (let i = 0; i < length; i++) {
       const s = Math.max(-1, Math.min(1, channel[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
       offset += 2;
     }
 
@@ -103,16 +114,19 @@ async function toWav(blob: Blob): Promise<Blob> {
 async function transcribeWhisperCpp(
   baseURL: string,
   blob: Blob,
+  signal?: AbortSignal,
 ): Promise<string> {
+  const requestSignal = deadline(STT_TIMEOUT_WHISPERCPP_MS, signal);
   const wav = await toWav(blob);
   const form = new FormData();
   form.append("file", wav, "audio.wav");
   form.append("response_format", "text");
 
-  const res = await fetchWithTimeout(`${baseURL}/inference`, {
+  const res = await loopbackFetch(`${baseURL}/inference`, {
     method: "POST",
     body: form,
-  }, STT_TIMEOUT_WHISPERCPP_MS);
+    signal: requestSignal,
+  });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(
@@ -133,7 +147,7 @@ function assertLoopbackUrl(baseURL: string): void {
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   const loopback =
     host === "localhost" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
-  if (!loopback) {
+  if (!loopback || (url.protocol !== "http:" && url.protocol !== "https:")) {
     throw new Error(
       "Whisper.cpp must run on a loopback address (localhost or 127.x.x.x) to keep transcription local.",
     );
@@ -147,27 +161,29 @@ export type SttOptions = {
 
 export async function transcribeAudio(
   blob: Blob,
-  provider: import("../config").SttProvider,
+  provider: import("@/modules/ai/config").SttProvider,
   apiKeys: ProviderKeys,
   options: SttOptions = {},
+  signal?: AbortSignal,
 ): Promise<string> {
   switch (provider) {
     case "openai": {
       const key = apiKeys.openai;
       if (!key) throw new Error("OpenAI API key is not configured");
-      return transcribeOpenAI(blob, key);
+      return transcribeOpenAI(blob, key, signal);
     }
     case "groq": {
       const key = apiKeys.groq;
       if (!key) throw new Error("Groq API key is not configured");
       const model = options.groqSttModel || "whisper-large-v3-turbo";
-      return transcribeViaRest(GROQ_BASE_URL, blob, key, model);
+      return transcribeViaRest(GROQ_BASE_URL, blob, key, model, signal);
     }
     case "whispercpp": {
       const baseURL =
-        options.whispercppBaseURL?.replace(/\/+$/, "") || "http://127.0.0.1:8080";
+        options.whispercppBaseURL?.replace(/\/+$/, "") ||
+        "http://127.0.0.1:8080";
       assertLoopbackUrl(baseURL);
-      return transcribeWhisperCpp(baseURL, blob);
+      return transcribeWhisperCpp(baseURL, blob, signal);
     }
   }
 }

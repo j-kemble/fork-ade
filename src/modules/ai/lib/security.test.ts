@@ -1,12 +1,13 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { describe, expect, it } from "vitest";
 import {
   checkReadable,
   checkReadableCanonical,
   checkShellCommand,
   checkWritable,
-} from "./security";
+} from "@/modules/ai/lib/security";
 
-describe("checkReadable — secret basenames", () => {
+describe("checkReadable - secret basenames", () => {
   it("blocks plain .env", () => {
     expect(checkReadable("/home/me/.env")).toMatchObject({ ok: false });
   });
@@ -71,7 +72,7 @@ describe("checkReadable — secret basenames", () => {
   });
 });
 
-describe("checkReadable — protected directories", () => {
+describe("checkReadable - protected directories", () => {
   it("blocks reads under ~/.ssh, .aws, .kube, .git", () => {
     expect(checkReadable("/home/me/.ssh/config")).toMatchObject({ ok: false });
     expect(checkReadable("/home/me/.aws/config")).toMatchObject({ ok: false });
@@ -117,7 +118,7 @@ describe("checkReadable — protected directories", () => {
   });
 });
 
-describe("checkReadable — path normalization", () => {
+describe("checkReadable - path normalization", () => {
   it("normalizes UNC and extended-length prefixes", () => {
     expect(checkReadable("\\\\?\\C:\\Users\\me\\.ssh\\id_rsa")).toMatchObject({
       ok: false,
@@ -134,7 +135,7 @@ describe("checkReadable — path normalization", () => {
   });
 });
 
-describe("checkReadableCanonical — symlink defense + always-recheck", () => {
+describe("checkReadableCanonical - symlink defense + always-recheck", () => {
   it("rechecks even when canonical equals input", async () => {
     const identity = async (p: string) => p;
     const r = await checkReadableCanonical("/etc/nginx/nginx.conf", identity);
@@ -162,7 +163,7 @@ describe("checkReadableCanonical — symlink defense + always-recheck", () => {
   });
 });
 
-describe("checkShellCommand — Trojan Source / bidi defense", () => {
+describe("checkShellCommand - Trojan Source / bidi defense", () => {
   it("rejects commands with U+202E (right-to-left override)", () => {
     const cmd = `ls /home/me${String.fromCharCode(0x202e)}; rm -rf /`;
     expect(checkShellCommand(cmd)).toMatchObject({ ok: false });
@@ -175,7 +176,7 @@ describe("checkShellCommand — Trojan Source / bidi defense", () => {
     expect(checkShellCommand(cmd)).toMatchObject({ ok: false });
   });
 
-  it("rejects commands with U+200E (LRM) — invisible direction mark", () => {
+  it("rejects commands with U+200E (LRM) - invisible direction mark", () => {
     expect(
       checkShellCommand(`echo ${String.fromCharCode(0x200e)} foo`),
     ).toMatchObject({ ok: false });
@@ -196,7 +197,7 @@ describe("checkShellCommand — Trojan Source / bidi defense", () => {
   });
 });
 
-describe("checkShellCommand — control-character / newline injection", () => {
+describe("checkShellCommand - control-character / newline injection", () => {
   it.each([
     ["LF", "echo safe\nwhoami"],
     ["CR", "echo safe\rwhoami"],
@@ -218,11 +219,11 @@ describe("checkShellCommand — control-character / newline injection", () => {
   });
 });
 
-describe("checkShellCommand — home directory rm guard", () => {
-  it("blocks rm -rf with ${HOME} (braces variant)", () => {
-    expect(checkShellCommand("rm -rf ${HOME}")).toMatchObject({ ok: false });
-    expect(checkShellCommand('rm -rf "${HOME}"')).toMatchObject({ ok: false });
-    expect(checkShellCommand("rm -rf ${HOME}/")).toMatchObject({ ok: false });
+describe("checkShellCommand - home directory rm guard", () => {
+  it("blocks rm -rf with a braced HOME variable", () => {
+    expect(checkShellCommand(`rm -rf \${HOME}`)).toMatchObject({ ok: false });
+    expect(checkShellCommand(`rm -rf "\${HOME}"`)).toMatchObject({ ok: false });
+    expect(checkShellCommand(`rm -rf \${HOME}/`)).toMatchObject({ ok: false });
   });
 
   it("blocks rm -rf on home subdirectories", () => {
@@ -233,7 +234,7 @@ describe("checkShellCommand — home directory rm guard", () => {
   it("blocks rm -rf when the home target is immediately followed by a pipe", () => {
     expect(checkShellCommand("rm -rf ~|cat")).toMatchObject({ ok: false });
     expect(checkShellCommand("rm -rf $HOME|cat")).toMatchObject({ ok: false });
-    expect(checkShellCommand("rm -rf ${HOME}|cat")).toMatchObject({ ok: false });
+    expect(checkShellCommand(`rm -rf \${HOME}|cat`)).toMatchObject({ ok: false });
   });
 
   it("does not block rm -rf on explicit absolute paths", () => {

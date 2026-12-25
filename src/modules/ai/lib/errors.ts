@@ -1,4 +1,6 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { redactSensitive } from "@/modules/ai/lib/redact";
+
 type ErrorDetails = {
   code: string | null;
   message: string;
@@ -56,7 +58,9 @@ function stringValue(value: unknown): string | null {
 }
 
 function sanitizeErrorMessage(message: string): string {
-  const redacted = message
+  const redacted = redactSensitive(message)
+    .replace(/<REDACTED(?::bearer)?>/g, (match) => match === "<REDACTED:bearer>" ? "Bearer [redacted]" : "[redacted]")
+    .replace(/<REDACTED:[^>]+>/g, "[redacted]")
     .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
     .replace(
       /\b(?:sk-(?:ant-|proj-)?|xai-|gsk_)[A-Za-z0-9_-]{8,}\b/g,

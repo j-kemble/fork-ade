@@ -1,26 +1,33 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { formatAiError } from "@/modules/ai/lib/errors";
+import type { ReadCacheEntry } from "@/modules/ai/lib/fileEdits";
 import { Chat, type UIMessage } from "@ai-sdk/react";
 import {
   type ChatTransport,
   lastAssistantMessageIsCompleteWithApprovalResponses,
 } from "ai";
-import { getModel, providerNeedsKey, type ModelId } from "../config";
+import { firePendingReviewForSession } from "@/modules/agents/lib/review";
 import { usePreferencesStore } from "@/modules/settings/preferences";
-import { BUILTIN_AGENTS } from "../lib/agents";
-import { useAgentsStore } from "./agentsStore";
-import { usePlanStore } from "./planStore";
-import { createContextAwareTransport } from "../lib/transport";
-import type { ToolContext } from "../tools/tools";
+import { BUILTIN_AGENTS } from "@/modules/ai/lib/agents";
+import { useAgentsStore } from "@/modules/ai/store/agentsStore";
+import { usePlanStore } from "@/modules/ai/store/planStore";
+import { createContextAwareTransport } from "@/modules/ai/lib/transport";
+import type { ToolContext } from "@/modules/ai/tools/tools";
 import {
   chats,
-  getActiveProviderKey,
+  chatSubscriptions,
+  envBySession,
+  flushPersist,
+  hasKeyForModel,
+  isChatBusy,
   seedMessages,
   touchChat,
+  trimChats,
   useChatStore,
-} from "./chatStore";
+} from "@/modules/ai/store/chatStore";
 
 function makeChat(sessionId: string): Chat<UIMessage> {
-  const readCache = new Map<string, { size: number; hash: number }>();
+  const readCache = new Map<string, ReadCacheEntry>();
   const toolContext: ToolContext = {
     getCwd: () => useChatStore.getState().live.getCwd(),
     getWorkspaceRoot: () => useChatStore.getState().live.getWorkspaceRoot(),
@@ -35,10 +42,15 @@ function makeChat(sessionId: string): Chat<UIMessage> {
     readAgentOutput: (leafId) =>
       useChatStore.getState().live.readLeafBuffer(leafId),
     readCache,
+    requirePinnedApprovals: true,
     getSessionId: () => sessionId,
   };
 
+  const envByUser =
+    envBySession.get(sessionId) ?? new Map<string, string | null>();
+  envBySession.set(sessionId, envByUser);
   const transport = createContextAwareTransport({
+    envByUser,
     getKeys: () => useChatStore.getState().apiKeys,
     toolContext,
     getModelId: () => useChatStore.getState().selectedModelId,
@@ -82,19 +94,26 @@ function makeChat(sessionId: string): Chat<UIMessage> {
     getCustomEndpoints: () => usePreferencesStore.getState().customEndpoints,
     getCustomEndpointKeys: () => useChatStore.getState().customEndpointKeys,
     onStep: (step) => {
-      useChatStore.getState().patchAgentMeta({ step });
+      useChatStore.getState().patchSessionAgentMeta(sessionId, { step });
     },
     onCompact: (info) => {
-      useChatStore.getState().patchAgentMeta({
+      useChatStore.getState().patchSessionAgentMeta(sessionId, {
         compactionNotice: { droppedCount: info.droppedCount, at: Date.now() },
       });
     },
     onFinishMeta: (info) => {
-      useChatStore.getState().patchAgentMeta({ hitStepCap: info.hitStepCap });
+      useChatStore
+        .getState()
+        .patchSessionAgentMeta(sessionId, { hitStepCap: info.hitStepCap });
     },
     onUsage: (delta) => {
-      const cur = useChatStore.getState().agentMeta.tokens;
-      useChatStore.getState().patchAgentMeta({
+      const cur = useChatStore.getState().agentMetaBySession[sessionId]
+        ?.tokens ?? {
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+      };
+      useChatStore.getState().patchSessionAgentMeta(sessionId, {
         tokens: {
           inputTokens: cur.inputTokens + delta.inputTokens,
           outputTokens: cur.outputTokens + delta.outputTokens,
@@ -109,18 +128,81 @@ function makeChat(sessionId: string): Chat<UIMessage> {
   const initialMessages = seedMessages.get(sessionId);
   seedMessages.delete(sessionId);
 
-  return new Chat<UIMessage>({
+  const chat = new Chat<UIMessage>({
     id: sessionId,
     transport,
     messages: initialMessages,
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onError: (e) => {
-      useChatStore.getState().patchAgentMeta({
+      useChatStore.getState().patchSessionAgentMeta(sessionId, {
         status: "error",
-        error: e instanceof Error ? e.message : String(e),
+        error: formatAiError(e),
       });
     },
   });
+  const persist = () =>
+    useChatStore.getState().persistMessages(sessionId, chat.messages);
+  const updateStatus = () => {
+    const state = useChatStore.getState();
+    const latestAssistant = chat.lastMessage;
+    const approvalsPending =
+      latestAssistant?.role === "assistant"
+        ? latestAssistant.parts.filter(
+            (part) => "state" in part && part.state === "approval-requested",
+          ).length
+        : 0;
+    const status =
+      approvalsPending > 0
+        ? "awaiting-approval"
+        : chat.status === "submitted"
+          ? "thinking"
+          : chat.status === "ready"
+            ? "idle"
+            : chat.status;
+    state.patchSessionAgentMeta(sessionId, {
+      status,
+      approvalsPending,
+      ...(status === "idle" ? { error: null, step: null } : {}),
+    });
+    if (chat.status === "ready" || chat.status === "error") {
+      persist();
+      flushPersist(sessionId);
+      if (status === "idle" || status === "error")
+        queueMicrotask(() => {
+          if (
+            status === "idle" &&
+            useChatStore.getState().activeSessionId === sessionId
+          ) {
+            firePendingReviewForSession(sessionId);
+          }
+          trimChats(sessionId);
+        });
+    }
+  };
+  const unlistenMessages = chat["~registerMessagesCallback"](() => {
+    persist();
+    if (
+      chat.status === "ready" ||
+      chat.lastMessage?.parts.some(
+        (p) => "state" in p && p.state === "approval-requested",
+      )
+    ) {
+      updateStatus();
+    }
+  }, 48);
+  const unlistenStatus = chat["~registerStatusCallback"](updateStatus);
+  chatSubscriptions.set(sessionId, () => {
+    unlistenMessages();
+    unlistenStatus();
+  });
+  if (
+    chat.lastMessage?.parts.some(
+      (p) => "state" in p && p.state === "approval-requested",
+    )
+  ) {
+    queueMicrotask(updateStatus);
+  }
+  return chat;
 }
 
 export function getOrCreateChat(sessionId: string): Chat<UIMessage> {
@@ -138,10 +220,7 @@ export async function sendMessage(text: string): Promise<boolean> {
   const state = useChatStore.getState();
   const sessionId = state.activeSessionId;
   if (!sessionId) return false;
-  if (
-    providerNeedsKey(getModel(state.selectedModelId as ModelId).provider) &&
-    !getActiveProviderKey()
-  )
+  if (isChatBusy(sessionId) || !hasKeyForModel(state.selectedModelId))
     return false;
   const c = getOrCreateChat(sessionId);
   await c.sendMessage({ text });

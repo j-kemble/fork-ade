@@ -873,10 +873,10 @@ export function useSourceControlPanel(
     setActionMessage(null);
     setActionError(null);
     try {
-      const [{ buildConfiguredLanguageModel }, { generateText }, diff] =
+      const [{ buildConfiguredLanguageModel }, { collectStreamText }, diff] =
         await Promise.all([
           import("@/modules/ai/lib/agent"),
-          import("ai"),
+          import("@/modules/ai/lib/collectStreamText"),
           native.gitDiff(repo.repoRoot, null, true),
         ]);
       const { text: diffText, truncated } = truncateDiff(diff.diffText);
@@ -897,7 +897,7 @@ export function useSourceControlPanel(
           openrouterModelId: selectedOpenrouterModelId ?? openrouterModelId,
         },
       );
-      const result = await generateText({
+      const result = await collectStreamText({
         model,
         system: COMMIT_MESSAGE_SYSTEM_PROMPT,
         prompt: buildCommitMessagePrompt(stagedEntries, diffText, truncated),
@@ -906,7 +906,7 @@ export function useSourceControlPanel(
       });
       let message = cleanCommitMessage(result.text);
       if (!isValidCommitMessage(message)) {
-        const repair = await generateText({
+        const repair = await collectStreamText({
           model,
           system: COMMIT_MESSAGE_SYSTEM_PROMPT,
           prompt: buildRepairCommitMessagePrompt(message, stagedEntries),

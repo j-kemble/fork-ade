@@ -1,18 +1,131 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, Response, StatusCode, Url};
-use serde::{Deserialize, Serialize};
-use tauri::ipc::Channel;
+use serde::Serialize;
+use tauri::ipc::{Channel, Response as IpcResponse};
+use tokio::sync::watch;
+
+use super::cancel::EarlyCancels;
 
 const MAX_REDIRECTS: usize = 10;
+
+const HEADER_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_HEADER_TIMEOUT_MS: u64 = 300_000;
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const BODY_CAP: usize = 16 * 1024 * 1024;
+const CANCELLED: &str = "request cancelled";
+
+#[derive(Default)]
+pub struct NetState {
+    in_flight: Mutex<Flights>,
+    clients: Mutex<Vec<(ClientKey, Instant, Client)>>,
+}
+
+#[derive(Default)]
+struct Flights {
+    active: HashMap<String, watch::Sender<bool>>,
+    early: EarlyCancels,
+}
+
+#[derive(PartialEq, Eq)]
+struct ClientKey {
+    host: String,
+    ips: Vec<IpAddr>,
+    timeout: Option<Duration>,
+}
+
+struct Flight<'a> {
+    state: &'a NetState,
+    id: Option<String>,
+    receiver: watch::Receiver<bool>,
+    _sender: Option<watch::Sender<bool>>,
+}
+
+impl NetState {
+    fn register(&self, id: Option<String>) -> Result<Flight<'_>, String> {
+        let (sender, receiver) = watch::channel(false);
+        let mut sender = Some(sender);
+        if let Some(id) = &id {
+            let mut flights = self.in_flight.lock().map_err(|e| e.to_string())?;
+            if flights.active.contains_key(id) {
+                return Err("duplicate request ID".into());
+            }
+            let registered = sender.take().unwrap();
+            if flights.early.take(id) {
+                let _ = registered.send(true);
+            }
+            flights.active.insert(id.clone(), registered);
+        }
+        Ok(Flight {
+            state: self,
+            id,
+            receiver,
+            _sender: sender,
+        })
+    }
+
+    fn client(
+        &self,
+        url: &Url,
+        mut ips: Vec<IpAddr>,
+        timeout: Option<Duration>,
+    ) -> Result<Client, String> {
+        ips.sort_unstable();
+        ips.dedup();
+        let key = ClientKey {
+            host: url.host_str().ok_or("missing host")?.to_ascii_lowercase(),
+            ips,
+            timeout,
+        };
+        let mut clients = self.clients.lock().map_err(|e| e.to_string())?;
+        clients.retain(|(_, created, _)| created.elapsed() < HEADER_TIMEOUT);
+        if let Some(index) = clients.iter().position(|(cached, _, _)| cached == &key) {
+            let entry = clients.remove(index);
+            let client = entry.2.clone();
+            clients.push(entry);
+            return Ok(client);
+        }
+        let client = hop_client(key.ips.clone(), timeout)?;
+        if clients.len() >= 16 {
+            clients.remove(0);
+        }
+        clients.push((key, Instant::now(), client.clone()));
+        Ok(client)
+    }
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            if let Ok(mut flights) = self.state.in_flight.lock() {
+                flights.active.remove(id);
+            }
+        }
+    }
+}
+
+async fn cancelled(receiver: &mut watch::Receiver<bool>) {
+    let _ = receiver.wait_for(|value| *value).await;
+}
+
+#[tauri::command]
+pub fn ai_http_cancel(state: tauri::State<'_, NetState>, request_id: String) {
+    if let Ok(mut flights) = state.in_flight.lock() {
+        if let Some(sender) = flights.active.get(&request_id) {
+            let _ = sender.send(true);
+        } else {
+            flights.early.record(request_id);
+        }
+    }
+}
 
 const HEADER_BLOCKLIST: &[&str] = &[
     "host",
@@ -301,25 +414,94 @@ async fn resolve_vetted(
     vet_addresses(ips, url.host_str().ok_or("missing host")?, allow_private)
 }
 
+#[derive(Clone, Copy)]
+struct RequestPolicy {
+    loopback_only: bool,
+    total_timeout: Option<Duration>,
+    header_timeout: Duration,
+}
+
+impl Default for RequestPolicy {
+    fn default() -> Self {
+        Self {
+            loopback_only: false,
+            total_timeout: None,
+            header_timeout: HEADER_TIMEOUT,
+        }
+    }
+}
+
+fn header_timeout(override_ms: Option<u64>) -> Duration {
+    override_ms.map_or(HEADER_TIMEOUT, |ms| {
+        Duration::from_millis(ms.clamp(1, MAX_HEADER_TIMEOUT_MS))
+    })
+}
+
+async fn await_headers<T>(
+    timeout: Duration,
+    response: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(timeout, response)
+        .await
+        .map_err(|_| "HTTP response headers timed out".to_string())?
+}
+
+#[cfg(test)]
 async fn send_following(
+    req: OutboundRequest,
+    allow_private: bool,
+    lookup: LookupFn,
+) -> Result<Response, String> {
+    let state = NetState::default();
+    let mut flight = state.register(None)?;
+    send_vetted(
+        req,
+        allow_private,
+        lookup,
+        &state,
+        RequestPolicy::default(),
+        &mut flight.receiver,
+    )
+    .await
+}
+
+async fn send_vetted(
     mut req: OutboundRequest,
     mut allow_private: bool,
     lookup: LookupFn,
+    state: &NetState,
+    policy: RequestPolicy,
+    cancel: &mut watch::Receiver<bool>,
 ) -> Result<Response, String> {
     let mut redirects = 0;
     loop {
-        let vetted = resolve_vetted(&req.url, allow_private, lookup).await?;
-        let client = hop_client(vetted.clone(), None)?;
+        let vetted = tokio::select! {
+            biased;
+            _ = cancelled(cancel) => return Err(CANCELLED.into()),
+            result = resolve_vetted(&req.url, allow_private, lookup) => result?,
+        };
+        if policy.loopback_only
+            && !vetted.iter().all(|ip| match ip {
+                IpAddr::V4(ip) => ip.is_loopback(),
+                IpAddr::V6(ip) => {
+                    ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+                }
+            })
+        {
+            return Err("HTTP request must stay on loopback".into());
+        }
+        let client = state.client(&req.url, vetted.clone(), policy.total_timeout)?;
         let mut request = client
             .request(req.method.clone(), req.url.clone())
             .headers(req.headers.clone());
         if let Some(body) = &req.body {
             request = request.body(body.clone());
         }
-        let resp = request
-            .send()
-            .await
-            .map_err(|e| e.without_url().to_string())?;
+        let resp = tokio::select! {
+            biased;
+            _ = cancelled(cancel) => return Err(CANCELLED.into()),
+            response = request.send() => response.map_err(|e| e.without_url().to_string())?,
+        };
         let status = resp.status();
         let Some(next) = redirect_target(status, resp.headers(), &req.url)? else {
             return Ok(resp);
@@ -351,112 +533,259 @@ pub async fn lm_ping(base_url: String) -> Result<u16, String> {
         .map_err(|e| e.without_url().to_string())
 }
 
-#[derive(Debug, Serialize)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub headers: HashMap<String, String>,
-    pub body: Vec<u8>,
+#[derive(Serialize)]
+struct ResponseHead {
+    status: u16,
+    headers: Vec<(String, String)>,
 }
 
-fn header_map_to_strings(headers: &HeaderMap) -> HashMap<String, String> {
-    let mut out = HashMap::with_capacity(headers.len());
-    for (k, v) in headers {
-        if let Ok(s) = v.to_str() {
-            out.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+fn response_head(response: &Response) -> Result<Vec<u8>, String> {
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.to_string(),
+                value.as_bytes().iter().copied().map(char::from).collect(),
+            )
+        })
+        .collect();
+    serde_json::to_vec(&ResponseHead {
+        status: response.status().as_u16(),
+        headers,
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn digit(byte: u8) -> Result<u8, String> {
+        match byte {
+            b'A'..=b'Z' => Ok(byte - b'A'),
+            b'a'..=b'z' => Ok(byte - b'a' + 26),
+            b'0'..=b'9' => Ok(byte - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("invalid base64 request body".into()),
         }
     }
-    out
+
+    let (chunks, remainder) = input.as_bytes().as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err("invalid base64 length".into());
+    }
+    let mut output = Vec::with_capacity(input.len() / 4 * 3);
+    let count = chunks.len();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let a = digit(chunk[0])?;
+        let b = digit(chunk[1])?;
+        output.push((a << 2) | (b >> 4));
+        match (chunk[2], chunk[3]) {
+            (b'=', b'=') if index + 1 == count && b & 15 == 0 => {}
+            (c, b'=') if index + 1 == count => {
+                let c = digit(c)?;
+                if c & 3 != 0 {
+                    return Err("invalid base64 padding".into());
+                }
+                output.push((b << 4) | (c >> 2));
+            }
+            (c, d) => {
+                let c = digit(c)?;
+                output.push((b << 4) | (c >> 2));
+                output.push((c << 6) | digit(d)?);
+            }
+        }
+    }
+    Ok(output)
+}
+
+fn request_body(
+    body: Option<Vec<u8>>,
+    text: Option<String>,
+    base64: Option<String>,
+) -> Result<Option<Vec<u8>>, String> {
+    match (body, text, base64) {
+        (body, None, None) => Ok(body),
+        (None, Some(text), None) => Ok(Some(text.into_bytes())),
+        (None, None, Some(encoded)) => decode_base64(&encoded).map(Some),
+        _ => Err("provide only one HTTP request body".into()),
+    }
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn ai_http_request(
+    state: tauri::State<'_, NetState>,
     url: String,
     method: String,
     headers: Option<HashMap<String, String>>,
     body: Option<Vec<u8>>,
+    body_text: Option<String>,
+    body_base64: Option<String>,
     allow_private_network: Option<bool>,
-) -> Result<HttpResponse, String> {
-    let req = parse_request(&url, &method, headers, body)?;
-    let resp = send_following(req, allow_private_network.unwrap_or(false), system_lookup).await?;
-    let status = resp.status().as_u16();
-    let headers = header_map_to_strings(resp.headers());
-    let body = resp
-        .bytes()
-        .await
-        .map_err(|e| e.without_url().to_string())?
-        .to_vec();
-    Ok(HttpResponse {
-        status,
+    request_id: Option<String>,
+) -> Result<IpcResponse, String> {
+    let req = parse_request(
+        &url,
+        &method,
         headers,
-        body,
-    })
+        request_body(body, body_text, body_base64)?,
+    )?;
+    buffered_request(
+        &state,
+        req,
+        allow_private_network.unwrap_or(false),
+        request_id,
+    )
+    .await
+    .map(IpcResponse::new)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum AiStreamEvent {
-    Headers {
-        status: u16,
-        headers: HashMap<String, String>,
-    },
-    Chunk {
-        bytes: Vec<u8>,
-    },
-    End,
-    Error {
-        message: String,
-    },
+async fn buffered_request(
+    state: &NetState,
+    req: OutboundRequest,
+    allow_private: bool,
+    request_id: Option<String>,
+) -> Result<Vec<u8>, String> {
+    let mut flight = state.register(request_id)?;
+    tokio::time::timeout(HEADER_TIMEOUT, async {
+        let policy = RequestPolicy {
+            total_timeout: Some(HEADER_TIMEOUT),
+            ..RequestPolicy::default()
+        };
+        let response = send_vetted(
+            req,
+            allow_private,
+            system_lookup,
+            state,
+            policy,
+            &mut flight.receiver,
+        )
+        .await?;
+        let head = response_head(&response)?;
+        let mut output = (head.len() as u32).to_be_bytes().to_vec();
+        output.extend(head);
+        let body_start = output.len();
+        let mut stream = response.bytes_stream();
+        loop {
+            let item = tokio::select! {
+                biased;
+                _ = cancelled(&mut flight.receiver) => return Err(CANCELLED.into()),
+                item = stream.next() => item,
+            };
+            let Some(item) = item else { break };
+            let bytes = item.map_err(|e| e.without_url().to_string())?;
+            if bytes.len() > BODY_CAP - (output.len() - body_start) {
+                return Err("HTTP response exceeds 16 MiB".into());
+            }
+            output.extend_from_slice(&bytes);
+        }
+        Ok(output)
+    })
+    .await
+    .map_err(|_| "HTTP request timed out".to_string())?
+}
+
+fn frame(tag: u8, bytes: &[u8]) -> IpcResponse {
+    let mut data = Vec::with_capacity(1 + bytes.len());
+    data.push(tag);
+    data.extend_from_slice(bytes);
+    IpcResponse::new(data)
 }
 
 async fn run_stream(
     req: OutboundRequest,
     allow_private: bool,
-    on_event: &Channel<AiStreamEvent>,
+    policy: RequestPolicy,
+    flight: &mut Flight<'_>,
+    on_event: &Channel<IpcResponse>,
 ) -> Result<(), String> {
-    let resp = send_following(req, allow_private, system_lookup).await?;
-    let status = resp.status().as_u16();
-    let headers = header_map_to_strings(resp.headers());
-    if on_event
-        .send(AiStreamEvent::Headers { status, headers })
-        .is_err()
-    {
+    let response = await_headers(
+        policy.header_timeout,
+        send_vetted(
+            req,
+            allow_private,
+            system_lookup,
+            flight.state,
+            policy,
+            &mut flight.receiver,
+        ),
+    )
+    .await?;
+    if on_event.send(frame(1, &response_head(&response)?)).is_err() {
         return Ok(());
     }
-    let mut stream = resp.bytes_stream();
-    while let Some(item) = stream.next().await {
-        let chunk = item.map_err(|e| e.without_url().to_string())?;
-        if on_event
-            .send(AiStreamEvent::Chunk {
-                bytes: chunk.to_vec(),
-            })
-            .is_err()
-        {
+    let mut stream = response.bytes_stream();
+    loop {
+        let item = tokio::select! {
+            biased;
+            _ = cancelled(&mut flight.receiver) => return Ok(()),
+            item = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => {
+                item.map_err(|_| "HTTP stream timed out waiting for data".to_string())?
+            }
+        };
+        let Some(item) = item else { break };
+        let bytes = item.map_err(|e| e.without_url().to_string())?;
+        if on_event.send(frame(2, &bytes)).is_err() {
             return Ok(());
         }
     }
-    let _ = on_event.send(AiStreamEvent::End);
+    let _ = on_event.send(frame(3, &[]));
     Ok(())
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn ai_http_stream(
+    state: tauri::State<'_, NetState>,
     url: String,
     method: String,
     headers: Option<HashMap<String, String>>,
     body: Option<Vec<u8>>,
+    body_text: Option<String>,
+    body_base64: Option<String>,
     allow_private_network: Option<bool>,
-    on_event: Channel<AiStreamEvent>,
+    loopback_only: Option<bool>,
+    header_timeout_ms: Option<u64>,
+    request_id: Option<String>,
+    on_event: Channel<IpcResponse>,
 ) -> Result<(), String> {
-    let result = match parse_request(&url, &method, headers, body) {
-        Ok(req) => run_stream(req, allow_private_network.unwrap_or(false), &on_event).await,
-        Err(e) => Err(e),
+    let policy = RequestPolicy {
+        loopback_only: loopback_only.unwrap_or(false),
+        header_timeout: header_timeout(header_timeout_ms),
+        ..RequestPolicy::default()
     };
-    if let Err(message) = &result {
-        let _ = on_event.send(AiStreamEvent::Error {
-            message: message.clone(),
-        });
+    let req = request_body(body, body_text, body_base64)
+        .and_then(|body| parse_request(&url, &method, headers, body));
+    let mut flight = state.register(request_id)?;
+    let _ = stream_request(
+        req,
+        allow_private_network.unwrap_or(false),
+        policy,
+        &mut flight,
+        &on_event,
+    )
+    .await;
+    Ok(())
+}
+
+async fn stream_request(
+    req: Result<OutboundRequest, String>,
+    allow_private: bool,
+    policy: RequestPolicy,
+    flight: &mut Flight<'_>,
+    on_event: &Channel<IpcResponse>,
+) -> Result<(), String> {
+    let result = match req {
+        Ok(req) => run_stream(req, allow_private, policy, flight, on_event).await,
+        Err(error) => Err(error),
+    };
+    match result {
+        Err(error) if error != CANCELLED => {
+            let _ = on_event.send(frame(4, error.as_bytes()));
+            Err(error)
+        }
+        _ => Ok(()),
     }
-    result
 }
 
 #[cfg(test)]
@@ -471,6 +800,23 @@ mod tests {
     use std::time::Instant;
     use tauri::async_runtime::block_on;
     use IpKind::{Blocked, Loopback, Private, Public};
+
+    #[tokio::test(start_paused = true)]
+    async fn custom_header_timeout_allows_response_after_sixty_seconds() {
+        async fn slow_headers() -> Result<u16, String> {
+            tokio::time::sleep(Duration::from_secs(61)).await;
+            Ok(200)
+        }
+
+        assert!(await_headers(header_timeout(None), slow_headers())
+            .await
+            .is_err());
+        assert_eq!(
+            await_headers(header_timeout(Some(180_000)), slow_headers()).await,
+            Ok(200)
+        );
+        assert_eq!(header_timeout(Some(u64::MAX)), Duration::from_secs(300));
+    }
 
     #[test]
     fn ipv4_ranges_and_adjacent_addresses() {
@@ -1153,13 +1499,132 @@ mod tests {
         reply(status, &format!("Location: {destination}\r\n"), "")
     }
 
-    fn event_channel() -> (Channel<AiStreamEvent>, Receiver<AiStreamEvent>) {
+    #[derive(Debug, serde::Deserialize)]
+    struct TestHead {
+        status: u16,
+        headers: Vec<(String, String)>,
+    }
+
+    #[derive(Debug)]
+    struct Buffered {
+        status: u16,
+        headers: HashMap<String, String>,
+        body: Vec<u8>,
+    }
+
+    async fn request_test(
+        url: String,
+        method: String,
+        headers: Option<HashMap<String, String>>,
+        body: Option<Vec<u8>>,
+        allow_private: Option<bool>,
+    ) -> Result<Buffered, String> {
+        let req = parse_request(&url, &method, headers, body)?;
+        let bytes = buffered_request(
+            &NetState::default(),
+            req,
+            allow_private.unwrap_or(false),
+            None,
+        )
+        .await?;
+        let len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let head: TestHead = serde_json::from_slice(&bytes[4..4 + len]).unwrap();
+        Ok(Buffered {
+            status: head.status,
+            headers: head.headers.into_iter().collect(),
+            body: bytes[4 + len..].to_vec(),
+        })
+    }
+
+    async fn stream_test(
+        url: String,
+        method: String,
+        headers: Option<HashMap<String, String>>,
+        body: Option<Vec<u8>>,
+        allow_private: Option<bool>,
+        channel: Channel<IpcResponse>,
+    ) -> Result<(), String> {
+        let req = parse_request(&url, &method, headers, body);
+        let state = NetState::default();
+        let mut flight = state.register(None)?;
+        stream_request(
+            req,
+            allow_private.unwrap_or(false),
+            RequestPolicy::default(),
+            &mut flight,
+            &channel,
+        )
+        .await
+    }
+
+    #[derive(Debug)]
+    enum AiStreamEvent {
+        Headers {
+            status: u16,
+            headers: HashMap<String, String>,
+        },
+        Chunk {
+            bytes: Vec<u8>,
+        },
+        End,
+        Error {
+            message: String,
+        },
+    }
+
+    fn decode_frame(payload: tauri::ipc::InvokeResponseBody) -> AiStreamEvent {
+        let tauri::ipc::InvokeResponseBody::Raw(data) = payload else {
+            panic!("expected binary frame");
+        };
+        match data[0] {
+            1 => {
+                let head: TestHead = serde_json::from_slice(&data[1..]).unwrap();
+                AiStreamEvent::Headers {
+                    status: head.status,
+                    headers: head.headers.into_iter().collect(),
+                }
+            }
+            2 => AiStreamEvent::Chunk {
+                bytes: data[1..].to_vec(),
+            },
+            3 => AiStreamEvent::End,
+            4 => AiStreamEvent::Error {
+                message: String::from_utf8(data[1..].to_vec()).unwrap(),
+            },
+            tag => panic!("unexpected frame tag {tag}"),
+        }
+    }
+
+    fn event_channel() -> (Channel<IpcResponse>, Receiver<AiStreamEvent>) {
         let (tx, rx) = mpsc::channel();
         let channel = Channel::new(move |payload| {
-            tx.send(payload.deserialize::<AiStreamEvent>()?)
+            tx.send(decode_frame(payload))
                 .map_err(|e| tauri::Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, e)))
         });
         (channel, rx)
+    }
+
+    #[test]
+    fn decodes_binary_and_rejects_bad_base64() {
+        assert_eq!(decode_base64("AP+A").unwrap(), [0, 255, 128]);
+        assert_eq!(decode_base64("AA==").unwrap(), [0]);
+        assert_eq!(decode_base64("AAE=").unwrap(), [0, 1]);
+        for invalid in ["AAAA=", "AA==AAAA", "AB==", "AAF=", "A!=!"] {
+            assert!(decode_base64(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn cancellation_registration_is_cleaned_up() {
+        let state = NetState::default();
+        let mut flight = state.register(Some("id".into())).unwrap();
+        assert!(state.register(Some("id".into())).is_err());
+        state.in_flight.lock().unwrap().active["id"]
+            .send(true)
+            .unwrap();
+        block_on(cancelled(&mut flight.receiver));
+        drop(flight);
+        assert!(state.in_flight.lock().unwrap().active.is_empty());
     }
 
     fn fake_lookup(name: &str) -> io::Result<Vec<IpAddr>> {
@@ -1183,7 +1648,7 @@ mod tests {
         let response = reply("201 Created", "X-Test: sent\r\n", "x");
         let server = serve(local, vec![response.clone(), response]);
 
-        let buffered = block_on(ai_http_request(
+        let buffered = block_on(request_test(
             url.clone(),
             "GET".into(),
             None,
@@ -1196,7 +1661,7 @@ mod tests {
         assert_eq!(buffered.body, b"x");
 
         let (channel, events) = event_channel();
-        block_on(ai_http_stream(
+        block_on(stream_test(
             url,
             "GET".into(),
             None,
@@ -1222,9 +1687,28 @@ mod tests {
     fn loopback_requires_opt_in_without_connecting() {
         let local = listener();
         let url = url(&local, "127.0.0.1", "/");
-        let err = block_on(ai_http_request(url, "GET".into(), None, None, None)).unwrap_err();
+        let err = block_on(request_test(url, "GET".into(), None, None, None)).unwrap_err();
         assert!(err.contains("requires explicit opt-in"));
         assert_untouched(&local);
+    }
+
+    #[test]
+    fn client_cache_keys_the_full_vetted_address_set_and_expires_entries() {
+        let state = NetState::default();
+        let target = Url::parse("https://example.test").unwrap();
+        let a = "1.1.1.1".parse().unwrap();
+        let b = "8.8.8.8".parse().unwrap();
+        state.client(&target, vec![a, b], None).unwrap();
+        state.client(&target, vec![b, a], None).unwrap();
+        assert_eq!(state.clients.lock().unwrap().len(), 1);
+        state.client(&target, vec![a], None).unwrap();
+        state
+            .client(&target, vec![a], Some(HEADER_TIMEOUT))
+            .unwrap();
+        assert_eq!(state.clients.lock().unwrap().len(), 3);
+        state.clients.lock().unwrap()[0].1 -= HEADER_TIMEOUT;
+        state.client(&target, vec![a], None).unwrap();
+        assert_eq!(state.clients.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -1371,7 +1855,7 @@ mod tests {
             let headers = PAYLOAD_HEADERS
                 .map(|name| (name.into(), "test-value".into()))
                 .into();
-            let response = block_on(ai_http_request(
+            let response = block_on(request_test(
                 first,
                 "POST".into(),
                 Some(headers),
@@ -1410,7 +1894,7 @@ mod tests {
                 responses.push(reply("200 OK", "", ""));
             }
             let server = serve(local, responses);
-            let result = block_on(ai_http_request(first, "GET".into(), None, None, Some(true)));
+            let result = block_on(request_test(first, "GET".into(), None, None, Some(true)));
             if last_hop_redirects {
                 assert_eq!(result.unwrap_err(), "too many redirects");
             } else {
@@ -1431,7 +1915,7 @@ mod tests {
         received_headers: bool,
     ) -> String {
         let (channel, events) = event_channel();
-        let error = block_on(ai_http_stream(
+        let error = block_on(stream_test(
             url,
             "GET".into(),
             headers,
@@ -1505,7 +1989,7 @@ mod tests {
         let response = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 10\r\n\r\nx";
         let server = serve(local, vec![response.into(), response.into()]);
 
-        let buffered_error = block_on(ai_http_request(
+        let buffered_error = block_on(request_test(
             endpoint.clone(),
             "GET".into(),
             None,
@@ -1529,7 +2013,7 @@ mod tests {
             let server = serve(local, vec![reply("200 OK", "", "x")]);
             let (tx, rx) = mpsc::channel();
             let channel = Channel::new(move |payload| {
-                let event = payload.deserialize::<AiStreamEvent>()?;
+                let event = decode_frame(payload);
                 let reject = matches!(
                     (&event, fail_on_headers),
                     (AiStreamEvent::Headers { .. }, true) | (AiStreamEvent::Chunk { .. }, false)
@@ -1541,7 +2025,7 @@ mod tests {
                 Ok(())
             });
 
-            let result = block_on(ai_http_stream(
+            let result = block_on(stream_test(
                 endpoint,
                 "GET".into(),
                 None,

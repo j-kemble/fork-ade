@@ -1,3 +1,5 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { useChatStore } from "@/modules/ai/store/chatStore";
 import { endpointIdFromCompatModel } from "@/modules/ai/config";
 import { getCustomEndpointKey, getKey } from "@/modules/ai/lib/keyring";
 import { lspFormatDocument, useLspExtension } from "@/modules/lsp";
@@ -126,7 +128,10 @@ export const EditorPane = memo(
 
     useEffect(() => {
       let cancelled = false;
+      let generation = 0;
       const refresh = async () => {
+        const version = ++generation;
+        apiKeyRef.current = null;
         const s = usePreferencesStore.getState();
         const provider = s.autocompleteProvider;
         if (
@@ -141,11 +146,11 @@ export const EditorPane = memo(
         if (provider === "openai-compatible") {
           const eid = endpointIdFromCompatModel(s.autocompleteModelId);
           const k = eid ? await getCustomEndpointKey(eid) : null;
-          if (!cancelled) apiKeyRef.current = k;
+          if (!cancelled && version === generation) apiKeyRef.current = k;
           return;
         }
         const k = await getKey(provider);
-        if (!cancelled) apiKeyRef.current = k;
+        if (!cancelled && version === generation) apiKeyRef.current = k;
       };
       void refresh();
       let unlistenKeys: (() => void) | undefined;
@@ -358,7 +363,7 @@ export const EditorPane = memo(
               trigger: s.autocompleteTrigger,
               provider: p,
               modelId,
-              apiKey: apiKeyRef.current,
+              apiKey: compatEp ? useChatStore.getState().customEndpointKeys[compatEp.id] ?? null : apiKeyRef.current,
               lmstudioBaseURL: s.lmstudioBaseURL,
               mlxBaseURL: s.mlxBaseURL,
               ollamaBaseURL: s.ollamaBaseURL,
@@ -435,12 +440,13 @@ export const EditorPane = memo(
       void resolveLanguage(resolvePath).catch(() => {});
     }, [path, overrideLanguage]);
 
+    const syntaxTooLarge = doc.status === "ready" && doc.size > SYNTAX_MAX_BYTES;
     useEffect(() => {
       const ext =
         overrideLanguage || (path.split(".").pop()?.toLowerCase() ?? null);
       languageRef.current = ext;
       if (doc.status !== "ready") return;
-      if (doc.size > SYNTAX_MAX_BYTES) {
+      if (syntaxTooLarge) {
         setLangId(null);
         const view = cmRef.current?.view;
         view?.dispatch({ effects: languageCompartment.reconfigure([]) });
@@ -468,7 +474,7 @@ export const EditorPane = memo(
       return () => {
         cancelled = true;
       };
-    }, [path, doc.status, overrideLanguage]);
+    }, [path, doc.status, syntaxTooLarge, overrideLanguage]);
 
     useImperativeHandle(
       ref,

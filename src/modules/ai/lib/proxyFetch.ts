@@ -1,154 +1,166 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-/** Streaming events emitted by the Rust `ai_http_stream` command. */
-type AiStreamEvent =
-  | { kind: "headers"; status: number; headers: Record<string, string> }
-  | { kind: "chunk"; bytes: number[] }
-  | { kind: "end" }
-  | { kind: "error"; message: string };
+type ResponseHead = { status: number; headers: [string, string][] };
+const decoder = new TextDecoder();
 
-type RequestHeaders = Record<string, string>;
-
-function headerInitToRecord(
-  init: HeadersInit | undefined,
-): RequestHeaders | undefined {
-  if (!init) return undefined;
-  const out: RequestHeaders = {};
-  if (init instanceof Headers) {
-    init.forEach((value, key) => {
-      out[key] = value;
-    });
-  } else if (Array.isArray(init)) {
-    for (const [k, v] of init) out[k] = v;
-  } else {
-    for (const [k, v] of Object.entries(init)) out[k] = String(v);
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   }
-  return out;
+  return btoa(binary);
 }
 
-async function bodyToBytes(
-  body: BodyInit | null | undefined,
-): Promise<number[] | undefined> {
-  if (body == null) return undefined;
-  if (typeof body === "string") {
-    return Array.from(new TextEncoder().encode(body));
-  }
-  if (body instanceof ArrayBuffer) return Array.from(new Uint8Array(body));
-  if (ArrayBuffer.isView(body)) {
-    const view = body as ArrayBufferView;
-    return Array.from(
-      new Uint8Array(view.buffer, view.byteOffset, view.byteLength),
-    );
-  }
-  if (body instanceof Blob)
-    return Array.from(new Uint8Array(await body.arrayBuffer()));
-  // FormData / URLSearchParams / ReadableStream — uncommon for AI SDK calls.
-  const text = await new Response(body as BodyInit).text();
-  return Array.from(new TextEncoder().encode(text));
+export function decodeBufferedResponse(buffer: ArrayBuffer): Response {
+  if (buffer.byteLength < 4) throw new Error("Invalid HTTP proxy response");
+  const size = new DataView(buffer).getUint32(0);
+  if (size > buffer.byteLength - 4)
+    throw new Error("Invalid HTTP proxy headers");
+  const { status, headers } = JSON.parse(
+    decoder.decode(new Uint8Array(buffer, 4, size)),
+  ) as ResponseHead;
+  const body = isNullStatus(status) ? null : new Uint8Array(buffer, 4 + size);
+  return new Response(body, { status, headers });
+}
+
+function isNullStatus(status: number): boolean {
+  return status === 204 || status === 205 || status === 304;
 }
 
 export function createProxyFetch(
-  opts: { allowPrivateNetwork?: boolean } = {},
+  options: {
+    allowPrivateNetwork?: boolean;
+    loopbackOnly?: boolean;
+    headerTimeoutMs?: number;
+  } = {},
 ): typeof fetch {
-  const allowPrivate = opts.allowPrivateNetwork === true;
-  return async (input, init) => proxyFetchImpl(input, init, allowPrivate);
-}
+  return async (input, init) => {
+    const request = input instanceof Request ? input : undefined;
+    const url = request?.url ?? String(input);
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init?.headers ?? request?.headers);
+    const signal = init?.signal !== undefined ? init.signal : request?.signal;
+    signal?.throwIfAborted();
+    const body = init?.body ?? request?.body;
+    let bodyText: string | undefined;
+    let bodyBase64: string | undefined;
+    if (body != null) {
+      if (method === "GET" || method === "HEAD")
+        throw new TypeError(`${method} cannot have a body`);
+      const response = new Response(body);
+      const contentType = response.headers.get("content-type");
+      if (contentType && !headers.has("content-type"))
+        headers.set("content-type", contentType);
+      if (typeof body === "string") bodyText = body;
+      else
+        bodyBase64 = encodeBase64(new Uint8Array(await response.arrayBuffer()));
+    }
+    signal?.throwIfAborted();
+    const requestId = crypto.randomUUID();
 
-/** Backwards-compatible default — refuses private networks unless the caller
- *  explicitly opts in via {@link createProxyFetch}. */
-export const proxyFetch: typeof fetch = (input, init) =>
-  proxyFetchImpl(input, init, false);
+    return new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let receivedHeaders = false;
+      const channel = new Channel<ArrayBuffer>();
+      const cleanup = () => {
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        channel.onmessage = () => {};
+      };
+      const cancelUpstream = () => {
+        void invoke("ai_http_cancel", { requestId }).catch(() => {});
+      };
+      const fail = (error: unknown) => {
+        if (settled) return;
+        cleanup();
+        const reason =
+          error instanceof Error ? error : new Error(String(error));
+        if (controller) controller.error(reason);
+        else reject(reason);
+      };
+      const onAbort = () => {
+        fail(
+          signal?.reason ?? new DOMException("Request aborted", "AbortError"),
+        );
+        cancelUpstream();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
 
-async function proxyFetchImpl(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-  allowPrivateNetwork: boolean,
-): Promise<Response> {
-  const url = input instanceof URL ? input.toString() : String(input);
-  const method = (init?.method ?? "GET").toUpperCase();
-  const headers = headerInitToRecord(init?.headers);
-  const body = await bodyToBytes(init?.body);
-
-  const signal = init?.signal;
-  if (signal?.aborted) {
-    throw makeAbortError();
-  }
-
-  return new Promise<Response>((resolve, reject) => {
-    let resolved = false;
-    let streamController: ReadableStreamDefaultController<Uint8Array> | null =
-      null;
-    let cancelled = false;
-
-    const onAbort = () => {
-      cancelled = true;
-      if (!resolved) {
-        reject(makeAbortError());
-      } else if (streamController) {
+      channel.onmessage = (frame) => {
+        if (settled) return;
         try {
-          streamController.error(makeAbortError());
-        } catch {
-          /* already closed */
-        }
-      }
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-
-    const channel = new Channel<AiStreamEvent>();
-    channel.onmessage = (event) => {
-      if (cancelled) return;
-      switch (event.kind) {
-        case "headers": {
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              streamController = controller;
-            },
-            cancel() {
-              cancelled = true;
-            },
-          });
-          resolved = true;
-          resolve(
-            new Response(stream, {
-              status: event.status,
-              headers: new Headers(event.headers),
-            }),
-          );
-          break;
-        }
-        case "chunk": {
-          streamController?.enqueue(Uint8Array.from(event.bytes));
-          break;
-        }
-        case "end": {
-          streamController?.close();
-          break;
-        }
-        case "error": {
-          if (!resolved) {
-            reject(new Error(event.message));
-          } else {
-            streamController?.error(new Error(event.message));
+          const bytes = new Uint8Array(frame);
+          const data = bytes.subarray(1);
+          switch (bytes[0]) {
+            case 1: {
+              if (receivedHeaders)
+                throw new Error("Duplicate HTTP proxy headers");
+              receivedHeaders = true;
+              const { status, headers } = JSON.parse(
+                decoder.decode(data),
+              ) as ResponseHead;
+              if (isNullStatus(status) || method === "HEAD") {
+                const response = new Response(null, { status, headers });
+                cleanup();
+                resolve(response);
+                return;
+              }
+              const body = new ReadableStream<Uint8Array>({
+                start(streamController) {
+                  controller = streamController;
+                },
+                cancel() {
+                  cleanup();
+                  cancelUpstream();
+                },
+              });
+              resolve(new Response(body, { status, headers }));
+              break;
+            }
+            case 2:
+              if (!controller)
+                throw new Error("HTTP proxy sent data before headers");
+              controller.enqueue(data);
+              break;
+            case 3:
+              if (!controller)
+                throw new Error("HTTP proxy ended before headers");
+              cleanup();
+              controller.close();
+              break;
+            case 4:
+              fail(new Error(decoder.decode(data)));
+              break;
+            default:
+              throw new Error("Invalid HTTP proxy frame");
           }
-          break;
+        } catch (error) {
+          fail(error);
+          reject(error);
+          cancelUpstream();
         }
-      }
-    };
+      };
 
-    invoke("ai_http_stream", {
-      url,
-      method,
-      headers,
-      body,
-      allowPrivateNetwork,
-      onEvent: channel,
-    }).catch((e) => {
-      if (resolved) return; // headers already arrived; chunk-side error wins
-      reject(e instanceof Error ? e : new Error(String(e)));
+      void invoke("ai_http_stream", {
+        url,
+        method,
+        headers: Object.fromEntries(headers),
+        bodyText,
+        bodyBase64,
+        allowPrivateNetwork: options.allowPrivateNetwork === true,
+        loopbackOnly: options.loopbackOnly === true,
+        headerTimeoutMs: options.headerTimeoutMs,
+        requestId,
+        onEvent: channel,
+      }).catch(fail);
     });
-  });
+  };
 }
 
-function makeAbortError(): DOMException {
-  return new DOMException("Request aborted", "AbortError");
-}
+export const proxyFetch = createProxyFetch();
+export const localProxyFetch = createProxyFetch({
+  allowPrivateNetwork: true,
+  headerTimeoutMs: 180_000,
+});

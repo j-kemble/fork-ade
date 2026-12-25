@@ -1,43 +1,67 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { currentWorkspaceEnv, workspaceScopeKey } from "@/modules/workspace";
+import {
+  checkReadable,
+  checkReadableCanonical,
+} from "@/modules/ai/lib/security";
+import { clipUtf8 } from "@/modules/ai/lib/fileEdits";
 import type { UIMessage } from "@ai-sdk/react";
-import type { CustomEndpoint } from "../config";
-import { runAgentStream, type AgentUsageDelta } from "./agent";
-import type { ProviderKeys, CustomEndpointKeys } from "./keyring";
-import { formatAiError } from "./errors";
-import { markOpenRouterModelBatchOnly } from "./openrouterModels";
-import { native } from "./native";
-import type { ToolContext } from "../tools/tools";
+import type { CustomEndpoint } from "@/modules/ai/config";
+import { runAgentStream, type AgentUsageDelta } from "@/modules/ai/lib/agent";
+import type {
+  ProviderKeys,
+  CustomEndpointKeys,
+} from "@/modules/ai/lib/keyring";
+import { formatAiError } from "@/modules/ai/lib/errors";
+import { markOpenRouterModelBatchOnly } from "@/modules/ai/lib/openrouterModels";
+import { native } from "@/modules/ai/lib/native";
+import type { ToolContext } from "@/modules/ai/tools/tools";
 
 const FORK_ADE_MD_MAX_BYTES = 32 * 1024;
 type MemoryCacheEntry = { content: string | null; mtime: number };
 const projectMemoryCache = new Map<string, MemoryCacheEntry>();
 
-async function readForkAdeMd(
+export async function readForkAdeMd(
   workspaceRoot: string | null,
 ): Promise<string | null> {
   if (!workspaceRoot) return null;
-  const path = `${workspaceRoot.replace(/\/$/, "")}/FORK-ADE.md`;
-  const cached = projectMemoryCache.get(workspaceRoot);
+  const workspace = currentWorkspaceEnv();
+  const key = `${workspaceScopeKey(workspace)}:${workspaceRoot}`;
+  const cached = projectMemoryCache.get(key);
   if (cached && Date.now() - cached.mtime < 30_000) return cached.content;
+  let content: string | null = null;
   try {
-    const r = await native.readFile(path);
-    if (r.kind !== "text") {
-      projectMemoryCache.set(workspaceRoot, {
-        content: null,
-        mtime: Date.now(),
-      });
-      return null;
+    const canonicalize = (path: string) => native.canonicalize(path, workspace);
+    const root = await canonicalize(workspaceRoot);
+    const path = `${workspaceRoot.replace(/[\\/]$/, "")}/FORK-ADE.md`;
+    const safety = await checkReadableCanonical(path, canonicalize);
+    if (safety.ok) {
+      const canonical = await canonicalize(safety.canonical);
+      const comparable = (value: string) => {
+        const normalized = value.replace(/\\/g, "/").replace(/\/$/, "");
+        return workspace.kind === "local" &&
+          /^(?:[a-z]:|\/\/)/i.test(normalized)
+          ? normalized.toLowerCase()
+          : normalized;
+      };
+      if (
+        checkReadable(canonical).ok &&
+        comparable(canonical).startsWith(`${comparable(root)}/`)
+      ) {
+        const file = await native.readFile(canonical, workspace);
+        if (file.kind === "text")
+          content = clipUtf8(file.content, FORK_ADE_MD_MAX_BYTES);
+      }
     }
-    const content =
-      r.content.length > FORK_ADE_MD_MAX_BYTES
-        ? r.content.slice(0, FORK_ADE_MD_MAX_BYTES)
-        : r.content;
-    projectMemoryCache.set(workspaceRoot, { content, mtime: Date.now() });
-    return content;
   } catch {
-    projectMemoryCache.set(workspaceRoot, { content: null, mtime: Date.now() });
-    return null;
+    content = null;
   }
+  projectMemoryCache.delete(key);
+  projectMemoryCache.set(key, { content, mtime: Date.now() });
+  const oldest = projectMemoryCache.keys().next().value;
+  if (projectMemoryCache.size > 16 && oldest !== undefined)
+    projectMemoryCache.delete(oldest);
+  return content;
 }
 
 type LiveSnapshot = {
@@ -49,6 +73,7 @@ type LiveSnapshot = {
 
 type Deps = {
   getKeys: () => ProviderKeys;
+  envByUser?: Map<string, string | null>;
   toolContext: ToolContext;
   getModelId: () => string;
   getCustomInstructions: () => string;
@@ -82,16 +107,21 @@ type SendOptions = {
 };
 
 export function createContextAwareTransport(deps: Deps) {
+  const envByUser = deps.envByUser ?? new Map<string, string | null>();
   const run = async (options: SendOptions) => {
     const live = deps.getLive();
+    const modelId = deps.getModelId();
+    const openrouterModelId = deps.getOpenrouterModelId?.();
+    const keys = deps.getKeys();
+    const messagesForRun = injectStableEnv(
+      options.messages,
+      envByUser,
+      formatEnvBlock(live),
+    );
     const projectMemory = await readForkAdeMd(live.workspaceRoot);
-    const envBlock = formatEnvBlock(live);
-    const messagesForRun = envBlock
-      ? injectEnvIntoLastUser(options.messages, envBlock)
-      : options.messages;
     const result = await runAgentStream({
-      keys: deps.getKeys(),
-      modelId: deps.getModelId(),
+      keys,
+      modelId,
       customInstructions: deps.getCustomInstructions(),
       agentPersona: deps.getAgentPersona(),
       toolContext: deps.toolContext,
@@ -108,7 +138,7 @@ export function createContextAwareTransport(deps: Deps) {
       openaiCompatibleBaseURL: deps.getOpenaiCompatibleBaseURL?.(),
       openaiCompatibleModelId: deps.getOpenaiCompatibleModelId?.(),
       openaiCompatibleContextLimit: deps.getOpenaiCompatibleContextLimit?.(),
-      openrouterModelId: deps.getOpenrouterModelId?.(),
+      openrouterModelId,
       openrouterModelContextLimit: deps.getOpenrouterModelContextLimit?.(),
       openrouterModelSupportsTools: deps.getOpenrouterModelSupportsTools?.(),
       customEndpoints: deps.getCustomEndpoints?.(),
@@ -123,11 +153,12 @@ export function createContextAwareTransport(deps: Deps) {
       onError: (error) => {
         const message = formatAiError(error);
         if (
-          deps.getModelId() === "openrouter-custom" &&
+          modelId === "openrouter-custom" &&
+          deps.getKeys().openrouter === keys.openrouter &&
           /batch-only model|only available through the batch api/i.test(message)
         ) {
-          const modelId = deps.getOpenrouterModelId?.();
-          if (modelId) markOpenRouterModelBatchOnly(modelId);
+          if (openrouterModelId)
+            markOpenRouterModelBatchOnly(openrouterModelId);
         }
         return message;
       },
@@ -142,34 +173,42 @@ export function createContextAwareTransport(deps: Deps) {
   };
 }
 
-function injectEnvIntoLastUser(
+export function injectStableEnv(
   messages: UIMessage[],
-  envBlock: string,
+  envByUser: Map<string, string | null>,
+  env: string | null,
 ): UIMessage[] {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "user") continue;
-    const parts = m.parts as ReadonlyArray<{ type: string; text?: string }>;
-    let textIdx = -1;
-    for (let j = 0; j < parts.length; j++) {
-      if (parts[j].type === "text") {
-        textIdx = j;
-        break;
-      }
-    }
-    const nextParts =
-      textIdx === -1
-        ? [{ type: "text", text: envBlock }, ...parts]
-        : parts.map((p, idx) =>
-            idx === textIdx
-              ? { ...p, text: `${envBlock}\n\n${p.text ?? ""}` }
-              : p,
-          );
-    const out = messages.slice();
-    out[i] = { ...m, parts: nextParts } as UIMessage;
-    return out;
-  }
-  return messages;
+  let lastUser = messages.length - 1;
+  while (lastUser >= 0 && messages[lastUser].role !== "user") lastUser--;
+  const ids = new Set<string>();
+  const updated = messages.map((message, index): UIMessage => {
+    if (message.role !== "user") return message;
+    ids.add(message.id);
+    const textIndex = message.parts.findIndex((part) => part.type === "text");
+    const text = message.parts[textIndex];
+    if (text?.type === "text" && ENV_BLOCK_RE.test(text.text)) return message;
+    if (!envByUser.has(message.id))
+      envByUser.set(message.id, index === lastUser ? env : null);
+    const captured = envByUser.get(message.id);
+    if (!captured) return message;
+    const parts: UIMessage["parts"] =
+      text?.type === "text"
+        ? message.parts.map((part, current) =>
+            current === textIndex
+              ? { ...text, text: `${captured}\n\n${text.text}` }
+              : part,
+          )
+        : [{ type: "text", text: captured }, ...message.parts];
+    return { ...message, parts };
+  });
+  for (const id of envByUser.keys()) if (!ids.has(id)) envByUser.delete(id);
+  return updated;
+}
+
+const ENV_BLOCK_RE = /^<env>\n[\s\S]*?<\/env>\n*/;
+
+export function stripEnvBlock(text: string): string {
+  return text.replace(ENV_BLOCK_RE, "");
 }
 
 function formatEnvBlock(live: LiveSnapshot): string | null {

@@ -47,8 +47,18 @@ pub(crate) fn key(service: &str, account: &str) -> String {
 #[cfg(target_os = "linux")]
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    secure_store_dir(&dir).map_err(|error| error.to_string())?;
     Ok(dir.join("secrets.json"))
+}
+
+#[cfg(target_os = "linux")]
+fn secure_store_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
 #[cfg(target_os = "linux")]
@@ -76,22 +86,34 @@ pub(crate) fn write_store_at(
     map: &HashMap<String, String>,
 ) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::PermissionsExt;
 
-    let tmp = path.with_extension("json.tmp");
+    let dir = path.parent().ok_or("secrets file has no parent")?;
     let bytes = serde_json::to_vec(map).map_err(|e| e.to_string())?;
-
-    // 0600: only the owning user can read or write the secrets file.
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
         .map_err(|e| e.to_string())?;
-    f.write_all(&bytes).map_err(|e| e.to_string())?;
-    f.sync_all().map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn update_store(
+    app: &AppHandle,
+    state: &SecretsState,
+    update: impl FnOnce(&mut HashMap<String, String>),
+) -> Result<(), String> {
+    let mut guard = state.cache.lock().map_err(|e| e.to_string())?;
+    let mut next = match guard.as_ref() {
+        Some(map) => map.clone(),
+        None => read_store(app)?,
+    };
+    update(&mut next);
+    write_store(app, &next)?;
+    *guard = Some(next);
     Ok(())
 }
 
@@ -129,12 +151,16 @@ pub async fn secrets_get(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (app, state);
-        let e = entry(&service, &account)?;
-        match e.get_password() {
-            Ok(v) => Ok(Some(v)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(err.to_string()),
-        }
+        tauri::async_runtime::spawn_blocking(move || {
+            let e = entry(&service, &account)?;
+            match e.get_password() {
+                Ok(v) => Ok(Some(v)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(err) => Err(err.to_string()),
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 }
 
@@ -149,20 +175,19 @@ pub async fn secrets_set(
     #[cfg(target_os = "linux")]
     {
         let key = key(&service, &account);
-        with_store(&app, &state, |m| {
+        update_store(&app, &state, |m| {
             m.insert(key, password);
-        })?;
-        let snapshot = {
-            let guard = state.cache.lock().map_err(|e| e.to_string())?;
-            guard.as_ref().cloned().unwrap_or_default()
-        };
-        write_store(&app, &snapshot)
+        })
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (app, state);
-        let e = entry(&service, &account)?;
-        e.set_password(&password).map_err(|e| e.to_string())
+        tauri::async_runtime::spawn_blocking(move || {
+            let e = entry(&service, &account)?;
+            e.set_password(&password).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 }
 
@@ -176,23 +201,22 @@ pub async fn secrets_delete(
     #[cfg(target_os = "linux")]
     {
         let key = key(&service, &account);
-        with_store(&app, &state, |m| {
+        update_store(&app, &state, |m| {
             m.remove(&key);
-        })?;
-        let snapshot = {
-            let guard = state.cache.lock().map_err(|e| e.to_string())?;
-            guard.as_ref().cloned().unwrap_or_default()
-        };
-        write_store(&app, &snapshot)
+        })
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (app, state);
-        let e = entry(&service, &account)?;
-        match e.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(err) => Err(err.to_string()),
-        }
+        tauri::async_runtime::spawn_blocking(move || {
+            let e = entry(&service, &account)?;
+            match e.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(err) => Err(err.to_string()),
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 }
 
@@ -201,6 +225,17 @@ mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
     use tempfile::TempDir;
+
+    #[test]
+    fn tightens_an_existing_secrets_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TempDir::new().unwrap();
+        let dir = root.path().join("app");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        secure_store_dir(&dir).unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+    }
 
     #[test]
     fn key_format_is_service_double_colon_account() {
@@ -299,13 +334,17 @@ pub async fn secrets_get_all(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (app, state);
-        Ok(accounts
-            .into_iter()
-            .map(|a| {
-                keyring::Entry::new(&service, &a)
-                    .ok()
-                    .and_then(|e| e.get_password().ok())
-            })
-            .collect())
+        tauri::async_runtime::spawn_blocking(move || {
+            Ok(accounts
+                .into_iter()
+                .map(|a| {
+                    keyring::Entry::new(&service, &a)
+                        .ok()
+                        .and_then(|e| e.get_password().ok())
+                })
+                .collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 }

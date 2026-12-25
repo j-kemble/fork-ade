@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import type { ModelMessage, SystemModelMessage } from "ai";
 import type { ProviderId } from "@/modules/ai/config";
 
@@ -22,11 +23,21 @@ export function prepareAgentPrompt(
   if (provider !== "anthropic") return { system, messages };
 
   system[0] = withAnthropicCacheMarker(system[0]);
-  const lastIdx = messages.length - 1;
-  if (lastIdx >= 0) {
-    messages[lastIdx] = withAnthropicCacheMarker(messages[lastIdx]);
-  }
-  return { system, messages };
+  return { system, messages: rotateAnthropicCacheMarker(messages) };
+}
+
+export function rotateAnthropicCacheMarker(messages: ModelMessage[]): ModelMessage[] {
+  const last = messages.length - 1;
+  return messages.map((message, index) => {
+    if (index === last) return withAnthropicCacheMarker(message);
+    const anthropic = message.providerOptions?.anthropic;
+    if (!anthropic || !("cacheControl" in anthropic)) return message;
+    const { cacheControl: _marker, ...rest } = anthropic;
+    return {
+      ...message,
+      providerOptions: { ...message.providerOptions, anthropic: rest },
+    };
+  });
 }
 
 function withAnthropicCacheMarker<T extends ModelMessage>(message: T): T {
@@ -34,7 +45,7 @@ function withAnthropicCacheMarker<T extends ModelMessage>(message: T): T {
     ...message,
     providerOptions: {
       ...(message.providerOptions ?? {}),
-      anthropic: { cacheControl: { type: "ephemeral" } },
+      anthropic: { ...message.providerOptions?.anthropic, cacheControl: { type: "ephemeral" } },
     },
   };
 }

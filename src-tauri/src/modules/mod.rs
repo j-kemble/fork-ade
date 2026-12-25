@@ -1,5 +1,6 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 pub mod agent;
+pub(crate) mod cancel;
 pub mod control;
 pub mod fs;
 pub mod git;

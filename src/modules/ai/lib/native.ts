@@ -1,8 +1,9 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { invoke } from "@tauri-apps/api/core";
-import { currentWorkspaceEnv } from "@/modules/workspace";
+import { currentWorkspaceEnv, type WorkspaceEnv } from "@/modules/workspace";
 
 export type ReadResult =
-  | { kind: "text"; content: string; size: number }
+  | { kind: "text"; content: string; size: number; mtime: number }
   | { kind: "binary"; size: number }
   | { kind: "toolarge"; size: number; limit: number };
 
@@ -136,6 +137,22 @@ export type GitBranchListResult = {
   branches: GitBranchEntry[];
 };
 
+async function cancellableInvoke<T>(
+  command: string, cancel: string, signal: AbortSignal | undefined, args: Record<string, unknown>,
+): Promise<T> {
+  signal?.throwIfAborted();
+  const requestId = signal ? crypto.randomUUID() : undefined;
+  const abort = () => { void invoke(cancel, { requestId }).catch(() => {}); };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const result = await invoke<T>(command, { ...args, requestId });
+    signal?.throwIfAborted();
+    return result;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 export const native = {
   workspaceCurrentDir: () => invoke<string>("workspace_current_dir"),
   workspaceAuthorize: (path: string) =>
@@ -143,28 +160,30 @@ export const native = {
       path,
       workspace: currentWorkspaceEnv(),
     }),
-  readFile: (path: string) =>
+  readFile: (path: string, workspace = currentWorkspaceEnv()) =>
     invoke<ReadResult>("fs_read_file", {
       path,
-      workspace: currentWorkspaceEnv(),
+      workspace,
     }),
-  writeFile: (path: string, content: string) =>
-    invoke<void>("fs_write_file", {
+  writeFile: (path: string, content: string, options?: {
+    expectedMtime?: number;
+    expectedNotExists?: boolean;
+    workspace?: WorkspaceEnv;
+  }) =>
+    invoke<number>("fs_write_file", {
       path,
       content,
-      workspace: currentWorkspaceEnv(),
+      ...options,
+      workspace: options?.workspace ?? currentWorkspaceEnv(),
     }),
-  canonicalize: (path: string) =>
-    invoke<string>("fs_canonicalize", {
-      path,
-      workspace: currentWorkspaceEnv(),
-    }),
+  canonicalize: (path: string, workspace = currentWorkspaceEnv()) =>
+    invoke<string>("fs_canonicalize", { path, workspace }),
   createFile: (path: string) =>
     invoke<void>("fs_create_file", { path, workspace: currentWorkspaceEnv() }),
-  createDir: (path: string) =>
-    invoke<void>("fs_create_dir", { path, workspace: currentWorkspaceEnv() }),
+  createDir: (path: string, workspace = currentWorkspaceEnv()) =>
+    invoke<void>("fs_create_dir", { path, workspace }),
   // AI tooling never sees dot-prefixed entries regardless of the user's
-  // explorer preference — keeps .git / .env / .ssh out of agent context.
+  // explorer preference - keeps .git / .env / .ssh out of agent context.
   readDir: (path: string) =>
     invoke<DirEntry[]>("fs_read_dir", {
       path,
@@ -177,13 +196,15 @@ export const native = {
     glob?: string[];
     caseInsensitive?: boolean;
     maxResults?: number;
+    signal?: AbortSignal;
   }) =>
-    invoke<GrepResponse>("fs_grep", {
+    cancellableInvoke<GrepResponse>("fs_grep", "fs_grep_cancel", params.signal, {
       pattern: params.pattern,
       root: params.root,
       glob: params.glob ?? null,
       caseInsensitive: params.caseInsensitive ?? null,
       maxResults: params.maxResults ?? null,
+      excludeSecrets: true,
       workspace: currentWorkspaceEnv(),
     }),
   glob: (params: { pattern: string; root: string; maxResults?: number }) =>
@@ -191,6 +212,7 @@ export const native = {
       pattern: params.pattern,
       root: params.root,
       maxResults: params.maxResults ?? null,
+      excludeSecrets: true,
       workspace: currentWorkspaceEnv(),
     }),
   runCommand: (
@@ -205,38 +227,42 @@ export const native = {
       workspace: currentWorkspaceEnv(),
     }),
 
-  shellSessionOpen: (cwd?: string | null) =>
+  shellSessionOpen: (cwd?: string | null, workspace = currentWorkspaceEnv()) =>
     invoke<number>("shell_session_open", {
       cwd: cwd ?? null,
-      workspace: currentWorkspaceEnv(),
+      workspace,
     }),
   shellSessionRun: (
     id: number,
     command: string,
     cwd?: string | null,
     timeoutSecs?: number,
+    options?: { signal?: AbortSignal; workspace?: WorkspaceEnv; pinnedCwd?: boolean },
   ) =>
-    invoke<{
+    cancellableInvoke<{
       stdout: string;
       stderr: string;
       exit_code: number | null;
       timed_out: boolean;
       truncated: boolean;
       cwd_after: string;
-    }>("shell_session_run", {
+    }>("shell_session_run", "shell_cancel", options?.signal, {
       id,
       command,
       cwd: cwd ?? null,
       timeoutSecs: timeoutSecs ?? null,
-      workspace: currentWorkspaceEnv(),
+      workspace: options?.workspace ?? currentWorkspaceEnv(),
+      pinnedCwd: options?.pinnedCwd,
     }),
+  shellSessionCwd: (id: number) => invoke<string>("shell_session_cwd", { id }),
   shellSessionClose: (id: number) =>
     invoke<void>("shell_session_close", { id }),
-  shellBgSpawn: (command: string, cwd?: string | null) =>
+  shellBgSpawn: (command: string, cwd?: string | null, workspace = currentWorkspaceEnv(), pinnedCwd = false) =>
     invoke<number>("shell_bg_spawn", {
       command,
       cwd: cwd ?? null,
-      workspace: currentWorkspaceEnv(),
+      workspace,
+      pinnedCwd,
     }),
   shellBgLogs: (handle: number, sinceOffset?: number) =>
     invoke<{

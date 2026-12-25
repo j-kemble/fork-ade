@@ -1,8 +1,9 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { tool } from "ai";
 import { z } from "zod";
-import { native } from "../lib/native";
-import { checkReadable, checkReadableCanonical } from "../lib/security";
-import { resolvePath, type ToolContext } from "./context";
+import { native } from "@/modules/ai/lib/native";
+import { checkReadable, checkReadableCanonical } from "@/modules/ai/lib/security";
+import { resolvePath, type ToolContext } from "@/modules/ai/tools/context";
 
 function resolveRoot(
   rawRoot: string | undefined,
@@ -46,7 +47,7 @@ export function buildSearchTools(ctx: ToolContext) {
   return {
     grep: tool({
       description:
-        "Search file contents in the workspace using a regular expression. Honors .gitignore. Returns up to `max_results` (default 30, max 500) `{path, line, text}` hits, with a `truncated` flag when more existed. Long match lines are clipped to 160 chars. Use this for code navigation — do NOT brute-force read_file across the tree. Narrow with `glob` when you can; raise `max_results` only if the first batch truly isn't enough.",
+        "Search file contents in the workspace using a regular expression. Honors .gitignore. Returns up to `max_results` (default 30, max 500) `{path, line, text}` hits, with a `truncated` flag when more existed. Long match lines are clipped to 160 chars. Use this for code navigation - do NOT brute-force read_file across the tree. Narrow with `glob` when you can; raise `max_results` only if the first batch truly isn't enough.",
       inputSchema: z.object({
         pattern: z
           .string()
@@ -74,7 +75,7 @@ export function buildSearchTools(ctx: ToolContext) {
         glob,
         case_insensitive,
         max_results,
-      }) => {
+      }, { abortSignal }) => {
         const r = resolveRoot(root, ctx);
         if (!r.ok) return { error: r.error };
         const safety = await checkReadableCanonical(
@@ -91,6 +92,7 @@ export function buildSearchTools(ctx: ToolContext) {
             glob,
             caseInsensitive: case_insensitive,
             maxResults: cap,
+            ...(abortSignal ? { signal: abortSignal } : {}),
           });
           const hits = res.hits.filter((h) =>
             isReadableSearchHit(h.path, r.path),

@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 /**
  * Path-safety guards for AI tool calls.
  *
@@ -8,7 +9,7 @@
  *    mutation is dangerous (system dirs, Windows system dirs).
  *
  * This is a *defense layer*, not a sandbox. The model may still be coaxed
- * into doing something silly within allowed paths — the user-confirmation
+ * into doing something silly within allowed paths - the user-confirmation
  * UI for write/exec is the real safety net. These checks ensure that
  * read tools (which auto-approve) can never silently exfiltrate obvious
  * secrets, and that a single bad approval can't blow up the system.
@@ -29,7 +30,7 @@
  */
 
 const SECRET_BASENAME_PATTERNS: RegExp[] = [
-  // Match `.env` and `.env.<suffix>` with no required tail anchor — Windows
+  // Match `.env` and `.env.<suffix>` with no required tail anchor - Windows
   // strips trailing dots/spaces at open time and NTFS exposes alternate data
   // streams via `name:stream`, both of which would otherwise slip past a `$`
   // anchored pattern (`.env.`, `.env::$DATA`).
@@ -44,6 +45,8 @@ const SECRET_BASENAME_PATTERNS: RegExp[] = [
   /^.*\.jks(?:[.\s:]|$)/i,
   // Match `id_rsa`, `id_rsa.pub`, and common backup/copy patterns like
   // `id_rsa.bak`, `id_rsa_old`, `id_rsa-backup`.
+  /^\.(?:git-credentials|envrc|credentials\.json|vault-token)$/i,
+  /\.(?:env|tfvars|tfstate(?:\.backup)?)$/i,
   /^id_(rsa|dsa|ecdsa|ed25519)([._-].*)?(?:[.\s:]|$)/i,
   /^known_hosts(?:[.\s:]|$)/i,
   /^authorized_keys(?:[.\s:]|$)/i,
@@ -60,7 +63,7 @@ const SECRET_BASENAME_PATTERNS: RegExp[] = [
 
 /**
  * Protected directories. Matched as **exact path** OR **prefix where the next
- * char is a separator** — never raw substring. Listed without trailing slash;
+ * char is a separator** - never raw substring. Listed without trailing slash;
  * the comparator handles separators.
  */
 const PROTECTED_DIRS = [
@@ -70,19 +73,22 @@ const PROTECTED_DIRS = [
   "/.azure",
   "/.kube",
   "/.docker",
+  "/.codex",
   "/.config/gh",
   "/.config/git",
   "/.config/gcloud",
   "/.config/op", // 1Password CLI
-  "/.git", // git internals — refusing avoids tools mutating refs/objects
+  "/.git", // git internals - refusing avoids tools mutating refs/objects
   "/.terraform.d",
   "/library/keychains",
   "/library/cookies",
-  // System dirs holding host secrets/PII/process state. Per-PID files under
-  // /proc leak env vars and command lines from other processes; /sys exposes
-  // kernel state and hardware identifiers. /etc and /private/etc hold global
-  // config that frequently contains credentials in basenames the regex won't
-  // match (passwd, shadow, master.passwd, *.cnf, *.conf with creds).
+  // Windows user profile equivalents (post drive-strip + lowercase).
+  "/appdata/roaming/microsoft/credentials",
+  "/appdata/local/microsoft/credentials",
+  "/appdata/roaming/gcloud",
+];
+
+const SYSTEM_DIRS = [
   "/etc",
   "/private/etc",
   "/proc",
@@ -91,16 +97,9 @@ const PROTECTED_DIRS = [
   "/var/root",
   "/private/var/db",
   "/private/var/root",
-  // Windows user profile equivalents (post drive-strip + lowercase).
-  "/appdata/roaming/microsoft/credentials",
-  "/appdata/local/microsoft/credentials",
-  "/appdata/roaming/gcloud",
+  "/dev",
 ];
 
-/**
- * Write-only deny prefixes (system locations). Read access is *not* universally
- * blocked — reading `/etc/hosts` is fine; writing to it isn't.
- */
 const WRITE_DENY_PREFIXES = [
   "/etc/",
   "/var/db/",
@@ -133,61 +132,39 @@ function basename(p: string): string {
   return i >= 0 ? p.slice(i + 1) : p;
 }
 
-/**
- * Build a normalized *comparison surface* — never used as a real path:
- *  - back-slashes -> forward-slashes
- *  - strip Windows drive prefix (e.g. `C:`)
- *  - strip UNC prefix `//?/`
- *  - strip NTFS alternate-data-stream suffix (`name:stream` / `name::$DATA`)
- *    from each path segment — Windows reads `foo:stream` as `foo` for our
- *    purposes, so the comparison surface should too
- *  - strip trailing dots/spaces from each segment — Windows discards these
- *    at open time, so `.env.` and `.env ` open `.env`
- *  - collapse duplicate slashes
- *  - lowercase (so case variants match on case-insensitive filesystems)
- *  - drop trailing slash (except for root)
- */
-function comparisonForm(p: string): string {
-  let s = p.replace(/\\/g, "/");
-  // UNC / extended-length prefix: \\?\C:\... or //?/C:/... → strip up to drive.
-  s = s.replace(/^\/\/\?\//, "/");
-  // Drive prefix: C:/foo → /foo. Important: do this BEFORE lowercasing so we
-  // don't have to special-case "c:" vs "C:".
-  s = s.replace(/^[a-zA-Z]:/, "");
-  // Strip NTFS alternate-data-stream syntax from each segment. `name:stream`
-  // and `name::$DATA` both read the same underlying file from `name`, so
-  // they must compare-equal to `name`.
-  s = s
-    .split("/")
-    .map((seg) => {
-      const colon = seg.indexOf(":");
-      return colon === -1 ? seg : seg.slice(0, colon);
-    })
-    .join("/");
-  // Strip trailing dots/spaces from each segment (Windows behavior).
-  s = s
-    .split("/")
-    .map((seg) => seg.replace(/[.\s]+$/, ""))
-    .join("/");
-  // Collapse duplicate slashes (//foo → /foo). Preserve a possible leading
-  // single slash.
-  s = s.replace(/\/{2,}/g, "/");
-  s = s.toLowerCase();
-  // Drop trailing slash so "/foo/" and "/foo" compare equal.
-  if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
-  return s;
+function comparisonForm(path: string): string {
+  const normalized = path
+    .replace(/\\/g, "/")
+    .replace(/^\/\/[?.]\/(?:unc\/)?/i, "//")
+    .replace(/^\/\/([a-z]:\/)/i, "$1")
+    .replace(/^[a-z]:/i, "")
+    .replace(/^\/\/[^/]+\/[^/]+(?=\/|$)/, "");
+  const segments: string[] = [];
+  for (const raw of normalized.split("/")) {
+    const segment = raw.split(":")[0].trimEnd();
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.length && segments[segments.length - 1] !== "..")
+        segments.pop();
+      else if (!normalized.startsWith("/")) segments.push(segment);
+    } else {
+      const clean = segment.replace(/[. ]+$/, "");
+      if (clean) segments.push(clean.toLowerCase());
+    }
+  }
+  return `/${segments.join("/")}`;
 }
 
 function isUnderProtected(cmp: string, dir: string): boolean {
   // Protected dirs (`/.ssh`, `/.config/gh`, …) live under the user's home or
-  // somewhere else in the tree — they are NOT root-anchored. Match the dir as
+  // somewhere else in the tree - they are NOT root-anchored. Match the dir as
   // a path-segment substring: append `/` to both sides so we don't match
   // false positives like `/.sshx` against `/.ssh`.
   //
   //   "/users/me/.ssh/config" + "/" → contains "/.ssh/" ✓
   //   "/users/me/.ssh"        + "/" → contains "/.ssh/" ✓
   //   "/users/me/.sshx/file"  + "/" → does not contain "/.ssh/" ✓
-  return (cmp + "/").includes(dir + "/");
+  return `${cmp}/`.includes(`${dir}/`);
 }
 
 function describeProtected(dir: string): string {
@@ -199,15 +176,15 @@ export function checkReadable(path: string): SafetyResult {
   if (typeof path !== "string" || path.length === 0) {
     return { ok: false, reason: "Refused: empty path." };
   }
-  // Reject NUL and control bytes in paths — these are never legitimate and
+  // Reject NUL and control bytes in paths - these are never legitimate and
   // are a classic truncation/injection vector.
   if (/[\x00-\x1f]/.test(path)) {
     return { ok: false, reason: "Refused: path contains control bytes." };
   }
 
-  const base = basename(path);
-  for (const re of SECRET_BASENAME_PATTERNS) {
-    if (re.test(base)) {
+  const cmp = comparisonForm(path);
+  for (const base of [basename(path), basename(cmp)]) {
+    if (SECRET_BASENAME_PATTERNS.some((pattern) => pattern.test(base))) {
       return {
         ok: false,
         reason: `Refused: "${base}" matches a sensitive-file pattern.`,
@@ -215,7 +192,14 @@ export function checkReadable(path: string): SafetyResult {
     }
   }
 
-  const cmp = comparisonForm(path);
+  for (const dir of SYSTEM_DIRS) {
+    if (cmp === dir || cmp.startsWith(`${dir}/`)) {
+      return {
+        ok: false,
+        reason: `Refused: path is inside a protected directory (${describeProtected(dir)}).`,
+      };
+    }
+  }
   for (const dir of PROTECTED_DIRS) {
     if (isUnderProtected(cmp, dir)) {
       return {
@@ -237,7 +221,10 @@ export function checkWritable(path: string): SafetyResult {
   // Ensure the comparison surface has a leading separator for prefix matching.
   const cmpForPrefix = cmp.startsWith("/") ? cmp : `/${cmp}`;
   for (const prefix of WRITE_DENY_PREFIXES) {
-    if (cmpForPrefix.startsWith(prefix) || `${cmpForPrefix}/`.startsWith(prefix)) {
+    if (
+      cmpForPrefix.startsWith(prefix) ||
+      `${cmpForPrefix}/`.startsWith(prefix)
+    ) {
       return {
         ok: false,
         reason: `Refused: writes under "${prefix.replace(/\/$/, "")}" are not allowed.`,
@@ -260,7 +247,7 @@ export function checkWritable(path: string): SafetyResult {
  * pointing into `~/.ssh/id_rsa` is caught on the second pass.
  *
  * Returns the canonical path on success so callers can use it for the actual
- * read — avoids TOCTOU between the safety check and the read.
+ * read - avoids TOCTOU between the safety check and the read.
  */
 export async function checkReadableCanonical(
   path: string,
@@ -272,10 +259,10 @@ export async function checkReadableCanonical(
   try {
     canonical = await canonicalize(path);
   } catch {
-    // Path doesn't exist yet — fine for the read tool to surface ENOENT.
+    // Path doesn't exist yet - fine for the read tool to surface ENOENT.
     return { ok: true, canonical: path };
   }
-  // Always recheck — even when canonicalize returns the same string, the
+  // Always recheck - even when canonicalize returns the same string, the
   // checks themselves can have OS-specific gaps (NTFS streams, trailing
   // dot/space) that warrant a second pass against the comparison form.
   const recheck = checkReadable(canonical);
@@ -283,42 +270,81 @@ export async function checkReadableCanonical(
   return { ok: true, canonical };
 }
 
-/**
- * Same pattern as {@link checkReadableCanonical} but for writes. The canonical
- * path is only available if the file already exists — for new-file creates
- * we additionally canonicalize the parent directory.
- */
 export async function checkWritableCanonical(
   path: string,
   canonicalize: (p: string) => Promise<string>,
 ): Promise<{ ok: true; canonical: string } | { ok: false; reason: string }> {
   const initial = checkWritable(path);
   if (!initial.ok) return initial;
-  // Try canonicalizing the target itself first.
-  try {
-    const canonical = await canonicalize(path);
-    // Always recheck the canonical form — same rationale as checkReadableCanonical.
-    const recheck = checkWritable(canonical);
-    if (!recheck.ok) return recheck;
-    return { ok: true, canonical };
-  } catch {
-    // Target doesn't exist — canonicalize the parent so we still catch a
-    // symlinked parent directory (`./project -> /Users/me/.ssh`).
-    const lastSep = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    if (lastSep > 0) {
-      const parent = path.slice(0, lastSep);
-      const tail = path.slice(lastSep);
-      try {
-        const canonParent = await canonicalize(parent);
-        const recheckParent = checkWritable(canonParent + tail);
-        if (!recheckParent.ok) return recheckParent;
-        return { ok: true, canonical: canonParent + tail };
-      } catch {
-        // Parent doesn't exist either — let the caller surface the actual error.
-      }
+  let ancestor = path;
+  let suffix = "";
+  while (ancestor) {
+    try {
+      const resolved = await canonicalize(ancestor);
+      const canonical = resolved.replace(/[\\/]$/, "") + suffix || resolved;
+      const result = checkWritable(canonical);
+      return result.ok ? { ok: true, canonical } : result;
+    } catch {
+      if (
+        /^(?:[a-z]:)?[\\/]$/i.test(ancestor) ||
+        /^[/\\]{2}[^/\\]+[/\\][^/\\]+[/\\]?$/i.test(ancestor)
+      )
+        break;
+      ancestor = ancestor.replace(/[\\/]+$/, "");
+      const separator = Math.max(
+        ancestor.lastIndexOf("/"),
+        ancestor.lastIndexOf("\\"),
+      );
+      if (separator < 0) break;
+      suffix = ancestor.slice(separator) + suffix;
+      const parent = ancestor.slice(0, separator);
+      ancestor =
+        !parent || /^[a-z]:$/i.test(parent)
+          ? ancestor.slice(0, separator + 1)
+          : parent;
     }
-    return { ok: true, canonical: path };
   }
+  return { ok: true, canonical: path };
+}
+
+export function stripTerminalControls(text: string): string {
+  return text.replace(
+    /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g,
+    "",
+  );
+}
+
+export function sanitizeManagedPrompt(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/\x1b\[(?:200|201)~/g, "")
+    .replace(
+      /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/gi,
+      "",
+    );
+}
+
+export function checkTerminalPaste(command: string): SafetyResult {
+  if (command.includes("\r")) {
+    return {
+      ok: false,
+      reason: "Refused: command contains a carriage return.",
+    };
+  }
+  for (const line of command.split("\n")) {
+    const safe = line.replace(/\t/g, " ");
+    if (stripTerminalControls(safe) !== safe)
+      return {
+        ok: false,
+        reason: "Refused: command contains control characters.",
+      };
+    if (!safe.trim()) continue;
+    const result = checkShellCommand(safe);
+    if (!result.ok) return result;
+  }
+  return command.trim()
+    ? { ok: true }
+    : { ok: false, reason: "Refused: empty command." };
 }
 
 export function checkShellCommand(cmd: string): SafetyResult {
@@ -328,7 +354,7 @@ export function checkShellCommand(cmd: string): SafetyResult {
   }
   // Block C0 controls. CR/LF would let a second statement smuggle past the
   // approval UI, which shows the command as one logical line.
-  if (/[\x00-\x1f]/.test(c)) {
+  if (/[\x00-\x1f\x7f]/.test(cmd)) {
     return {
       ok: false,
       reason:
@@ -337,12 +363,13 @@ export function checkShellCommand(cmd: string): SafetyResult {
   }
   // Block Unicode bidi-override and invisible directional marks. These let an
   // attacker craft a command whose visual order (in the approval UI's <pre>
-  // block) differs from its logical execution order — a Trojan Source attack.
+  // block) differs from its logical execution order - a Trojan Source attack.
   // Legitimate shell commands do not need RTL overrides.
   if (/[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/.test(c)) {
     return {
       ok: false,
-      reason: "Refused: command contains Unicode bidirectional override characters.",
+      reason:
+        "Refused: command contains Unicode bidirectional override characters.",
     };
   }
   // rm -rf / (and variants with quoted /, --no-preserve-root, etc.)
@@ -357,7 +384,7 @@ export function checkShellCommand(cmd: string): SafetyResult {
         "Refused: command attempts to recursively delete the filesystem root.",
     };
   }
-  // rm -rf ~ / $HOME / ${HOME}, with or without a trailing path — wiping the user's home dir
+  // rm -rf ~ / $HOME / ${HOME}, with or without a trailing path - wiping the user's home dir
   if (
     /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(['"]?(~(\/[^\s'"]*)?|\$\{?HOME\}?(\/[^\s'"]*)?)['"]?)(\s|$|;|&|\|)/.test(
       c,
@@ -365,7 +392,8 @@ export function checkShellCommand(cmd: string): SafetyResult {
   ) {
     return {
       ok: false,
-      reason: "Refused: command attempts to recursively delete the home directory.",
+      reason:
+        "Refused: command attempts to recursively delete the home directory.",
     };
   }
   if (/--no-preserve-root/.test(c)) {
@@ -373,7 +401,10 @@ export function checkShellCommand(cmd: string): SafetyResult {
   }
   // dd to a raw disk device
   if (/\bdd\b[^|]*\bof=\/dev\/(disk|sd|nvme|hd)/i.test(c)) {
-    return { ok: false, reason: "Refused: dd to a block device is not allowed." };
+    return {
+      ok: false,
+      reason: "Refused: dd to a block device is not allowed.",
+    };
   }
   // mkfs / fdisk / diskutil eraseDisk / parted
   if (

@@ -8,7 +8,7 @@ import {
   saveActiveAgentId,
   saveCustomAgents,
   type Agent,
-} from "../lib/agents";
+} from "@/modules/ai/lib/agents";
 
 const CHANGED_EVENT = "fork-ade://ai-agents-changed";
 
@@ -38,7 +38,10 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
   hydrate: async () => {
     if (initialized) return;
     initialized = true;
-    const { custom, activeId } = await loadAgents();
+    const { custom, activeId } = await loadAgents().catch((error) => {
+      initialized = false;
+      throw error;
+    });
     set({ customAgents: custom, activeId, hydrated: true });
 
     void listen(CHANGED_EVENT, async () => {

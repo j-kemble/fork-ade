@@ -8,9 +8,11 @@ import {
   whenSessionReady,
   writeToSession,
 } from "@/modules/terminal";
+import { sanitizeManagedPrompt } from "@/modules/ai/lib/security";
+import { pasteIntoLeaf } from "@/modules/terminal/lib/rendererPool";
 import type { Tab } from "@/modules/tabs";
-import type { Live } from "../store/chatStore";
-import { redactSensitive } from "./redact";
+import type { Live } from "@/modules/ai/store/chatStore";
+import { redactSensitive } from "@/modules/ai/lib/redact";
 
 type TuiWaitResult = "ready" | "gone" | "timeout";
 
@@ -49,7 +51,7 @@ type Params = {
  * act on the foreground state.
  *
  * The live object's getters read the latest state through a ref, so the bridge
- * is published once instead of re-running on every tab/cwd change — cwd updates
+ * is published once instead of re-running on every tab/cwd change - cwd updates
  * arrive from terminal OSC on shell output and would otherwise churn constantly.
  */
 export function useAiLiveBridge(params: Params) {
@@ -95,12 +97,7 @@ export function useAiLiveBridge(params: Params) {
       injectIntoActivePty: (text) => {
         const { activeId, tabs } = ref.current;
         const t = tabs.find((x) => x.id === activeId);
-        if (t?.kind !== "terminal") return false;
-        const term = terminalRefs.current.get(t.activeLeafId);
-        if (!term) return false;
-        term.write(text);
-        term.focus();
-        return true;
+        return t?.kind === "terminal" && pasteIntoLeaf(t.activeLeafId, text);
       },
       getWorkspaceRoot: () => {
         const { explorerRoot, launchCwd, home } = ref.current;
@@ -116,9 +113,9 @@ export function useAiLiveBridge(params: Params) {
         return true;
       },
       spawnManagedAgent: (prompt: string, sessionId: string) => {
-        const trimmed = prompt.trim();
-        if (!trimmed) return null;
-        const oneLine = trimmed.replace(/\s*\r?\n\s*/g, " ");
+        const body = sanitizeManagedPrompt(prompt);
+        if (!body.trim()) return null;
+        const oneLine = body.replace(/\s+/g, " ").trim();
         const cwd = findCwd();
         const short =
           oneLine.length > 32 ? `${oneLine.slice(0, 32)}…` : oneLine;
@@ -128,10 +125,10 @@ export function useAiLiveBridge(params: Params) {
         );
         useManagedAgentsStore
           .getState()
-          .register({ leafId, tabId, sessionId, task: oneLine, cwd });
-        const hooksReady = invoke("agent_enable_hooks", { agent: "claude" }).catch(
-          () => {},
-        );
+          .register({ leafId, tabId, sessionId, task: body, cwd });
+        const hooksReady = invoke("agent_enable_hooks", {
+          agent: "claude",
+        }).catch(() => {});
         void (async () => {
           await Promise.all([whenSessionReady(leafId), hooksReady]);
           if (!writeToSession(leafId, "claude\r")) {
@@ -152,7 +149,7 @@ export function useAiLiveBridge(params: Params) {
             useManagedAgentsStore.getState().remove(leafId);
             return;
           }
-          if (!writeToSession(leafId, `\x1b[200~${trimmed}\x1b[201~`)) {
+          if (!writeToSession(leafId, `\x1b[200~${body}\x1b[201~`)) {
             useManagedAgentsStore.getState().remove(leafId);
             return;
           }

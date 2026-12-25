@@ -17,7 +17,7 @@ Cloud providers are defined in `src/modules/ai/config.ts`:
 - `openai-compatible` for any custom base URL
 - Local: LM Studio, MLX, Ollama
 
-`buildLanguageModel` in `src/modules/ai/lib/agent.ts:76` branches on `provider` to construct the correct AI SDK provider instance. Local providers use `createOpenAICompatible` with a `localProxyFetch` that allows private-network access, while cloud providers use their dedicated SDK constructors.
+`buildLanguageModel` in `src/modules/ai/lib/agent.ts` branches on `provider` to construct the correct AI SDK provider instance. Local providers use `createOpenAICompatible` with a `localProxyFetch` that allows private-network access, and every cloud provider routes through `proxyFetch` and the Rust `net::*` commands. The proxy vets DNS on every hop, pins the connection, and streams binary frames. OpenAI and Groq transcription use the cloud proxy. Whisper.cpp is limited to vetted loopback destinations.
 
 Model metadata (context limits, costs, reasoning behavior) lives in the model registry in `config.ts`. `resolveModel` maps a model id to its provider and defaults.
 
@@ -25,7 +25,7 @@ Model metadata (context limits, costs, reasoning behavior) lives in the model re
 
 1. Add a `ProviderInfo` entry to `PROVIDERS` in `src/modules/ai/config.ts`.
 2. Add model ids and metadata to the model registry in the same file.
-3. Add a branch in `buildLanguageModel` (`src/modules/ai/lib/agent.ts:99`) that constructs the provider instance. For OpenAI-compatible APIs you can often reuse `createOpenAICompatible`.
+3. Add a branch in `buildLanguageModel` (`src/modules/ai/lib/agent.ts`) that constructs the provider instance. For OpenAI-compatible APIs you can often reuse `createOpenAICompatible`.
 4. If the provider requires an API key, update `providerNeedsKey` in `config.ts` and the keyring service mapping.
 5. If it needs a dedicated `@ai-sdk/*` package, add it to `package.json` and justify the bundle cost.
 6. New built-ins must justify unique value beyond `openai-compatible` and OpenRouter.
@@ -34,11 +34,11 @@ Keys are never persisted outside the OS keychain / Linux secrets file.
 
 ## Agent run loop
 
-`runAgentStream` (`agent.ts:391`):
+`runAgentStream` (`agent.ts`):
 
 1. Resolves the model via `buildConfiguredLanguageModel`.
 2. Builds a stable system prompt from `selectSystemPrompt(modelId)` plus optional persona, custom instructions, and `FORK-ADE.md` project memory.
-3. Converts UI messages to model messages, prunes reasoning content if the model does not keep it, and compacts old messages if the context limit is exceeded.
+3. Repairs incomplete tool parts before the newest user turn, converts UI messages to model messages, and prunes reasoning as needed. Compaction runs before the request and between steps. Anthropic cache markers follow the latest message, and each turn retains its captured environment.
 4. Streams via `streamText` with the tool set from `buildTools(ctx)` and `stopWhen: stepCountIs(MAX_AGENT_STEPS)`.
 5. Emits step labels, usage deltas, and finish metadata.
 
@@ -50,13 +50,7 @@ The tool set is assembled in `src/modules/ai/tools/tools.ts` from `fs`, `edit`, 
 
 ## Sessions
 
-Conversations are organized into sessions. Persistence lives in `fork-ade-ai-sessions.json` via `tauri-plugin-store` (`src/modules/ai/lib/sessions.ts`):
-
-- `sessions` key: list of session metadata
-- `activeId` key: active session id
-- `messages:<id>` keys: per-session messages, loaded lazily
-
-`AgentRunBridge` mirrors active-session messages to disk on every change and auto-derives titles from the first user message.
+The session index at `fork-ade-ai-sessions.json` contains `sessions` and `activeId`. The runtime reads history lazily from `fork-ade-ai-session-<id>.json` and migrates legacy message keys only when needed. Activation waits for the target history and ignores superseded loads. Live chats checkpoint during streaming and flush on completion, including when another session is active. Usage and errors belong to the source session.
 
 ## Composer
 
@@ -75,9 +69,11 @@ Tool definitions live under `src/modules/ai/tools/`:
 
 Auto-send after approval uses `lastAssistantMessageIsCompleteWithApprovalResponses`.
 
+Agent shell commands run in process groups on Unix and Job Objects on Windows. On Unix they use `/bin/sh -c` with the captured login-shell environment. Persistent shell sessions serialize cwd updates and only retain authorized directories. Foreground cancellation terminates the process tree and bounds pipe draining.
+
 ## Edit diffs
 
-AI-proposed file edits open in an `ai-diff` tab. The user accepts or rejects per hunk. Only after acceptance does the `write_file` or `edit` tool actually run. This keeps the approval UI decoupled from the tool execution.
+AI-proposed file edits open in an `ai-diff` tab. The user accepts or rejects the entire change in `AiDiffPane`. The approved tool uses the canonical path and file version captured for the review. Plan mode composes multiple operations on a virtual file and uses the same version checks when applying. Conflicts remain in the review queue.
 
 ## Live context bridge
 

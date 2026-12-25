@@ -7,13 +7,16 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use shared_child::SharedChild;
+use tauri::{AppHandle, Manager};
+
+use super::cancel::EarlyCancels;
+use crate::modules::proc::group::ProcessGroup;
 
 #[cfg(windows)]
 use crate::modules::workspace::validate_wsl_distro_name;
@@ -24,7 +27,9 @@ use session::{SessionRunOutput, ShellSession};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const MAX_TIMEOUT_SECS: u64 = 300;
-const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+const MAX_OUTPUT_BYTES: usize = 32 * 1024;
+const HEAD_BYTES: usize = 8 * 1024;
+const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Serialize)]
 pub struct CommandOutput {
@@ -35,54 +40,95 @@ pub struct CommandOutput {
     pub truncated: bool,
 }
 
-/// Runs a one-shot command via the user's login shell. Output is capped and
-/// the process is force-killed on timeout. We deliberately do NOT pipe into
-/// the user's interactive PTY — that would fight their input. AI tool calls
-/// are presented in chat as their own structured result.
 #[tauri::command]
 pub async fn shell_run_command(
+    app: AppHandle,
     command: String,
     cwd: Option<String>,
     timeout_secs: Option<u64>,
     workspace: Option<WorkspaceEnv>,
-    registry: tauri::State<'_, WorkspaceRegistry>,
+    request_id: Option<String>,
 ) -> Result<CommandOutput, String> {
-    let trimmed = command.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("empty command".into());
-    }
-
+    let state = app.state::<ShellState>();
+    let run = state.begin(request_id)?;
     let workspace = WorkspaceEnv::from_option(workspace);
-    authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?;
-    let cwd_path = cwd
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let dur = Duration::from_secs(
-        timeout_secs
-            .unwrap_or(DEFAULT_TIMEOUT_SECS)
-            .clamp(1, MAX_TIMEOUT_SECS),
-    );
-
-    // The blocking spawn + wait runs on a worker thread so the Tauri async
-    // runtime stays unblocked.
-    let (tx, rx) = mpsc::channel::<Result<CommandOutput, String>>();
-    thread::spawn(move || {
-        let _ = tx.send(run_blocking(trimmed, cwd_path, workspace, dur));
-    });
-
-    rx.recv().map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let registry = app.state::<WorkspaceRegistry>();
+        let cwd = authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?
+            .map(|path| crate::modules::fs::file::canonical_display(&path, &workspace))
+            .transpose()?;
+        run_blocking(
+            command,
+            cwd,
+            workspace,
+            timeout_duration(timeout_secs),
+            &run.run,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-pub(crate) fn run_blocking_inner(
-    command: String,
-    cwd: Option<String>,
-    workspace: WorkspaceEnv,
-    dur: Duration,
-) -> Result<CommandOutput, String> {
-    run_blocking(command, cwd, workspace, dur)
+fn timeout_duration(seconds: Option<u64>) -> Duration {
+    Duration::from_secs(
+        seconds
+            .unwrap_or(DEFAULT_TIMEOUT_SECS)
+            .clamp(1, MAX_TIMEOUT_SECS),
+    )
+}
+
+#[derive(Default)]
+struct Foreground {
+    lifecycle: Mutex<ForegroundLifecycle>,
+}
+
+#[derive(Default)]
+struct ForegroundLifecycle {
+    cancelled: bool,
+    process: Option<Arc<ProcessGroup>>,
+}
+
+impl Foreground {
+    fn spawn(&self, cmd: &mut Command) -> Result<Arc<ProcessGroup>, String> {
+        let mut lifecycle = self.lifecycle.lock().unwrap();
+        if lifecycle.cancelled {
+            return Err("shell command cancelled".into());
+        }
+        let process = Arc::new(ProcessGroup::spawn(cmd).map_err(|e| e.to_string())?);
+        lifecycle.process = Some(process.clone());
+        Ok(process)
+    }
+
+    fn request_cancel(&self) -> Option<Arc<ProcessGroup>> {
+        let mut lifecycle = self.lifecycle.lock().unwrap();
+        lifecycle.cancelled = true;
+        lifecycle.process.clone()
+    }
+
+    fn cancel(&self) {
+        if let Some(process) = self.request_cancel() {
+            process.kill();
+        }
+    }
+}
+
+#[derive(Default)]
+struct ActiveRuns {
+    runs: HashMap<String, Arc<Foreground>>,
+    early: EarlyCancels,
+    shutting_down: bool,
+}
+
+struct ForegroundRun {
+    active: Arc<Mutex<ActiveRuns>>,
+    id: String,
+    run: Arc<Foreground>,
+}
+
+impl Drop for ForegroundRun {
+    fn drop(&mut self) {
+        self.active.lock().unwrap().runs.remove(&self.id);
+    }
 }
 
 fn run_blocking(
@@ -90,54 +136,52 @@ fn run_blocking(
     cwd: Option<String>,
     workspace: WorkspaceEnv,
     dur: Duration,
+    run: &Foreground,
 ) -> Result<CommandOutput, String> {
-    let mut cmd = build_oneshot_command(&command, &workspace, cwd.as_deref())?;
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("empty command".into());
+    }
+    let mut cmd = build_oneshot_command(trimmed, &workspace, cwd.as_deref())?;
     if let (WorkspaceEnv::Local, Some(dir)) = (&workspace, cwd) {
         cmd.current_dir(dir);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::modules::proc::hide_console(&mut cmd);
 
-    let child = Arc::new(SharedChild::spawn(&mut cmd).map_err(|e| {
-        log::warn!("shell_run_command spawn failed: {e}");
-        e.to_string()
-    })?);
-    let mut stdout_pipe = child.take_stdout().ok_or_else(|| {
-        let _ = child.kill();
-        "no stdout pipe".to_string()
-    })?;
-    let mut stderr_pipe = child.take_stderr().ok_or_else(|| {
-        let _ = child.kill();
-        "no stderr pipe".to_string()
-    })?;
-
-    let stdout_handle = thread::spawn(move || drain(&mut stdout_pipe));
-    let stderr_handle = thread::spawn(move || drain(&mut stderr_pipe));
+    let process = run.spawn(&mut cmd)?;
+    let child = &process.child;
+    let stdout = child.take_stdout().ok_or("no stdout pipe")?;
+    let stderr = child.take_stderr().ok_or("no stderr pipe")?;
+    #[cfg(unix)]
+    {
+        set_nonblocking(&stdout)?;
+        set_nonblocking(&stderr)?;
+    }
+    let stdout = start_drain(stdout);
+    let stderr = start_drain(stderr);
 
     let (tx, rx) = mpsc::channel();
-    let waiter = Arc::clone(&child);
+    let waiter = child.clone();
     thread::spawn(move || {
         let _ = tx.send(waiter.wait());
     });
 
-    let (exit_code, timed_out) = match rx.recv_timeout(dur) {
+    let status = rx.recv_timeout(dur);
+    process.kill();
+    let (exit_code, timed_out) = match status {
         Ok(Ok(status)) => (status.code(), false),
         Ok(Err(e)) => return Err(e.to_string()),
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            (None, true)
-        }
+        Err(mpsc::RecvTimeoutError::Timeout) => (None, true),
         Err(mpsc::RecvTimeoutError::Disconnected) => {
-            return Err("shell wait thread disconnected".into());
+            return Err("shell wait thread disconnected".into())
         }
     };
 
-    let (stdout_bytes, stdout_truncated) = stdout_handle.join().unwrap_or((Vec::new(), false));
-    let (stderr_bytes, stderr_truncated) = stderr_handle.join().unwrap_or((Vec::new(), false));
-
+    let deadline = Instant::now() + PIPE_DRAIN_TIMEOUT;
+    let (stdout_bytes, stdout_truncated) = stdout.finish(deadline);
+    let (stderr_bytes, stderr_truncated) = stderr.finish(deadline);
     Ok(CommandOutput {
         stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
         stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
@@ -147,13 +191,12 @@ fn run_blocking(
     })
 }
 
-// ──────────────────────────────────────────────────────────────────────────
-// Persistent agent shell state + background process state.
-// ──────────────────────────────────────────────────────────────────────────
-
 pub struct ShellState {
     sessions: RwLock<HashMap<u32, Arc<ShellSession>>>,
     bg: RwLock<HashMap<u32, Arc<BackgroundProc>>>,
+    active: Arc<Mutex<ActiveRuns>>,
+    shutting_down: AtomicBool,
+    next_run_id: AtomicU64,
     next_session_id: AtomicU32,
     next_bg_id: AtomicU32,
 }
@@ -163,10 +206,84 @@ impl Default for ShellState {
         Self {
             sessions: RwLock::new(HashMap::new()),
             bg: RwLock::new(HashMap::new()),
+            active: Arc::default(),
+            shutting_down: AtomicBool::new(false),
+            next_run_id: AtomicU64::new(1),
             next_session_id: AtomicU32::new(1),
             next_bg_id: AtomicU32::new(1),
         }
     }
+}
+
+impl ShellState {
+    fn begin(&self, request_id: Option<String>) -> Result<ForegroundRun, String> {
+        let id = match request_id {
+            Some(id) => format!("request:{id}"),
+            None => format!(
+                "internal:{}",
+                self.next_run_id.fetch_add(1, Ordering::Relaxed)
+            ),
+        };
+        let mut active = self.active.lock().unwrap();
+        if active.shutting_down {
+            return Err("shell service is shutting down".into());
+        }
+        if active.runs.contains_key(&id) {
+            return Err("duplicate shell request ID".into());
+        }
+        let run = Arc::new(Foreground::default());
+        if active.early.take(&id) {
+            run.cancel();
+        }
+        active.runs.insert(id.clone(), run.clone());
+        Ok(ForegroundRun {
+            active: self.active.clone(),
+            id,
+            run,
+        })
+    }
+
+    pub fn kill_all(&self) {
+        self.shutting_down.store(true, Ordering::Release);
+        let active: Vec<_> = {
+            let mut active = self.active.lock().unwrap();
+            active.shutting_down = true;
+            active.runs.values().cloned().collect()
+        };
+        let foreground: Vec<_> = active
+            .iter()
+            .filter_map(|run| run.request_cancel())
+            .collect();
+        let background: Vec<_> = self.bg.read().unwrap().values().cloned().collect();
+        let groups: Vec<_> = foreground
+            .iter()
+            .map(Arc::as_ref)
+            .chain(background.iter().map(|process| &process.process))
+            .collect();
+        ProcessGroup::kill_many(&groups);
+    }
+}
+
+#[tauri::command]
+pub async fn shell_cancel(
+    state: tauri::State<'_, ShellState>,
+    request_id: String,
+) -> Result<(), String> {
+    let id = format!("request:{request_id}");
+    let run = {
+        let mut active = state.active.lock().unwrap();
+        let run = active.runs.get(&id).cloned();
+        if run.is_none() {
+            active.early.record(id);
+        }
+        run
+    };
+    if let Some(run) = run {
+        tauri::async_runtime::spawn_blocking(move || run.cancel())
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -195,36 +312,54 @@ pub fn shell_session_open(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn shell_session_run(
-    state: tauri::State<'_, ShellState>,
-    registry: tauri::State<'_, WorkspaceRegistry>,
+    app: AppHandle,
     id: u32,
     command: String,
     cwd: Option<String>,
     timeout_secs: Option<u64>,
     workspace: Option<WorkspaceEnv>,
+    request_id: Option<String>,
+    pinned_cwd: Option<bool>,
 ) -> Result<SessionRunOutput, String> {
+    let state = app.state::<ShellState>();
     let session = state
         .sessions
         .read()
         .unwrap()
         .get(&id)
         .cloned()
-        .ok_or_else(|| "no shell session".to_string())?;
-    let effective_workspace = workspace
-        .clone()
-        .unwrap_or_else(|| session.workspace.clone());
-    authorize_spawn_cwd(&registry, cwd.as_deref(), &effective_workspace)?;
-    let dur = Duration::from_secs(
-        timeout_secs
-            .unwrap_or(DEFAULT_TIMEOUT_SECS)
-            .clamp(1, MAX_TIMEOUT_SECS),
-    );
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(session.run(command, cwd, workspace, dur));
-    });
-    rx.recv().map_err(|e| e.to_string())?
+        .ok_or("no shell session")?;
+    let run = state.begin(request_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session.run(
+            command,
+            cwd,
+            workspace,
+            timeout_duration(timeout_secs),
+            &app.state::<WorkspaceRegistry>(),
+            &run.run,
+            pinned_cwd.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn shell_session_cwd(app: AppHandle, id: u32) -> Result<String, String> {
+    let session = app
+        .state::<ShellState>()
+        .sessions
+        .read()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or("no shell session")?;
+    tauri::async_runtime::spawn_blocking(move || session.current_cwd())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -234,19 +369,46 @@ pub fn shell_session_close(state: tauri::State<ShellState>, id: u32) -> Result<(
 }
 
 #[tauri::command]
-pub fn shell_bg_spawn(
-    state: tauri::State<ShellState>,
-    registry: tauri::State<WorkspaceRegistry>,
+pub async fn shell_bg_spawn(
+    app: AppHandle,
     command: String,
     cwd: Option<String>,
     workspace: Option<WorkspaceEnv>,
+    pinned_cwd: Option<bool>,
 ) -> Result<u32, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?;
-    let proc = background::spawn(command, cwd, workspace)?;
-    let id = state.next_bg_id.fetch_add(1, Ordering::Relaxed);
-    state.bg.write().unwrap().insert(id, proc);
-    Ok(id)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ShellState>();
+        let registry = app.state::<WorkspaceRegistry>();
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let canonical = authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?
+            .map(|path| crate::modules::fs::file::canonical_display(&path, &workspace))
+            .transpose()?;
+        if pinned_cwd.unwrap_or(false) && canonical != cwd {
+            return Err("conflict: reviewed cwd now resolves elsewhere".into());
+        }
+        let cwd = canonical;
+        #[cfg(unix)]
+        crate::modules::lsp::env::server_env_overlay();
+        let mut bg = state.bg.write().unwrap();
+        if state.shutting_down.load(Ordering::Acquire) {
+            return Err("shell service is shutting down".into());
+        }
+        if bg.len() >= 32 {
+            let oldest = bg
+                .iter()
+                .filter(|(_, proc)| proc.exited.load(Ordering::Acquire))
+                .min_by_key(|(id, _)| *id)
+                .map(|(&id, _)| id)
+                .ok_or("background process limit reached")?;
+            bg.remove(&oldest);
+        }
+        let proc = background::spawn(command, cwd, workspace)?;
+        let id = state.next_bg_id.fetch_add(1, Ordering::Relaxed);
+        bg.insert(id, proc);
+        Ok(id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -262,13 +424,16 @@ pub fn shell_bg_logs(
         .get(&handle)
         .cloned()
         .ok_or_else(|| "no background handle".to_string())?;
-    Ok(proc.read_logs(since_offset.unwrap_or(0)))
+    Ok(proc.read_logs(since_offset))
 }
 
 #[tauri::command]
-pub fn shell_bg_kill(state: tauri::State<ShellState>, handle: u32) -> Result<(), String> {
-    if let Some(proc) = state.bg.read().unwrap().get(&handle).cloned() {
-        proc.kill();
+pub async fn shell_bg_kill(state: tauri::State<'_, ShellState>, handle: u32) -> Result<(), String> {
+    let process = state.bg.read().unwrap().get(&handle).cloned();
+    if let Some(process) = process {
+        tauri::async_runtime::spawn_blocking(move || process.kill())
+            .await
+            .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -304,6 +469,7 @@ pub(crate) fn build_oneshot_command(
     {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c").arg(command);
+        cmd.envs(crate::modules::lsp::env::server_env_overlay());
         for (key, value) in crate::modules::workspace::appimage_env_overrides() {
             match value {
                 Some(v) => {
@@ -334,28 +500,90 @@ pub(crate) fn build_oneshot_command(
     }
 }
 
-fn drain<R: Read>(reader: &mut R) -> (Vec<u8>, bool) {
-    let mut out = Vec::new();
-    let mut buf = [0u8; 8192];
-    let mut truncated = false;
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if out.len() >= MAX_OUTPUT_BYTES {
-                    truncated = true;
-                    continue;
-                }
-                let take = (MAX_OUTPUT_BYTES - out.len()).min(n);
-                out.extend_from_slice(&buf[..take]);
-                if take < n {
-                    truncated = true;
-                }
-            }
-            Err(_) => break,
-        }
+struct Capture {
+    head: Vec<u8>,
+    tail: ringbuffer::BoundedRingBuffer,
+}
+
+impl Capture {
+    fn push(&mut self, bytes: &[u8]) {
+        let head_len = (HEAD_BYTES - self.head.len()).min(bytes.len());
+        self.head.extend_from_slice(&bytes[..head_len]);
+        self.tail.push(&bytes[head_len..]);
     }
-    (out, truncated)
+
+    fn snapshot(&self) -> (Vec<u8>, bool) {
+        let (tail, _, dropped) = self.tail.read_from(0);
+        let mut bytes = self.head.clone();
+        if dropped > 0 {
+            const MARKER_RESERVE: usize = 64;
+            let reserve = MARKER_RESERVE.min(bytes.len());
+            bytes.truncate(bytes.len() - reserve);
+            let omitted = dropped + reserve as u64;
+            bytes.extend_from_slice(format!("\n[... {omitted} bytes omitted ...]\n").as_bytes());
+        }
+        bytes.extend(tail);
+        (bytes, dropped != 0)
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn set_nonblocking(pipe: &impl std::os::fd::AsRawFd) -> Result<(), String> {
+    let fd = pipe.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+struct Drain {
+    stop: Arc<AtomicBool>,
+    done: mpsc::Receiver<()>,
+    capture: Arc<Mutex<Capture>>,
+}
+
+impl Drain {
+    fn finish(self, deadline: Instant) -> (Vec<u8>, bool) {
+        let incomplete = self
+            .done
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_err();
+        self.stop.store(true, Ordering::Release);
+        let (bytes, truncated) = self.capture.lock().unwrap().snapshot();
+        (bytes, truncated || incomplete)
+    }
+}
+
+fn start_drain<R: Read + Send + 'static>(mut reader: R) -> Drain {
+    let capture = Arc::new(Mutex::new(Capture {
+        head: Vec::new(),
+        tail: ringbuffer::BoundedRingBuffer::new(MAX_OUTPUT_BYTES - HEAD_BYTES),
+    }));
+    let writer = capture.clone();
+    let (tx, done) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = stop.clone();
+    thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        while !stop_worker.load(Ordering::Acquire) {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => writer.lock().unwrap().push(&buf[..n]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(());
+    });
+    Drain {
+        stop,
+        done,
+        capture,
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -363,11 +591,12 @@ mod tests {
     use super::*;
 
     fn run(cmd: &str, timeout_secs: u64) -> CommandOutput {
-        run_blocking_inner(
+        run_blocking(
             cmd.into(),
             None,
             WorkspaceEnv::Local,
             Duration::from_secs(timeout_secs),
+            &Foreground::default(),
         )
         .expect("run")
     }
@@ -400,6 +629,20 @@ mod tests {
         let big = MAX_OUTPUT_BYTES + 4096;
         let out = run(&format!("head -c {big} /dev/zero"), 10);
         assert!(out.truncated);
+        assert!(out.stdout.len() <= MAX_OUTPUT_BYTES);
+    }
+
+    #[test]
+    fn marks_omitted_bytes_between_head_and_tail() {
+        let input_len = MAX_OUTPUT_BYTES + 1000;
+        let out = run(
+            &format!("printf head; head -c {input_len} /dev/zero; printf tail"),
+            5,
+        );
+        assert!(out.truncated);
+        assert!(out.stdout.starts_with("head"));
+        assert!(out.stdout.ends_with("tail"));
+        assert!(out.stdout.contains("\n[... 1072 bytes omitted ...]\n"));
         assert!(out.stdout.len() <= MAX_OUTPUT_BYTES);
     }
 

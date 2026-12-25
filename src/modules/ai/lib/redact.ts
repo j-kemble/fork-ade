@@ -1,4 +1,27 @@
-const PATTERNS: Array<{ kind: string; re: RegExp }> = [
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+const JSON_SECRET =
+  /("(?:api[_-]?key|token|password|passwd|secret(?:[_-]?key)?|(?:access|refresh|id|auth|session)[_-]?token|client[_-]?secret|private[_-]?key|(?:aws[_-]?)?secret[_-]?access[_-]?key|x[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
+const SECRET_HEADER = /\b(x-api-key|x-goog-api-key)\s*:\s*[^\s,;]+/gi;
+const AUTH_HEADER =
+  /\b(Authorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
+const URL_USERINFO = /([a-z][a-z\d+.-]{0,31}):\/\/([^\s/?#"'<>`\\]+)@/gi;
+const ENV_NAME = /\b[a-z][a-z\d_]*(?:-[a-z\d_]+)?(?=\s*[:=])/gi;
+const SECRET_ENV_NAME =
+  /API_?KEY|SECRET|(?:ACCESS|AUTH|REFRESH|SESSION)_?TOKEN|PASSW(?:ORD|D)|PRIVATE_?KEY/i;
+const HYPHENATED_SECRET_ENV_NAME =
+  /API-KEY|SECRET-KEY|(?:ACCESS|AUTH|REFRESH|SESSION)-TOKEN|PRIVATE-KEY|CLIENT-SECRET/i;
+const ENV_VALUE =
+  /[^\S\r\n]*[:=][^\S\r\n]*(?:(["'])(?:\\[^\r\n]|(?!\1)[^\\\r\n])+(?:(\1)|\\?(?=[\r\n]|$))|[^\s"';|&]+)/y;
+
+const PATTERNS: Array<{ kind: string; re: RegExp; replacement?: string }> = [
+  {
+    kind: "private-key",
+    re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  },
+  {
+    kind: "provider-key",
+    re: /\b(?:npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{34}|(?:xai-|gsk_|csk-|glpat-)[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
+  },
   { kind: "openai-key", re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g },
   { kind: "anthropic-key", re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
   { kind: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -6,23 +29,58 @@ const PATTERNS: Array<{ kind: string; re: RegExp }> = [
   { kind: "github-pat", re: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/g },
   { kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { kind: "slack-token", re: /\bxox[bpsare]-[A-Za-z0-9-]{10,}\b/g },
-  { kind: "stripe-key", re: /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{24,}\b/g },
-  { kind: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
-  { kind: "bearer", re: /\bBearer\s+[A-Za-z0-9._-]{20,}/g },
   {
-    kind: "env-assign",
-    re: /\b((?:[A-Z][A-Z0-9_]*)?(?:API[_-]?KEY|SECRET(?:[_-]?KEY)?|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET)[A-Z0-9_]*)\s*[:=]\s*(["']?)([^\s"';|&]+)\2/gi,
+    kind: "stripe-key",
+    re: /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{24,}\b/g,
   },
+  {
+    kind: "jwt",
+    re: /(^|[^\w-])(?=[\w-]+\.[\w-]{8,}\.[\w-]{8,}\b)([\w-]*?)\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b/g,
+    replacement: "$1$2<REDACTED:jwt>",
+  },
+  { kind: "bearer", re: /\bBearer[ \t]+[A-Za-z0-9._~+/-]{20,}=*/gi },
 ];
 
-export function redactSensitive(text: string): string {
-  let out = text;
-  for (const { kind, re } of PATTERNS) {
-    if (kind === "env-assign") {
-      out = out.replace(re, (_m, name, q, _val) => `${name}=${q}<REDACTED>${q}`);
-    } else {
-      out = out.replace(re, `<REDACTED:${kind}>`);
-    }
+function redactAssignments(text: string): string {
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (const { 0: name, index } of text.matchAll(ENV_NAME)) {
+    if (index < cursor) continue;
+    const dash = name.indexOf("-");
+    const suffix = name.slice(dash + 1);
+    if (
+      !(
+        HYPHENATED_SECRET_ENV_NAME.test(name) ||
+        (/^[a-z]/i.test(suffix) && SECRET_ENV_NAME.test(suffix))
+      )
+    )
+      continue;
+
+    ENV_VALUE.lastIndex = index + name.length;
+    const value = ENV_VALUE.exec(text);
+    if (!value) continue;
+    const quote = value[2] ?? "";
+    chunks.push(
+      text.slice(cursor, index),
+      `${name}=${quote}<REDACTED>${quote}`,
+    );
+    cursor = ENV_VALUE.lastIndex;
   }
-  return out;
+  return cursor ? chunks.join("") + text.slice(cursor) : text;
+}
+
+export function redactSensitive(text: string): string {
+  let out = text
+    .replace(JSON_SECRET, '$1"<REDACTED>"')
+    .replace(SECRET_HEADER, "$1: <REDACTED>")
+    .replace(AUTH_HEADER, "$1<REDACTED>")
+    .replace(URL_USERINFO, (match, scheme: string, userinfo: string) =>
+      /^https?$/i.test(scheme) || userinfo.includes(":")
+        ? `${scheme}://<REDACTED>@`
+        : match,
+    );
+  for (const { kind, re, replacement } of PATTERNS) {
+    out = out.replace(re, replacement ?? `<REDACTED:${kind}>`);
+  }
+  return redactAssignments(out);
 }

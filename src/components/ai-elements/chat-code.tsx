@@ -1,5 +1,8 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 "use client";
 
+import { checkTerminalPaste } from "@/modules/ai/lib/security";
+import { useIsCodeFenceIncomplete } from "streamdown";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/modules/ai/store/chatStore";
@@ -12,8 +15,8 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 
-import { Shimmer } from "./shimmer";
-import { highlight, isHighlightable, type HighlightedNode } from "./chat-code-lezer";
+import { Shimmer } from "@/components/ai-elements/shimmer";
+import { highlight, isHighlightable, type HighlightedNode } from "@/components/ai-elements/chat-code-lezer";
 
 // True while the parent message is still streaming from the model. We hide
 // fenced-code contents during this phase: parsing partial code is wasted
@@ -62,7 +65,8 @@ export function ChatCodeBlock({ code, lang }: ChatCodeBlockProps) {
   const streaming = useContext(StreamingCtx);
   const label = normalizeLangLabel(lang ?? "");
 
-  if (streaming) {
+  const incomplete = useIsCodeFenceIncomplete();
+  if (streaming && incomplete) {
     return <GeneratingPlaceholder label={label} />;
   }
 
@@ -107,7 +111,7 @@ function BlockChrome({
 }
 
 function FinalizedCodeBlock({ code, lang }: { code: string; lang: string }) {
-  if (!isHighlightable(lang)) {
+  if (code.length > 48_000 || !isHighlightable(lang)) {
     return (
       <BlockChrome label={lang} code={code}>
         <pre className="m-0 px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground">
@@ -123,6 +127,22 @@ function FinalizedCodeBlock({ code, lang }: { code: string; lang: string }) {
   );
 }
 
+const highlightCache = new Map<string, Promise<HighlightedNode[] | null>>();
+
+function cachedHighlight(code: string, lang: string): Promise<HighlightedNode[] | null> {
+  const key = JSON.stringify([lang, code]);
+  const cached = highlightCache.get(key);
+  if (cached) highlightCache.delete(key);
+  const result = cached ?? highlight(code, lang);
+  highlightCache.set(key, result);
+  const oldest = highlightCache.keys().next().value;
+  if (highlightCache.size > 64 && oldest !== undefined) highlightCache.delete(oldest);
+  if (!cached) void result.catch(() => {
+    if (highlightCache.get(key) === result) highlightCache.delete(key);
+  });
+  return result;
+}
+
 const HighlightedPre = memo(function HighlightedPre({
   code,
   lang,
@@ -136,7 +156,7 @@ const HighlightedPre = memo(function HighlightedPre({
   useEffect(() => {
     cancelRef.current = false;
     let cancelled = false;
-    highlight(code, lang)
+    cachedHighlight(code, lang)
       .then((result) => {
         if (cancelled || cancelRef.current) return;
         setNodes(result);
@@ -214,9 +234,18 @@ function CommandCard({ code, lang }: { code: string; lang: string }) {
 
 function RunInTerminalButton({ command }: { command: string }) {
   const [sent, setSent] = useState(false);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const safety = checkTerminalPaste(command);
+  const confirming = confirmation === command;
   const tRef = useRef<number>(0);
   useEffect(() => () => window.clearTimeout(tRef.current), []);
   const onRun = () => {
+    if (!safety.ok) return;
+    if (command.includes("\n") && !confirming) {
+      setConfirmation(command);
+      return;
+    }
+    setConfirmation(null);
     const ok = useChatStore.getState().live.injectIntoActivePty(command);
     if (!ok) return;
     setSent(true);
@@ -228,16 +257,17 @@ function RunInTerminalButton({ command }: { command: string }) {
       size="sm"
       variant="ghost"
       onClick={onRun}
+      disabled={!safety.ok}
       className="h-5 gap-1 px-1.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
       aria-label="Run in active terminal"
-      title="Run in active terminal"
+      title={safety.ok ? "Run in active terminal" : safety.reason}
     >
       <HugeiconsIcon
         icon={sent ? TerminalIcon : ArrowRight01Icon}
         size={11}
         strokeWidth={1.75}
       />
-      <span>{sent ? "Sent" : "Run"}</span>
+      <span>{sent ? "Sent" : confirming ? "Confirm multi-line" : "Run"}</span>
     </Button>
   );
 }

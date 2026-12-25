@@ -1,0 +1,140 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { native } from "@/modules/ai/lib/native";
+import {
+  checkReadableCanonical,
+  checkWritableCanonical,
+} from "@/modules/ai/lib/security";
+import { planTarget } from "@/modules/ai/store/planStore";
+import { currentWorkspaceEnv, type WorkspaceEnv } from "@/modules/workspace";
+import {
+  approvalKey,
+  consumeApproval,
+  useApprovalStore,
+  type PendingApprovalTarget,
+} from "@/modules/ai/lib/approvals";
+import { resolvePath, type ToolContext } from "@/modules/ai/tools/context";
+
+export async function resolvePendingEditPaths(
+  calls: ReadonlyMap<string, string>,
+  ctx: ToolContext,
+): Promise<ReadonlyMap<string, string>> {
+  if (!calls.size) return calls;
+  const sessionId = ctx.getSessionId();
+  const { pendingApprovals } = useApprovalStore.getState();
+  const cwd = ctx.getCwd();
+  const workspace = currentWorkspaceEnv();
+  const resolved = new Map<string, string>();
+  await Promise.all(
+    Array.from(calls, async ([id, path]) => {
+      const pin = sessionId
+        ? pendingApprovals.get(approvalKey(sessionId, id))
+        : undefined;
+      if (pin?.absPath) {
+        resolved.set(id, pin.absPath);
+        return;
+      }
+      try {
+        resolved.set(
+          id,
+          await resolveWritable(
+            resolvePath(path, cwd),
+            pin?.workspace ?? workspace,
+          ),
+        );
+      } catch {
+        // A refused or unresolved path cannot authorize a write.
+      }
+    }),
+  );
+  return resolved;
+}
+
+export async function resolveWritable(
+  path: string,
+  workspace: WorkspaceEnv,
+): Promise<string> {
+  const safety = await checkWritableCanonical(path, (target) =>
+    native.canonicalize(target, workspace),
+  );
+  if (!safety.ok) throw new Error(safety.reason);
+  return safety.canonical;
+}
+
+function missingFile(error: unknown): boolean {
+  return /no such file|not found|os error (?:2|3)\b/i.test(String(error));
+}
+
+export async function readFileSnapshot(
+  path: string,
+  workspace: WorkspaceEnv,
+  planMode: boolean,
+) {
+  const queued = planMode ? planTarget(path, workspace) : undefined;
+  if (queued) {
+    return {
+      content: queued.proposedContent,
+      baseContent: queued.baseContent,
+      expectedMtime: queued.baseMtime,
+      isNewFile: queued.isNewFile,
+    };
+  }
+  const safety = await checkReadableCanonical(path, (target) =>
+    native.canonicalize(target, workspace),
+  );
+  if (!safety.ok) throw new Error(safety.reason);
+  if (safety.canonical !== path)
+    throw new Error("conflict: file path changed during review");
+  try {
+    const file = await native.readFile(safety.canonical, workspace);
+    if (file.kind === "binary") throw new Error("binary file refused");
+    if (file.kind === "toolarge")
+      throw new Error(`file too large (${file.size} bytes)`);
+    return {
+      content: file.content,
+      baseContent: file.content,
+      expectedMtime: file.mtime,
+      isNewFile: false,
+    };
+  } catch (error) {
+    if (!missingFile(error)) throw error;
+    return {
+      content: "",
+      baseContent: "",
+      expectedMtime: undefined,
+      isNewFile: true,
+    };
+  }
+}
+
+export async function mutationTarget(
+  ctx: ToolContext,
+  toolCallId: string,
+  path: string,
+) {
+  const pin = consumeApproval(ctx, toolCallId);
+  const workspace = pin?.workspace ?? currentWorkspaceEnv();
+  const requested = pin?.absPath ?? resolvePath(path, ctx.getCwd());
+  const abs = await resolveWritable(requested, workspace);
+  if (pin && abs !== pin.absPath)
+    throw new Error("conflict: reviewed path now resolves elsewhere");
+  return { abs, workspace, pin };
+}
+
+export function checkPlanSnapshot(
+  pin: PendingApprovalTarget | undefined,
+  planMode: boolean,
+  snapshot?: { content: string; expectedMtime?: number; isNewFile: boolean },
+): void {
+  if (
+    pin &&
+    (pin.planMode !== planMode ||
+      (planMode &&
+        (pin.reviewedContent !== snapshot?.content ||
+          pin.expectedMtime !== snapshot?.expectedMtime ||
+          pin.isNewFile !== snapshot?.isNewFile)))
+  ) {
+    throw new Error(
+      "conflict: the reviewed plan changed. Request approval again.",
+    );
+  }
+}

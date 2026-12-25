@@ -1,18 +1,27 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-import { invoke } from "@tauri-apps/api/core";
+import { toast } from "sonner";
+import { native } from "@/modules/ai/lib/native";
+import { checkReadableCanonical } from "@/modules/ai/lib/security";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { useWhisperRecording } from "../hooks/useWhisperRecording";
-import { expandSnippetTokens, type Snippet } from "../lib/snippets";
-import { tryRunSlashCommand, type SlashCommandMeta } from "./slashCommands";
-import { getChat, useChatStore } from "../store/chatStore";
-import { useSnippetsStore } from "../store/snippetsStore";
-import { currentWorkspaceEnv } from "@/modules/workspace";
+import { useWhisperRecording } from "@/modules/ai/hooks/useWhisperRecording";
+import { expandSnippetTokens, type Snippet } from "@/modules/ai/lib/snippets";
+import {
+  tryRunSlashCommand,
+  type SlashCommandMeta,
+} from "@/modules/ai/lib/slashCommands";
+import {
+  getChat,
+  isChatBusy,
+  useChatStore,
+} from "@/modules/ai/store/chatStore";
+import { useSnippetsStore } from "@/modules/ai/store/snippetsStore";
 
 export type FileAttachment = {
   id: string;
@@ -30,6 +39,26 @@ type MessagePart =
   | { type: "text"; text: string }
   | { type: "file"; mediaType: string; url: string; filename?: string };
 
+export async function sendComposerDraft(
+  sessionId: string,
+  parts: MessagePart[],
+  onReady: () => void,
+): Promise<void> {
+  const { getOrCreateChat } = await import("@/modules/ai/store/chatRuntime");
+  if (
+    useChatStore.getState().activeSessionId !== sessionId ||
+    isChatBusy(sessionId)
+  )
+    return;
+  const chat = getOrCreateChat(sessionId);
+  const current = useChatStore.getState();
+  if (current.activeSessionId !== sessionId || isChatBusy(sessionId)) return;
+  current.patchAgentMeta({ hitStepCap: false, compactionNotice: null });
+  if (!current.mini.open) current.openMini();
+  onReady();
+  await chat.sendMessage({ role: "user", parts });
+}
+
 export const MAX_TEXT_INLINE = 200_000;
 export const ACCEPTED_FILES =
   "image/*,.txt,.md,.json,.yaml,.yml,.toml,.sh,.zsh,.bash,.py,.js,.jsx,.ts,.tsx,.rs,.go,.java,.c,.cpp,.h,.hpp,.html,.css,.csv,.log,.env,.config,.conf,.ini,Dockerfile,.dockerfile";
@@ -42,7 +71,7 @@ type ComposerCtx = {
   setValue: React.Dispatch<React.SetStateAction<string>>;
   files: FileAttachment[];
   addFiles: (list: FileList | null) => Promise<void>;
-  /** Attach a file by absolute path — used by the file explorer's "Attach to Agent". */
+  /** Attach a file by absolute path - used by the file explorer's "Attach to Agent". */
   attachFileByPath: (path: string) => Promise<void>;
   removeFile: (id: string) => void;
   pickedSnippets: Snippet[];
@@ -74,7 +103,10 @@ type ProviderProps = {
 export function AiComposerProvider({ children }: ProviderProps) {
   const sessionId = useChatStore((s) => s.activeSessionId);
   const status = useChatStore((s) => s.agentMeta.status);
-  const isBusy = status === "thinking" || status === "streaming";
+  const isBusy =
+    status === "thinking" ||
+    status === "streaming" ||
+    status === "awaiting-approval";
 
   const [value, setValue] = useState("");
   const [files, setFiles] = useState<FileAttachment[]>([]);
@@ -104,21 +136,7 @@ export function AiComposerProvider({ children }: ProviderProps) {
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
     prevIsBusyRef.current = isBusy;
-  }, [isBusy, textareaRef]);
-
-  // Listen for explorer's "Attach to Agent" event.
-  useEffect(() => {
-    const onAttach = (e: Event) => {
-      const path = (e as CustomEvent<string>).detail;
-      if (typeof path === "string" && path.length > 0) {
-        void attachFileByPath(path);
-      }
-    };
-    window.addEventListener("fork-ade:ai-attach-file", onAttach);
-    return () => window.removeEventListener("fork-ade:ai-attach-file", onAttach);
-    // attachFileByPath is stable for our purposes (closes over setFiles only)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isBusy]);
 
   useEffect(() => {
     if (pendingSelections.length === 0) return;
@@ -132,9 +150,7 @@ export function AiComposerProvider({ children }: ProviderProps) {
         next.push({
           id: sel.id,
           name:
-            sel.source === "editor"
-              ? "Editor selection"
-              : "Terminal selection",
+            sel.source === "editor" ? "Editor selection" : "Terminal selection",
           kind: "selection",
           mediaType: "text/plain",
           text: sel.text,
@@ -180,22 +196,19 @@ export function AiComposerProvider({ children }: ProviderProps) {
   const removeCommand = (name: string) =>
     setPickedCommands((prev) => prev.filter((c) => c.name !== name));
 
-  const attachFileByPath = async (path: string) => {
+  const attachFileByPath = useCallback(async (path: string) => {
     try {
-      type ReadResult =
-        | { kind: "text"; content: string; size: number }
-        | { kind: "binary"; size: number }
-        | { kind: "toolarge"; size: number; limit: number };
-      const result = await invoke<ReadResult>("fs_read_file", {
-        path,
-        workspace: currentWorkspaceEnv(),
-      });
-      if (result.kind !== "text") {
-        // Binary/oversize files: skip (could surface a toast in future).
-        console.warn("attachFileByPath: skipped non-text file", path, result);
+      const safety = await checkReadableCanonical(path, native.canonicalize);
+      if (!safety.ok) {
+        toast.error(safety.reason);
         return;
       }
-      const name = path.split("/").pop() || path;
+      const result = await native.readFile(safety.canonical);
+      if (result.kind !== "text" || result.size > MAX_TEXT_INLINE) {
+        toast.error("Attach a text file of 200 KB or less.");
+        return;
+      }
+      const name = path.split(/[\\/]/).pop() || path;
       const id = `path-${path}`;
       setFiles((prev) => {
         if (prev.some((f) => f.id === id)) return prev;
@@ -212,9 +225,22 @@ export function AiComposerProvider({ children }: ProviderProps) {
       // Open the AI panel & focus the input so the user sees the chip.
       useChatStore.getState().focusInput();
     } catch (e) {
-      console.error("attachFileByPath failed:", e);
+      toast.error(`Could not attach file: ${String(e)}`);
     }
-  };
+  }, []);
+
+  // Listen for explorer's "Attach to Agent" event.
+  useEffect(() => {
+    const onAttach = (e: Event) => {
+      const path = (e as CustomEvent<string>).detail;
+      if (typeof path === "string" && path.length > 0) {
+        void attachFileByPath(path);
+      }
+    };
+    window.addEventListener("fork-ade:ai-attach-file", onAttach);
+    return () =>
+      window.removeEventListener("fork-ade:ai-attach-file", onAttach);
+  }, [attachFileByPath]);
 
   const submit = () => {
     if (isBusy) return;
@@ -232,13 +258,19 @@ export function AiComposerProvider({ children }: ProviderProps) {
     let effectiveText = trimmed;
     let commandMarker: string | null = null;
     let commandSource = trimmed;
-    if (pickedCommands.length > 0 && !trimmed.startsWith("/") && !trimmed.startsWith("#")) {
+    if (
+      pickedCommands.length > 0 &&
+      !trimmed.startsWith("/") &&
+      !trimmed.startsWith("#")
+    ) {
       commandSource = `#${pickedCommands[0].name} ${trimmed}`.trim();
     }
     if (commandSource.startsWith("/") || commandSource.startsWith("#")) {
       const outcome = tryRunSlashCommand(commandSource);
       if (outcome.kind === "handled") {
         setValue("");
+        setPickedCommands([]);
+        setPickedSnippets([]);
         if (outcome.toast) console.info(outcome.toast);
         return;
       }
@@ -263,10 +295,8 @@ export function AiComposerProvider({ children }: ProviderProps) {
         (f) =>
           `<selection source="${f.source ?? "terminal"}">\n${f.text ?? ""}\n</selection>`,
       );
-    const { body: bodyAfterTokens, blocks: snippetBlocks } = expandSnippetTokens(
-      effectiveText,
-      useSnippetsStore.getState().snippets,
-    );
+    const { body: bodyAfterTokens, blocks: snippetBlocks } =
+      expandSnippetTokens(effectiveText, useSnippetsStore.getState().snippets);
     const seenHandles = new Set<string>();
     const allSnippetBlocks: string[] = [];
     for (const s of pickedSnippets) {
@@ -304,23 +334,14 @@ export function AiComposerProvider({ children }: ProviderProps) {
       }
     }
 
-    if (!sessionId) return;
-    const store = useChatStore.getState();
-    store.patchAgentMeta({ hitStepCap: false, compactionNotice: null });
-    if (!store.mini.open) store.openMini();
-    void (async () => {
-      const { getOrCreateChat } = await import("../store/chatRuntime");
-      const chat = getOrCreateChat(sessionId);
-      void chat.sendMessage({ role: "user", parts } as Parameters<
-        typeof chat.sendMessage
-      >[0]);
-    })();
-    setValue("");
-    setFiles([]);
-    setPickedSnippets([]);
-    setPickedCommands([]);
-    // Re-focus immediately after submit so the user can type a follow-up
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    if (!sessionId || isChatBusy(sessionId)) return;
+    void sendComposerDraft(sessionId, parts, () => {
+      setValue((draft) => (draft === value ? "" : draft));
+      setFiles((draft) => (draft === files ? [] : draft));
+      setPickedSnippets((draft) => (draft === pickedSnippets ? [] : draft));
+      setPickedCommands((draft) => (draft === pickedCommands ? [] : draft));
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }).catch(() => toast.error("Could not send the message."));
   };
 
   const stop = () => {

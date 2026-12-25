@@ -1,5 +1,6 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { describe, expect, it } from "vitest";
-import { redactSensitive } from "./redact";
+import { redactSensitive } from "@/modules/ai/lib/redact";
 
 const SECRETS: Array<{ name: string; secret: string }> = [
   { name: "openai key", secret: "sk-proj-abcdefghijklmnopqrstuvwxyz012345" },
@@ -45,9 +46,75 @@ describe("redactSensitive", () => {
     expect(out).toContain("DB_PASSWORD");
   });
 
+  it.each([
+    ['DB_PASSWORD="two words"', 'DB_PASSWORD="<REDACTED>"'],
+    ['DB_PASSWORD="abc;def&g"', 'DB_PASSWORD="<REDACTED>"'],
+    ["DB_PASSWORD='x&y|z'", "DB_PASSWORD='<REDACTED>'"],
+    ['password: "correct horse battery staple"', 'password="<REDACTED>"'],
+    ['DB_PASSWORD="abc', "DB_PASSWORD=<REDACTED>"],
+    [String.raw`DB_PASSWORD="a\"b c"`, 'DB_PASSWORD="<REDACTED>"'],
+    [
+      'DB_PASSWORD="two words&more\r\nMODE=dev',
+      "DB_PASSWORD=<REDACTED>\r\nMODE=dev",
+    ],
+    ["DB_PASSWORD=abc;ls", "DB_PASSWORD=<REDACTED>;ls"],
+    ['DB_PASSWORD=""', 'DB_PASSWORD=""'],
+    ["DB_PASSWORD=\nMODE=dev", "DB_PASSWORD=\nMODE=dev"],
+  ])("redacts only the assignment value in %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it.each([
+    ["REFRESH_TOKEN=credential", "REFRESH_TOKEN=<REDACTED>"],
+    ["SESSION_TOKEN=credential", "SESSION_TOKEN=<REDACTED>"],
+    ["AWS_SESSION_TOKEN=credential", "AWS_SESSION_TOKEN=<REDACTED>"],
+    ["aws_session_token = credential", "aws_session_token=<REDACTED>"],
+    ["REFRESH-TOKEN=credential", "REFRESH-TOKEN=<REDACTED>"],
+    ["SESSION-TOKEN=credential", "SESSION-TOKEN=<REDACTED>"],
+    ["max_tokens=100", "max_tokens=100"],
+  ])("handles token assignments in %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it("redacts nested and hyphenated assignments while keeping their names", () => {
+    const text = "OPTIONS=DB_PASSWORD=hunter2 SERVICE_API-KEY='abcdefgh'";
+    expect(redactSensitive(text)).toBe(
+      "OPTIONS=DB_PASSWORD=<REDACTED> SERVICE_API-KEY='<REDACTED>'",
+    );
+  });
+
+  it("keeps the prefix ahead of a JWT", () => {
+    expect(redactSensitive("prefix-eyJabcdefgh.ZYXWVUTSR.qwertyuiop")).toBe(
+      "prefix-<REDACTED:jwt>",
+    );
+  });
+
+  it.each([
+    ["letters", "a".repeat(80_000)],
+    ["secret-name fragments", "SECRET".repeat(13_334)],
+    ["JWT-like fragments", "eyJabcdefgh-".repeat(6_667)],
+  ])(
+    "leaves a long unbroken token of %s unchanged and returns quickly",
+    (_label, text) => {
+      const start = performance.now();
+      const result = redactSensitive(text);
+      const elapsed = performance.now() - start;
+      expect(result).toBe(text);
+      expect(elapsed).toBeLessThan(400);
+    },
+  );
+
   it("leaves non-sensitive text untouched", () => {
     const text = "just a normal log line with no secrets";
     expect(redactSensitive(text)).toBe(text);
+  });
+
+  it("redacts a long truncated quoted value in linear time", () => {
+    const text = `DB_PASSWORD="${"x &|; ".repeat(16_000)}\nMODE=dev`;
+    const start = performance.now();
+    const result = redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(400);
+    expect(result).toBe("DB_PASSWORD=<REDACTED>\nMODE=dev");
   });
 
   it("redacts every secret when several appear together", () => {
@@ -55,5 +122,110 @@ describe("redactSensitive", () => {
     const out = redactSensitive(input);
     expect(out).not.toContain("AKIA1234567890ABCDEF");
     expect(out).not.toContain(`sk-proj-${"a".repeat(24)}`);
+  });
+});
+
+describe("credential shapes", () => {
+  it.each(["npm_config_registry", "npm_package_version", "hf_hub_download"])(
+    "keeps the identifier %s",
+    (identifier) => expect(redactSensitive(identifier)).toBe(identifier),
+  );
+
+  it.each([
+    `npm_${"a".repeat(36)}`,
+    `hf_${"b".repeat(34)}`,
+    `glpat-${"c".repeat(20)}`,
+    `xai-${"d".repeat(20)}`,
+    `gsk_${"e".repeat(20)}`,
+    `csk-${"f".repeat(20)}`,
+  ])("redacts provider-shaped credentials", (value) => {
+    expect(redactSensitive(value)).toBe("<REDACTED:provider-key>");
+  });
+
+  it.each(["access_token", "refresh_token", "client_secret", "private_key"])(
+    "redacts the full JSON value for %s",
+    (key) => {
+      expect(
+        redactSensitive(JSON.stringify({ [key]: 'two words and a "quote"' })),
+      ).toBe(JSON.stringify({ [key]: "<REDACTED>" }));
+    },
+  );
+
+  it.each([
+    "accessToken",
+    "refreshToken",
+    "clientSecret",
+    "secretAccessKey",
+    "id_token",
+    "idToken",
+    "aws_secret_access_key",
+    "access-token",
+    "refresh-token",
+    "client-secret",
+    "secret-access-key",
+    "id-token",
+    "aws-secret-access-key",
+    "awsSecretAccessKey",
+    "authToken",
+    "auth_token",
+    "sessionToken",
+    "SessionToken",
+    "secretKey",
+    "secret_key",
+    "passwd",
+  ])("redacts JSON credentials named %s", (key) => {
+    expect(redactSensitive(JSON.stringify({ [key]: "credential text" }))).toBe(
+      JSON.stringify({ [key]: "<REDACTED>" }),
+    );
+  });
+
+  it.each(["max_tokens", "tokenizer", "secretKeyRef"])(
+    "preserves the JSON value for %s",
+    (key) => {
+      const text = JSON.stringify({ [key]: "keep this value" });
+      expect(redactSensitive(text)).toBe(text);
+    },
+  );
+
+  it.each(["https", "ssh", "ftp"])(
+    "redacts all userinfo before the last authority separator for %s",
+    (scheme) => {
+      const text = `${scheme}://user:p@ss@host.test/path@kept?next=a@b#c@d`;
+      expect(redactSensitive(text)).toBe(
+        `${scheme}://<REDACTED>@host.test/path@kept?next=a@b#c@d`,
+      );
+    },
+  );
+
+  it("preserves username-only SSH remote URLs", () => {
+    const remote = "origin ssh://git@github.com/org/repo.git (fetch)";
+    expect(redactSensitive(remote)).toBe(remote);
+  });
+
+  it.each([
+    '{"url":"https://example.com","email":"me@example.com"}',
+    '["http://a.test","@scope/pkg"]',
+    "['http://a.test','@scope/pkg']",
+    '<a href="https://example.com">me@example.com</a>',
+    "<a href='https://example.com'>me@example.com</a>",
+    "`https://example.com`me@example.com",
+    String.raw`https://example.com\me@example.com`,
+  ])("preserves neighboring data next to a URL in %s", (text) => {
+    expect(redactSensitive(text)).toBe(text);
+  });
+
+  it("redacts Basic and lowercase bearer credentials, including token-only URL userinfo", () => {
+    expect(redactSensitive("Authorization: Basic YmFzZTY0PQ==")).toBe(
+      "Authorization: Basic <REDACTED>",
+    );
+    expect(redactSensitive("authorization: bearer shorttoken")).toBe(
+      "authorization: bearer <REDACTED>",
+    );
+    expect(redactSensitive("bearer abcdefghijklmnopqrstuvwx")).toBe(
+      "<REDACTED:bearer>",
+    );
+    expect(redactSensitive("https://TOKEN@example.test/path")).toBe(
+      "https://<REDACTED>@example.test/path",
+    );
   });
 });

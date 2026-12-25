@@ -53,6 +53,8 @@ import {
 } from "react";
 import {
   compatModelIdForEndpoint,
+  DEFAULT_MODEL_ID,
+  isKnownModelId,
   getCompatModelInfo,
   getModel,
   isCompatModelId,
@@ -64,16 +66,16 @@ import {
   type ModelId,
   type ModelInfo,
   type ProviderId,
-} from "../config";
-import { ACCEPTED_FILES, useComposer } from "../lib/composer";
-import { toggleFavoriteModel } from "../lib/modelPrefs";
+} from "@/modules/ai/config";
+import { ACCEPTED_FILES, useComposer } from "@/modules/ai/lib/composer";
+import { toggleFavoriteModel } from "@/modules/ai/lib/modelPrefs";
 import {
   findOpenRouterModel,
   isOpenRouterModelInfo,
   loadOpenRouterCatalog,
   useOpenRouterCatalog,
-} from "../lib/openrouterModels";
-import { useChatStore } from "../store/chatStore";
+} from "@/modules/ai/lib/openrouterModels";
+import { useChatStore } from "@/modules/ai/store/chatStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   setOpenrouterModelContextLimit,
@@ -228,7 +230,8 @@ export function AiStatusBarControls() {
 type Tab = "all" | "favorites" | "recent";
 
 function ModelDropdown() {
-  const selected = useChatStore((s) => s.selectedModelId);
+  const persisted = useChatStore((s) => s.selectedModelId);
+  const selected = isCompatModelId(persisted) || isKnownModelId(persisted) ? persisted : DEFAULT_MODEL_ID;
   const selectedOpenrouterModelId = useChatStore(
     (s) => s.selectedOpenrouterModelId,
   );
@@ -378,7 +381,7 @@ function ModelDropdown() {
           title={
             currentProviderHasKey
               ? `Model: ${current.label}`
-              : `${current.label} — no key configured`
+              : `${current.label} - no key configured`
           }
         >
           {current.label}
@@ -441,7 +444,7 @@ function ModelDropdown() {
         </div>
 
         <div className="flex max-h-104 min-h-0">
-          {/* Provider sidebar — configured first, unconfigured muted, no dividers. */}
+          {/* Provider sidebar - configured first, unconfigured muted, no dividers. */}
           <div className="flex w-11 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border/70 bg-muted/20 py-1.5">
             <ProviderPill
               icon={AiBookIcon}
@@ -457,7 +460,7 @@ function ModelDropdown() {
                 key={p.id}
                 icon={PROVIDER_ICON[p.id]}
                 title={
-                  hasKeyFor(p.id) ? p.label : `${p.label} — not configured`
+                  hasKeyFor(p.id) ? p.label : `${p.label} - not configured`
                 }
                 active={activeProvider === p.id}
                 muted={!hasKeyFor(p.id)}
@@ -494,7 +497,7 @@ function ModelDropdown() {
             {filtered.length === 0 ? (
               <div className="flex items-center justify-center px-4 py-10 text-xs text-muted-foreground/70">
                 {tab === "favorites"
-                  ? "No favorites yet — star a model to pin it here."
+                  ? "No favorites yet - star a model to pin it here."
                   : tab === "recent"
                     ? "No recently-used models."
                     : "No models match."}

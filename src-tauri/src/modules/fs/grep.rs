@@ -1,7 +1,10 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
@@ -11,8 +14,11 @@ use ignore::{WalkBuilder, WalkState};
 use serde::Serialize;
 
 use super::to_canon;
+use crate::modules::cancel::EarlyCancels;
 use crate::modules::workspace::{resolve_path, WorkspaceEnv};
 
+const SCAN_CAP: usize = 50_000;
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 const FILE_SIZE_CAP: u64 = 5 * 1024 * 1024;
 const DEFAULT_MAX_RESULTS: usize = 200;
 const HARD_MAX_RESULTS: usize = 2000;
@@ -24,6 +30,202 @@ const HARD_MAX_RESULTS: usize = 2000;
 #[derive(Default)]
 pub struct ContentSearchState {
     generation: AtomicU64,
+    requests: Arc<Mutex<GrepRequests>>,
+}
+
+#[derive(Default)]
+struct GrepRequests {
+    active: HashMap<String, Arc<AtomicBool>>,
+    early: EarlyCancels,
+}
+
+struct GrepRequest {
+    id: Option<String>,
+    requests: Arc<Mutex<GrepRequests>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl GrepRequest {
+    fn register(state: &ContentSearchState, id: Option<String>) -> Result<Self, String> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Some(id) = &id {
+            let mut requests = state.requests.lock().unwrap();
+            if requests.active.contains_key(id) {
+                return Err("duplicate grep request ID".into());
+            }
+            if requests.early.take(id) {
+                cancelled.store(true, Ordering::Relaxed);
+            }
+            requests.active.insert(id.clone(), cancelled.clone());
+        }
+        Ok(Self {
+            id,
+            requests: state.requests.clone(),
+            cancelled,
+        })
+    }
+}
+
+impl Drop for GrepRequest {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            self.requests.lock().unwrap().active.remove(id);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn fs_grep_cancel(state: tauri::State<'_, ContentSearchState>, request_id: String) {
+    let mut requests = state.requests.lock().unwrap();
+    if let Some(flag) = requests.active.get(&request_id) {
+        flag.store(true, Ordering::Relaxed);
+    } else {
+        requests.early.record(request_id);
+    }
+}
+
+fn secret_path(path: &Path) -> bool {
+    let normalized = to_canon(path).replace('\\', "/").to_ascii_lowercase();
+    let scoped = normalized
+        .trim_start_matches("//?/")
+        .trim_start_matches("unc/");
+    let scoped = if scoped.as_bytes().get(1) == Some(&b':') {
+        &scoped[2..]
+    } else {
+        scoped
+    };
+    let mut parts = Vec::new();
+    for segment in scoped.split('/') {
+        let segment = segment
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(' ');
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(segment.trim_end_matches('.')),
+        }
+    }
+    let normalized = format!("/{}/", parts.join("/"));
+    if [
+        "/etc/",
+        "/private/etc/",
+        "/proc/",
+        "/sys/",
+        "/dev/",
+        "/var/db/",
+        "/var/root/",
+        "/private/var/db/",
+        "/private/var/root/",
+    ]
+    .iter()
+    .any(|prefix| normalized.starts_with(prefix))
+    {
+        return true;
+    }
+    if [
+        "/.ssh/",
+        "/.gnupg/",
+        "/.aws/",
+        "/.azure/",
+        "/.kube/",
+        "/.docker/",
+        "/.codex/",
+        "/.config/gh/",
+        "/.config/git/",
+        "/.config/gcloud/",
+        "/.config/op/",
+        "/.git/",
+        "/.terraform.d/",
+        "/library/keychains/",
+        "/library/cookies/",
+        "/appdata/roaming/microsoft/credentials/",
+        "/appdata/local/microsoft/credentials/",
+        "/appdata/roaming/gcloud/",
+    ]
+    .iter()
+    .any(|segment| normalized.contains(segment))
+    {
+        return true;
+    }
+    let base = parts.last().copied().unwrap_or_default();
+    [
+        ".env",
+        ".envrc",
+        ".git-credentials",
+        ".credentials.json",
+        ".vault-token",
+        "credentials",
+        ".npmrc",
+        ".netrc",
+        "_netrc",
+        ".pgpass",
+        ".pypirc",
+        "authorized_keys",
+        "known_hosts",
+        "htpasswd",
+    ]
+    .contains(&base)
+        || base.split_once('.').is_some_and(|(name, extension)| {
+            matches!(name, "secret" | "secrets")
+                && matches!(extension, "json" | "yaml" | "yml" | "toml" | "env")
+        })
+        || [
+            ".env.",
+            "id_rsa",
+            "id_dsa",
+            "id_ecdsa",
+            "id_ed25519",
+            "credentials.",
+        ]
+        .iter()
+        .any(|prefix| base.starts_with(prefix))
+        || [
+            ".env",
+            ".pem",
+            ".key",
+            ".p12",
+            ".pfx",
+            ".asc",
+            ".gpg",
+            ".keystore",
+            ".jks",
+            ".tfvars",
+            ".tfstate",
+            ".tfstate.backup",
+        ]
+        .iter()
+        .any(|suffix| base.ends_with(suffix))
+        || ((base.starts_with("service-account")
+            || base.starts_with("service_account")
+            || base.starts_with("serviceaccount"))
+            && base.ends_with(".json"))
+}
+
+fn guarded_root(
+    root: &str,
+    workspace: &WorkspaceEnv,
+    exclude_secrets: bool,
+) -> Result<std::path::PathBuf, String> {
+    let path = resolve_path(root, workspace);
+    if !exclude_secrets {
+        return Ok(path);
+    }
+    let canonical = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    if secret_path(Path::new(root)) || secret_path(&canonical) {
+        return Err("search root is inside a protected directory".into());
+    }
+    Ok(canonical)
+}
+
+fn clip_line(text: &str) -> String {
+    text.trim_end_matches(['\r', '\n'])
+        .chars()
+        .take(512)
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -73,9 +275,15 @@ fn search_tree(
     matcher: &RegexMatcher,
     globs: &Option<GlobSet>,
     cap: usize,
+    exclude_secrets: bool,
     cancel: &(dyn Fn() -> bool + Sync),
 ) -> GrepResponse {
-    let walker = WalkBuilder::new(root_path)
+    let deadline = Instant::now() + SEARCH_TIMEOUT;
+    let mut builder = WalkBuilder::new(root_path);
+    if exclude_secrets {
+        builder.filter_entry(|entry| !secret_path(entry.path()));
+    }
+    let walker = builder
         .hidden(true)
         .git_ignore(true)
         .git_global(true)
@@ -87,9 +295,11 @@ fn search_tree(
 
     let hits: Arc<Mutex<Vec<GrepHit>>> = Arc::new(Mutex::new(Vec::new()));
     let scanned = Arc::new(AtomicUsize::new(0));
+    let visited = AtomicUsize::new(0);
     let truncated = Arc::new(AtomicBool::new(false));
 
     walker.run(|| {
+        let visited = &visited;
         let matcher = matcher.clone();
         let globs = globs.clone();
         let hits = hits.clone();
@@ -100,7 +310,10 @@ fn search_tree(
         let workspace = workspace.clone();
 
         Box::new(move |dent_res| {
-            if truncated.load(Ordering::Relaxed) || cancel() {
+            if cancel() || Instant::now() >= deadline {
+                truncated.store(true, Ordering::Relaxed);
+            }
+            if truncated.load(Ordering::Relaxed) {
                 return WalkState::Quit;
             }
             let dent = match dent_res {
@@ -110,22 +323,34 @@ fn search_tree(
             if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 return WalkState::Continue;
             }
+            if visited.fetch_add(1, Ordering::Relaxed) >= SCAN_CAP {
+                truncated.store(true, Ordering::Relaxed);
+                return WalkState::Quit;
+            }
             let path = dent.path();
             let rel = match path.strip_prefix(&root_path) {
                 Ok(r) => to_canon(r),
                 Err(_) => return WalkState::Continue,
             };
-            if let Some(set) = globs.as_ref() {
-                if !set.is_match(&rel) {
-                    return WalkState::Continue;
-                }
+            if globs.as_ref().is_some_and(|set| !set.is_match(&rel)) {
+                return WalkState::Continue;
             }
-            if let Ok(meta) = std::fs::metadata(path) {
-                if meta.len() > FILE_SIZE_CAP {
-                    return WalkState::Continue;
-                }
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
             }
-
+            let Ok(file) = options.open(path) else {
+                return WalkState::Continue;
+            };
+            if !file
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() <= FILE_SIZE_CAP)
+            {
+                return WalkState::Continue;
+            }
             scanned.fetch_add(1, Ordering::Relaxed);
 
             let abs = display_path(path, &root_path, &root_display, &workspace);
@@ -135,11 +360,15 @@ fn search_tree(
                 .line_number(true)
                 .build();
 
-            let _ = searcher.search_path(
+            let _ = searcher.search_reader(
                 &matcher,
-                path,
+                file.take(FILE_SIZE_CAP),
                 UTF8(|line_num, text| {
-                    let line_text = text.trim_end_matches('\n').to_string();
+                    if cancel() || Instant::now() >= deadline {
+                        truncated.store(true, Ordering::Relaxed);
+                        return Ok(false);
+                    }
+                    let line_text = clip_line(text);
                     let mut guard = hits.lock().unwrap();
                     if guard.len() >= cap {
                         truncated.store(true, Ordering::Relaxed);
@@ -171,7 +400,11 @@ fn search_tree(
 }
 
 #[tauri::command]
-pub fn fs_grep(
+#[allow(clippy::too_many_arguments)]
+pub async fn fs_grep(
+    state: tauri::State<'_, ContentSearchState>,
+    request_id: Option<String>,
+    exclude_secrets: Option<bool>,
     pattern: String,
     root: String,
     glob: Option<Vec<String>>,
@@ -179,11 +412,37 @@ pub fn fs_grep(
     max_results: Option<usize>,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<GrepResponse, String> {
+    let request = GrepRequest::register(&state, request_id)?;
+    super::blocking(move || {
+        grep_files(
+            pattern,
+            root,
+            glob,
+            case_insensitive,
+            max_results,
+            WorkspaceEnv::from_option(workspace),
+            exclude_secrets.unwrap_or(false),
+            &|| request.cancelled.load(Ordering::Relaxed),
+        )
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn grep_files(
+    pattern: String,
+    root: String,
+    glob: Option<Vec<String>>,
+    case_insensitive: Option<bool>,
+    max_results: Option<usize>,
+    workspace: WorkspaceEnv,
+    exclude_secrets: bool,
+    cancel: &(dyn Fn() -> bool + Sync),
+) -> Result<GrepResponse, String> {
     if pattern.is_empty() {
         return Err("empty pattern".into());
     }
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root_path = resolve_path(&root, &workspace);
+    let root_path = guarded_root(&root, &workspace, exclude_secrets)?;
     if !root_path.is_dir() {
         return Err(format!("not a directory: {root}"));
     }
@@ -206,44 +465,54 @@ pub fn fs_grep(
         &matcher,
         &globs,
         cap,
-        &|| false,
+        exclude_secrets,
+        cancel,
     ))
 }
 
 /// Interactive content search for the command palette. Treats the query as a
 /// literal (smart-case), and self-cancels when a newer query arrives.
 #[tauri::command]
-pub fn fs_grep_interactive(
-    state: tauri::State<'_, ContentSearchState>,
+pub async fn fs_grep_interactive(
+    app: tauri::AppHandle,
     pattern: String,
     root: String,
     max_results: Option<usize>,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<GrepResponse, String> {
-    if pattern.trim().is_empty() {
-        return Err("empty pattern".into());
-    }
-    let my_gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    use tauri::Manager;
+    let my_gen = app
+        .state::<ContentSearchState>()
+        .generation
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
+    super::blocking(move || {
+        let state = app.state::<ContentSearchState>();
+        if pattern.trim().is_empty() {
+            return Err("empty pattern".into());
+        }
 
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root_path = resolve_path(&root, &workspace);
-    if !root_path.is_dir() {
-        return Err(format!("not a directory: {root}"));
-    }
-    let cap = max_results
-        .unwrap_or(DEFAULT_MAX_RESULTS)
-        .clamp(1, HARD_MAX_RESULTS);
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let root_path = resolve_path(&root, &workspace);
+        if !root_path.is_dir() {
+            return Err(format!("not a directory: {root}"));
+        }
+        let cap = max_results
+            .unwrap_or(DEFAULT_MAX_RESULTS)
+            .clamp(1, HARD_MAX_RESULTS);
 
-    let matcher = RegexMatcherBuilder::new()
-        .case_smart(true)
-        .line_terminator(Some(b'\n'))
-        .build(&escape_literal(&pattern))
-        .map_err(|e| format!("bad pattern: {e}"))?;
+        let matcher = RegexMatcherBuilder::new()
+            .case_smart(true)
+            .line_terminator(Some(b'\n'))
+            .build(&escape_literal(&pattern))
+            .map_err(|e| format!("bad pattern: {e}"))?;
 
-    let cancel = || state.generation.load(Ordering::SeqCst) != my_gen;
-    Ok(search_tree(
-        &root_path, &root, &workspace, &matcher, &None, cap, &cancel,
-    ))
+        let cancel = || state.generation.load(Ordering::SeqCst) != my_gen;
+        Ok(search_tree(
+            &root_path, &root, &workspace, &matcher, &None, cap, false, &cancel,
+        ))
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -259,62 +528,72 @@ pub struct GlobResponse {
 }
 
 #[tauri::command]
-pub fn fs_glob(
+pub async fn fs_glob(
+    exclude_secrets: Option<bool>,
     pattern: String,
     root: String,
     max_results: Option<usize>,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<GlobResponse, String> {
-    if pattern.is_empty() {
-        return Err("empty pattern".into());
-    }
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root_path = resolve_path(&root, &workspace);
-    if !root_path.is_dir() {
-        return Err(format!("not a directory: {root}"));
-    }
-    let cap = max_results.unwrap_or(500).clamp(1, HARD_MAX_RESULTS);
-
-    let glob = Glob::new(&pattern).map_err(|e| format!("bad glob: {e}"))?;
-    let mut gb = GlobSetBuilder::new();
-    gb.add(glob);
-    let set = gb.build().map_err(|e| format!("globset build: {e}"))?;
-
-    let walker = WalkBuilder::new(&root_path)
-        .hidden(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .ignore(true)
-        .parents(true)
-        .follow_links(false)
-        .build();
-
-    let mut hits: Vec<GlobHit> = Vec::new();
-    let mut truncated = false;
-    for dent in walker.flatten() {
-        if hits.len() >= cap {
-            truncated = true;
-            break;
+    super::blocking(move || {
+        if pattern.is_empty() {
+            return Err("empty pattern".into());
         }
-        if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let exclude_secrets = exclude_secrets.unwrap_or(false);
+        let root_path = guarded_root(&root, &workspace, exclude_secrets)?;
+        if !root_path.is_dir() {
+            return Err(format!("not a directory: {root}"));
         }
-        let path = dent.path();
-        let rel = match path.strip_prefix(&root_path) {
-            Ok(r) => to_canon(r),
-            Err(_) => continue,
-        };
-        if !set.is_match(&rel) {
-            continue;
-        }
-        hits.push(GlobHit {
-            path: display_path(path, &root_path, &root, &workspace),
-            rel,
-        });
-    }
+        let cap = max_results.unwrap_or(500).clamp(1, HARD_MAX_RESULTS);
 
-    Ok(GlobResponse { hits, truncated })
+        let glob = Glob::new(&pattern).map_err(|e| format!("bad glob: {e}"))?;
+        let mut gb = GlobSetBuilder::new();
+        gb.add(glob);
+        let set = gb.build().map_err(|e| format!("globset build: {e}"))?;
+
+        let mut builder = WalkBuilder::new(&root_path);
+        if exclude_secrets {
+            builder.filter_entry(|entry| !secret_path(entry.path()));
+        }
+        let walker = builder
+            .hidden(true)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .ignore(true)
+            .parents(true)
+            .follow_links(false)
+            .build();
+
+        let mut hits: Vec<GlobHit> = Vec::new();
+        let mut truncated = false;
+        let deadline = Instant::now() + SEARCH_TIMEOUT;
+        for (index, dent) in walker.flatten().enumerate() {
+            if hits.len() >= cap || index >= SCAN_CAP || Instant::now() >= deadline {
+                truncated = true;
+                break;
+            }
+            if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let path = dent.path();
+            let rel = match path.strip_prefix(&root_path) {
+                Ok(r) => to_canon(r),
+                Err(_) => continue,
+            };
+            if !set.is_match(&rel) {
+                continue;
+            }
+            hits.push(GlobHit {
+                path: display_path(path, &root_path, &root, &workspace),
+                rel,
+            });
+        }
+
+        Ok(GlobResponse { hits, truncated })
+    })
+    .await
 }
 
 fn display_path(
@@ -349,6 +628,46 @@ mod tests {
     }
 
     #[test]
+    fn secret_file_names_keep_source_files_searchable() {
+        for path in ["src/modules/secrets.rs", "src/modules/secrets.ts"] {
+            assert!(!secret_path(Path::new(path)));
+        }
+        for path in [
+            "secrets.json",
+            "secret.yaml",
+            "secret.yml",
+            "secrets.toml",
+            "secrets.env",
+        ] {
+            assert!(secret_path(Path::new(path)));
+        }
+    }
+
+    #[test]
+    fn ai_search_skips_secret_files_and_clips_unicode_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("public.txt"), "λ".repeat(600)).unwrap();
+        std::fs::write(dir.path().join("server.env"), "λsecret").unwrap();
+        std::fs::write(dir.path().join("terraform.tfstate"), "λsecret").unwrap();
+        let result = grep_files(
+            "λ".into(),
+            to_canon(dir.path()),
+            None,
+            None,
+            None,
+            WorkspaceEnv::Local,
+            true,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(result.files_scanned, 1);
+        assert_eq!(result.hits[0].rel, "public.txt");
+        assert_eq!(result.hits[0].text, "λ".repeat(512));
+        assert!(!secret_path(Path::new("/repo/src/modules/proc/group.rs")));
+        assert!(secret_path(Path::new("/proc/self/environ")));
+    }
+
+    #[test]
     fn search_tree_respects_cancellation() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), "hello\nfind me here\n").unwrap();
@@ -363,6 +682,7 @@ mod tests {
             &matcher,
             &None,
             100,
+            false,
             &|| false,
         );
         assert_eq!(live.hits.len(), 1, "uncancelled search finds the match");
@@ -374,6 +694,7 @@ mod tests {
             &matcher,
             &None,
             100,
+            false,
             &|| true,
         );
         assert!(stopped.hits.is_empty(), "cancelled search yields nothing");

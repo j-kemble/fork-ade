@@ -64,6 +64,7 @@ notify = "9.0.1"
 which = "8.0.4"
 
 [dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["test-util"] }
 proptest = "1"
 tempfile = "3"
 

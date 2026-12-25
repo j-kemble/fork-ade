@@ -6,7 +6,7 @@ import {
   newSnippetId,
   saveSnippets,
   type Snippet,
-} from "../lib/snippets";
+} from "@/modules/ai/lib/snippets";
 
 const CHANGED_EVENT = "fork-ade://ai-snippets-changed";
 
@@ -26,7 +26,10 @@ export const useSnippetsStore = create<State>((set, get) => ({
   hydrate: async () => {
     if (initialized) return;
     initialized = true;
-    set({ snippets: await loadSnippets(), hydrated: true });
+    set({ snippets: await loadSnippets().catch((error) => {
+      initialized = false;
+      throw error;
+    }), hydrated: true });
     void listen(CHANGED_EVENT, async () => {
       set({ snippets: await loadSnippets() });
     });
