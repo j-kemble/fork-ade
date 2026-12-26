@@ -2,6 +2,7 @@
 // The quotes may be escaped, as in JSON inside a JSON string.
 const JSON_KEY = /(\\{0,15}["'])([\w.:/-]{1,256})\1\s*(?::|=>)\s*/g;
 const JSON_NUMBER = /-?\d[\w.+-]*/y;
+const JSON_LITERAL_START = /(?:-?\d|(?:true|false|null)(?=[\s,}\]]|$))/iy;
 const SECRET_HEADER = /\b(x-api-key|x-goog-api-key)\s*:\s*[^\s,;]+/gi;
 const AUTH_HEADER =
   /\b(Authorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
@@ -65,8 +66,6 @@ const FLAG_VALUE = /^(?:true|false|null|undefined)[,;)\]}]*$/i;
 // `::` is a path separator, `=>` only assigns when a quoted value follows.
 const ASSIGN =
   /[^\S\r\n]*(?::=|={1,3}(?!>)|:(?!:)|=>(?=[^\S\r\n]*\\*["']))[^\S\r\n]*/y;
-// Tail lines of a longer quoted value are not recognized as part of it.
-const MAX_MULTILINE_VALUE = 4096;
 // An apostrophe followed by more text is part of the value, a closing one is
 // not.
 const INLINE_VALUE =
@@ -247,83 +246,131 @@ function classifyAssignment(name: string): Strength | null {
     : classifyName(name, SECRET_JSON_NAME, WEAK_ENV_NAME);
 }
 
-/**
- * Finds closing quotes and line ends. Positions only move forward, so keeping
- * the last result of each kind makes any number of lookups linear.
- */
+const LINE_TEXT = /[^\r\n]*/y;
+const HORIZONTAL_SPACE = /[ \t]*/y;
+const SHELL_COMMAND =
+  /(?:npm|pnpm|yarn|bun|npx|node|python[23]?|bash|sh|zsh|fish|make|cargo|git|docker|kubectl|echo|printf|ls|cat|\.\.?\/[^\s;&|]+)(?=[\s;&|]|$)/y;
+const ASSIGNMENT_LINE =
+  /(?:-[ \t]+)*(?:export[ \t]+)?(?:[\w.-]+[ \t]*(?:=|:(?=[ \t\r\n]|$))|\\{0,15}["'][\w.:/-]{1,256}\\{0,15}["'][ \t]*:)/y;
+const TERMINAL_LINE =
+  /(?:(?:[$%>#]|[^\s]+[$%#])[ \t]+|\d{2}:\d{2}\b|\d{4}-\d{2}-\d{2}[ T]|\[?(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|EXIT)(?=[\] :\t]))/iy;
+const PROSE_LINE = /[^\s]+[ \t]+\S/y;
+
+function nextLine(text: string, end: number): number {
+  return end + (text.startsWith("\r\n", end) ? 2 : 1);
+}
+
+// Callers visit values in order. Cache lookahead that can extend past a value.
 class Scanner {
-  private readonly found = new Map<string, number>();
-  private eol = -1;
+  private readonly quotes = new Map<string, { end: number; closed: boolean }>();
+  private line = { from: -1, end: -1 };
+  private boundary = -1;
 
   constructor(readonly text: string) {}
 
-  quote(quote: string, from: number): number {
+  quote(quote: string, from: number): { end: number; closed: boolean } {
     const { text } = this;
-    let at = this.found.get(quote) ?? -1;
-    if (at >= from) return at;
-    at = text.indexOf(quote, from);
-    while (at >= 0) {
-      let slashes = 0;
-      while (at - slashes > from && text[at - slashes - 1] === "\\") slashes++;
-      if (slashes % 2 === 0) break;
-      at = text.indexOf(quote, at + 1);
+    const cached = this.quotes.get(quote);
+    if (cached && (cached.closed ? cached.end > from : cached.end >= from))
+      return cached;
+    const char = quote[quote.length - 1];
+    let result = { end: text.length, closed: false };
+    for (
+      let at = text.indexOf(char, from);
+      at >= 0;
+      at = text.indexOf(char, at + 1)
+    ) {
+      const slashes = slashesBefore(text, at, from);
+      const units = (slashes + 1) / quote.length;
+      if (Number.isInteger(units) && units % 2) {
+        result = { end: at + 1, closed: true };
+        break;
+      }
+      const width = 2 ** quoteDepth(slashes);
+      if (char === '"' && width < quote.length) {
+        result = { end: at - width + 1, closed: false };
+        break;
+      }
     }
-    if (at < 0) at = text.length;
-    this.found.set(quote, at);
-    return at;
+    this.quotes.set(quote, result);
+    return result;
   }
 
   lineEnd(from: number): number {
-    if (this.eol < from) {
-      let at = from;
-      while (at < this.text.length && !/[\r\n]/.test(this.text[at])) at++;
-      this.eol = at;
+    if (from < this.line.from || from > this.line.end)
+      this.line = { from, end: matchEnd(LINE_TEXT, this.text, from) };
+    return this.line.end;
+  }
+
+  outputBoundary(from: number): number {
+    if (this.boundary >= from) return this.boundary;
+    const { text } = this;
+    let end = from;
+    while (end < text.length) {
+      const line = nextLine(text, end);
+      const start = matchEnd(HORIZONTAL_SPACE, text, line);
+      const command = matchEnd(SHELL_COMMAND, text, start);
+      if (
+        matchEnd(ASSIGNMENT_LINE, text, start) >= 0 ||
+        matchEnd(TERMINAL_LINE, text, start) >= 0 ||
+        (command >= 0 && /[ \t]/.test(text[command] ?? ""))
+      )
+        break;
+      end = matchEnd(LINE_TEXT, text, start);
     }
-    return this.eol;
+    this.boundary = end;
+    return end;
   }
 }
 
 /** The end of a value, and the quote to put around its replacement. */
 type Value = { end: number; quote: string };
 
-function quotedValue(
+function truncatedValueEnd(
   scanner: Scanner,
-  start: number,
-  multilineLimit: number,
-): Value | null {
+  eol: number,
+  limit: number,
+  omitLastLine: boolean,
+): number {
   const { text } = scanner;
-  const quote = text[start];
-  const body = start + 1;
-  const eol = scanner.lineEnd(body);
-  const end = scanner.quote(quote, body);
-  if (end === body) return null;
-  const closed =
-    end < eol ||
-    // Further down, it may just as well open the next value.
-    (end < text.length &&
-      end - body <= multilineLimit &&
-      /^(?:[\s;,)}\]&|#<]|$)/.test(text.slice(end + 1, end + 2)));
-  if (closed) return { end: end + 1, quote };
-  // Without a closing quote, the output was cut off inside the value.
-  return eol > body ? { end: eol, quote: "" } : null;
+  let end = Math.min(eol, limit);
+  while (end < limit) {
+    const line = nextLine(text, end);
+    const lineEnd = scanner.lineEnd(line);
+    const next = Math.min(lineEnd, limit);
+    if (
+      (omitLastLine && lineEnd >= limit) ||
+      matchEnd(HORIZONTAL_SPACE, text, line) >= next ||
+      (end > eol && matchEnd(PROSE_LINE, text, line) >= 0)
+    )
+      break;
+    end = next;
+  }
+  return end;
 }
 
-/** A value such as `\"abc\"`, inside a string that is itself quoted. */
-function escapedValue(
+function quotedValue(
   scanner: Scanner,
   start: number,
   quote: string,
 ): Value | null {
   const { text } = scanner;
   const body = start + quote.length;
-  if (text.startsWith(quote, body)) return null;
-  const line = text.slice(body, scanner.lineEnd(body));
-  let length = line.indexOf(quote);
-  // A more deeply escaped quote belongs to the value.
-  while (length > 0 && line[length - 1] === "\\")
-    length = line.indexOf(quote, length + quote.length);
-  if (length >= 0) return { end: body + length + quote.length, quote };
-  return line ? { end: body + line.length, quote: "" } : null;
+  const { end, closed } = scanner.quote(quote, body);
+  if (closed && end === body + quote.length) return null;
+  const eol = scanner.lineEnd(body);
+  if (closed && end <= eol) return { end, quote };
+
+  const limit = end <= eol ? end : Math.min(end, scanner.outputBoundary(eol));
+  const before = text[end - quote.length - 1] ?? "";
+  const after = text[end] ?? "";
+  const opensProseQuote = /[ \t]/.test(before) && /[\w"']/.test(after);
+  // A clear closer can enclose lines that look like separate assignments.
+  const clearCloser = !/[\s=:([,{]/.test(before) && !/[\w"']/.test(after);
+  if (closed && !opensProseQuote && (end === limit || clearCloser))
+    return { end, quote };
+  const truncated = truncatedValueEnd(scanner, eol, limit, closed && end === limit);
+  return truncated > body ? { end: truncated, quote: "" } : null;
 }
 
 function openingQuote(text: string, start: number): string | undefined {
@@ -542,7 +589,7 @@ function redactJson(text: string, structures: string[]): string {
     const { 0: match, 1: keyQuote, 2: key, index } = found;
     const strength = classifyName(key, SECRET_JSON_NAME, WEAK_JSON_NAME);
     if (!strength) continue;
-    const start = index + match.length;
+    let start = index + match.length;
     if (text[start] === "{" || text[start] === "[") {
       if (
         !escapeSentinels &&
@@ -562,18 +609,29 @@ function redactJson(text: string, structures: string[]): string {
       continue;
     }
     const quote = openingQuote(text, start);
-    let value: Value | null;
-    if (quote) {
-      value =
-        quote.length === 1
-          ? quotedValue(scanner, start, Number.POSITIVE_INFINITY)
-          : escapedValue(scanner, start, quote);
-    } else {
-      value = numberValue(text, start, strength, keyQuote);
+    let value = quote
+      ? quotedValue(scanner, start, quote)
+      : numberValue(text, start, strength, keyQuote);
+    let padding = "";
+    if (!value && !quote && keyQuote.length === 1) {
+      const keyEnd = index + key.length + 2;
+      const header = matchEnd(ASSIGN, text, keyEnd);
+      if (
+        header >= 0 &&
+        text.slice(keyEnd, header).trim() === ":" &&
+        matchEnd(JSON_LITERAL_START, text, start) < 0
+      ) {
+        const end = yamlValueEnd(scanner, index, header);
+        if (end !== undefined && end > header) {
+          start = header;
+          padding = /[ \t]/.test(text[start - 1]) ? "" : " ";
+          value = { end, quote: "" };
+        }
+      }
     }
     if (!value) continue;
     pushRaw(text.slice(cursor, start));
-    chunks.push(`${value.quote}<REDACTED>${value.quote}`);
+    chunks.push(`${padding}${value.quote}<REDACTED>${value.quote}`);
     cursor = value.end;
     JSON_KEY.lastIndex = value.end;
   }
@@ -585,48 +643,120 @@ function redactJson(text: string, structures: string[]): string {
     : text;
 }
 
+const YAML_HEADER =
+  /[|>](?:[+-][1-9]?|[1-9][+-]?)?(?:[ \t]+#[^\r\n]*)?[ \t]*(?=[\r\n]|$)/y;
+
+// A mapping is no value itself, its own keys decide what is redacted.
+const YAML_MAPPING = /(["']?)[\w./-]{1,128}\1:(?=[ \t\r\n]|$)/y;
+
+function yamlValueEnd(
+  scanner: Scanner,
+  index: number,
+  start: number,
+): number | undefined {
+  const { text } = scanner;
+  if (matchEnd(YAML_HEADER, text, start) >= 0)
+    return yamlBlockEnd(scanner, index, start, false);
+  if (
+    start === text.length ||
+    /[\r\n]/.test(text[start]) ||
+    (/[ \t]/.test(text[start - 1]) && isValueComment(text, start, true))
+  )
+    return yamlBlockEnd(scanner, index, start, true);
+  return undefined;
+}
+
+function yamlBlockEnd(
+  scanner: Scanner,
+  index: number,
+  start: number,
+  allowMapping: boolean,
+): number {
+  const { text } = scanner;
+  let line = index;
+  while (line > 0) {
+    const char = text[line - 1];
+    if (char === " " || char === "\t") line--;
+    else if (char === "-" && line < index && /[ \t]/.test(text[line])) line--;
+    else break;
+  }
+  if (line && text[line - 1] !== "\r" && text[line - 1] !== "\n") return start;
+
+  const indent = index - line;
+  let end = scanner.lineEnd(start);
+  let last = start;
+  while (end < text.length) {
+    line = nextLine(text, end);
+    const content = matchEnd(HORIZONTAL_SPACE, text, line);
+    end = scanner.lineEnd(content);
+    if (content === end) continue;
+    if (content - line <= indent) break;
+    if (
+      allowMapping &&
+      last === start &&
+      matchEnd(YAML_MAPPING, text, content) >= 0
+    )
+      return start;
+    last = end;
+  }
+  return last;
+}
+
 /**
  * On its own line, as in a `.env` file, everything up to a comment or a shell
- * separator belongs to the value.
+ * separator belongs to the value. A command after it looks like a passphrase.
  */
-function lineValueEnd(text: string, start: number): number {
+function lineValueEnd(text: string, start: number, yaml: boolean): number {
   let at = start;
   while (at < text.length && /[;&|]/.test(text[at])) at++;
-  for (; at < text.length; at++) {
+  while (at < text.length) {
     const char = text[at];
-    if (char === "\n" || char === "\r" || char === ";" || char === "|") break;
-    if (char === "&" && text[at + 1] === "&") break;
-    if (char === "#" && /[ \t]/.test(text[at - 1])) {
-      while (at > start && /[ \t]/.test(text[at - 1])) at--;
-      break;
+    if (/[\r\n;|]/.test(char) || (char === "&" && text[at + 1] === "&")) break;
+    if (char === " " || char === "\t") {
+      const next = matchEnd(HORIZONTAL_SPACE, text, at);
+      if (isValueComment(text, next, yaml)) return at;
+      at = next;
+      continue;
     }
+    if (
+      at === start &&
+      /[ \t]/.test(text[at - 1]) &&
+      isValueComment(text, at, yaml)
+    )
+      break;
+    at++;
   }
   return at;
+}
+
+function isValueComment(text: string, start: number, yaml: boolean): boolean {
+  return text[start] === "#" && (yaml || /[ \t\r\n]/.test(text[start + 1] ?? "\n"));
 }
 
 function findValue(
   scanner: Scanner,
   index: number,
   nameEnd: number,
-): (Value & { start: number }) | null {
+): (Value & { start: number; yamlBlock?: true }) | null {
   const { text } = scanner;
   const start = matchEnd(ASSIGN, text, nameEnd);
   if (start < 0) return null;
   const quote = openingQuote(text, start);
   if (quote) {
-    const value =
-      quote.length === 1
-        ? quotedValue(scanner, start, MAX_MULTILINE_VALUE)
-        : escapedValue(scanner, start, quote);
+    const value = quotedValue(scanner, start, quote);
     return value && { ...value, start };
   }
-  // The value is empty in `KEY= && next`, and on the next lines in `KEY: |`.
+  const yaml = text.slice(nameEnd, start).trim() === ":";
+  const yamlEnd = yaml ? yamlValueEnd(scanner, index, start) : undefined;
+  if (yamlEnd !== undefined)
+    return yamlEnd > start
+      ? { start, end: yamlEnd, quote: "", yamlBlock: true }
+      : null;
+  // The value is empty in `KEY= && next`.
   if (/^=[ \t]+[;&|]/.test(text.slice(nameEnd, start + 1))) return null;
-  if (/^[|>][+-]?\d?[ \t]*(?:[\r\n]|$)/.test(text.slice(start, start + 16)))
-    return null;
   let end: number;
   if (startsLine(text, index)) {
-    end = lineValueEnd(text, start);
+    end = lineValueEnd(text, start, yaml);
   } else {
     if (matchEnd(QUERY_PARAMETER, text, start) >= 0) return null;
     end = matchEnd(INLINE_VALUE, text, start);
@@ -678,7 +808,9 @@ function redactAssignments(text: string): string {
       continue;
     chunks.push(
       text.slice(cursor, index),
-      `${name}=${value.quote}<REDACTED>${value.quote}`,
+      value.yamlBlock
+        ? `${name}: <REDACTED>`
+        : `${name}=${value.quote}<REDACTED>${value.quote}`,
     );
     cursor = value.end;
   }

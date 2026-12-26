@@ -261,7 +261,7 @@ describe("redactSensitive", () => {
     ['DB_PASSWORD="one\nMODE=""', 'DB_PASSWORD=<REDACTED>\nMODE=""'],
     [
       `DB_PASSWORD="one\n${"x\n".repeat(3000)}"`,
-      `DB_PASSWORD=<REDACTED>\n${"x\n".repeat(3000)}"`,
+      'DB_PASSWORD="<REDACTED>"',
     ],
   ])("handles the multiline value in %j", (text, expected) => {
     expect(redactSensitive(text)).toBe(expected);
@@ -316,6 +316,128 @@ describe("redactSensitive", () => {
     const out = redactSensitive(input);
     expect(out).not.toContain("AKIA1234567890ABCDEF");
     expect(out).not.toContain(`sk-proj-${"a".repeat(24)}`);
+  });
+});
+
+describe("value boundaries", () => {
+  it.each(["|", "|2-", "|-2", ">+", "|2- # credential", ""])(
+    "redacts a YAML value after %j up to the next key",
+    (header) => {
+      const text = `settings:\n  password:${header && ` ${header}`}\n    first line\n\n    second line\n  mode: dev\nafter: kept`;
+      expect(redactSensitive(text)).toBe(
+        "settings:\n  password: <REDACTED>\n  mode: dev\nafter: kept",
+      );
+    },
+  );
+
+  it("keeps sibling keys, list items and CRLF after a YAML block", () => {
+    const text =
+      "items:\r\n  - password: >+ # credential\r\n      first\r\n  \r\n      second\r\n    name: kept\r\n  - name: next\r\n";
+    expect(redactSensitive(text)).toBe(
+      "items:\r\n  - password: <REDACTED>\r\n    name: kept\r\n  - name: next\r\n",
+    );
+  });
+
+  it("checks the keys of a mapping under a secret name one by one", () => {
+    expect(
+      redactSensitive(
+        "secrets:\n  db:\n    file: ./db.txt\n    password: abc\nvolumes: {}",
+      ),
+    ).toBe(
+      "secrets:\n  db:\n    file: ./db.txt\n    password=<REDACTED>\nvolumes: {}",
+    );
+    expect(redactSensitive("secret: |\n  user: abc\nmode: dev")).toBe(
+      "secret: <REDACTED>\nmode: dev",
+    );
+  });
+
+  it.each([
+    ['"password"', " |2-"],
+    ["'password'", ""],
+  ])("redacts indented YAML under a quoted key %s", (key, header) => {
+    expect(
+      redactSensitive(`  - ${key}:${header}\n      first line\n      second line\n    name: kept`),
+    ).toBe(`  - ${key}: <REDACTED>\n    name: kept`);
+  });
+
+  it("keeps the layout of JSON literals on indented lines", () => {
+    const text = '{\n  "pass":\n    123,\n  "password":\n    true,\n  "mode": "dev"\n}';
+    expect(redactSensitive(text)).toBe(text);
+  });
+
+  it("keeps nested mappings under harmless keys", () => {
+    const text =
+      "config:\n  nested:\n    mode: dev\n  text: |\n    line one\n    line two";
+    expect(redactSensitive(text)).toBe(text);
+  });
+
+  it.each([
+    ["API_KEY=\"first\nsecond", "API_KEY=<REDACTED>"],
+    [
+      'API_KEY="first\r\nsecond part\r\nMODE="dev"\r\n[INFO] ready\r\n$ npm start',
+      'API_KEY=<REDACTED>\r\nMODE="dev"\r\n[INFO] ready\r\n$ npm start',
+    ],
+    [
+      'API_KEY="first\nsecond\nordinary output resumes here\nnext line',
+      "API_KEY=<REDACTED>\nordinary output resumes here\nnext line",
+    ],
+    [
+      'API_KEY="first\nsecond\nserver says "ready"\nmore output',
+      'API_KEY=<REDACTED>\nserver says "ready"\nmore output',
+    ],
+    [
+      'API_KEY="first\n  second part\n[INFO] listening on port "9000"\nmore output',
+      'API_KEY=<REDACTED>\n[INFO] listening on port "9000"\nmore output',
+    ],
+    [
+      'API_KEY="first\nsecond\nnpm start\nordinary output',
+      "API_KEY=<REDACTED>\nnpm start\nordinary output",
+    ],
+    [
+      'API_KEY="first\n\nsecond"\nMODE=dev',
+      'API_KEY="<REDACTED>"\nMODE=dev',
+    ],
+    [
+      'API_KEY="first\nFOO=value\nlast"\nMODE=dev',
+      'API_KEY="<REDACTED>"\nMODE=dev',
+    ],
+    [
+      `API_KEY="${"a".repeat(5000)}\nlast line"\nMODE=dev`,
+      'API_KEY="<REDACTED>"\nMODE=dev',
+    ],
+    ['API_KEY="first\nlast line"/suffix', 'API_KEY="<REDACTED>"/suffix'],
+    [
+      String.raw`{"body":"{\"password\":\"first` +
+        "\n" +
+        String.raw`last line\",\"mode\":\"dev\"}","next":1}`,
+      String.raw`{"body":"{\"password\":\"<REDACTED>\",\"mode\":\"dev\"}","next":1}`,
+    ],
+    [
+      String.raw`{"body":"{\"password\":\"first` +
+        "\n" +
+        'last line","next":1}',
+      '{"body":"{\\"password\\":<REDACTED>","next":1}',
+    ],
+    ["DB_PASSWORD=correct #horse", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=correct #comment", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=correct # comment", "DB_PASSWORD=<REDACTED> # comment"],
+    // A passphrase may contain the name of a command, so the line is redacted.
+    ["DB_PASSWORD=x npm start", "DB_PASSWORD=<REDACTED>"],
+    ["DB_PASSWORD=my cat makes noise", "DB_PASSWORD=<REDACTED>"],
+    ["run DB_PASSWORD=x npm start", "run DB_PASSWORD=<REDACTED> npm start"],
+    ['run DB_PASSWORD="correct horse"', 'run DB_PASSWORD="<REDACTED>"'],
+  ])("redacts only the value in case %#", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it("handles mixed truncated values and long lines in linear time", () => {
+    const unit = `API_KEY="${"x".repeat(256)}\nsecret-tail\nMODE=dev\n[INFO] ready\n`;
+    const text = unit.repeat(1400);
+    const expected = "API_KEY=<REDACTED>\nMODE=dev\n[INFO] ready\n".repeat(1400);
+    const start = performance.now();
+    const result = redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(result).toBe(expected);
   });
 });
 
