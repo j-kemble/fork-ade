@@ -305,6 +305,18 @@ fn new_file_permissions(parent: &Path) -> std::io::Result<fs::Permissions> {
     Ok(probe.as_file().metadata()?.permissions())
 }
 
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(file: &fs::File, permissions: Option<&fs::Permissions>) {
+    if let Some(mut permissions) = permissions
+        .filter(|permissions| permissions.readonly())
+        .cloned()
+    {
+        permissions.set_readonly(false);
+        let _ = file.set_permissions(permissions);
+    }
+}
+
 /// A canonical path. On Windows without the verbatim prefix, which would give
 /// `..`, trailing dots and trailing spaces another meaning in names added to it.
 fn canonical_base(path: &Path) -> std::io::Result<PathBuf> {
@@ -532,18 +544,16 @@ fn write_atomic_hooks(
     };
     let checked = check_version();
     #[cfg(windows)]
-    #[allow(clippy::permissions_set_readonly_false)]
-    if let Some(mut permissions) =
-        permissions.filter(|permissions| checked.is_err() && permissions.readonly())
-    {
-        permissions.set_readonly(false);
-        let _ = tmp.as_file().set_permissions(permissions);
+    if checked.is_err() {
+        clear_readonly(tmp.as_file(), permissions.as_ref());
     }
     checked?;
 
     // A small race remains because POSIX and Windows rename cannot check the version atomically.
     let file = if expected_not_exists {
         tmp.persist_noclobber(&destination).map_err(|error| {
+            #[cfg(windows)]
+            clear_readonly(error.file.as_file(), permissions.as_ref());
             if error.error.kind() == ErrorKind::AlreadyExists {
                 Error::new(ErrorKind::AlreadyExists, "conflict: file already exists")
             } else {
@@ -551,13 +561,18 @@ fn write_atomic_hooks(
             }
         })?
     } else {
-        tmp.persist(&destination).map_err(|e| e.error)?
+        tmp.persist(&destination).map_err(|error| {
+            #[cfg(windows)]
+            clear_readonly(error.file.as_file(), permissions.as_ref());
+            error.error
+        })?
     };
     #[cfg(windows)]
     let meta = {
+        let fallback = file.metadata()?;
         // NTFS may finalize the last-write time only after the handle closes.
         drop(file);
-        fs::metadata(&destination)?
+        fs::metadata(&destination).unwrap_or(fallback)
     };
     #[cfg(not(windows))]
     let meta = file.metadata()?;

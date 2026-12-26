@@ -13,7 +13,7 @@ type ReadResult =
   | { kind: "toolarge"; size: number; limit: number };
 
 type FileStat = { size: number; mtime: number; stamp?: string; kind: string };
-type WriteResult = { mtime: number; stamp?: string };
+type WriteResult = { mtime: number; stamp: string };
 type ExpectedVersion = { expectedMtime?: number; expectedStamp?: string };
 type SaveQueue = { path: string; pending: Promise<boolean> };
 
@@ -87,7 +87,10 @@ export function useDocument({ path, onDirtyChange }: Options) {
         source: "editor",
         ...expected,
       });
-      if (queue !== saveQueueRef.current) return false;
+      if (queue !== saveQueueRef.current) {
+        notifyDocumentSaved(path);
+        return false;
+      }
       diskMtimeRef.current = result.mtime;
       diskStampRef.current = result.stamp;
       savedRef.current = content;
@@ -109,7 +112,11 @@ export function useDocument({ path, onDirtyChange }: Options) {
         action: {
           label: "Overwrite",
           onClick: () => {
-            if (queue === saveQueueRef.current) void enqueueSave(writeToDisk);
+            if (queue !== saveQueueRef.current) return;
+            void enqueueSave(writeToDisk).catch((error) => {
+              console.error("[editor] overwrite failed", path, error);
+              toast.error("Failed to save file", { description: String(error) });
+            });
           },
         },
       });
@@ -252,7 +259,7 @@ export function useDocument({ path, onDirtyChange }: Options) {
     (diskText: string, mtime: number, stamp?: string): string => {
       eolRef.current = detectEol(diskText);
       diskMtimeRef.current = mtime;
-      diskStampRef.current = stamp;
+      if (stamp !== undefined) diskStampRef.current = stamp;
       const content = normalizeToLf(diskText);
       savedRef.current = content;
       setDirty(bufferRef.current !== content);
