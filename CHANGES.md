@@ -20,6 +20,10 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Closed edge cases in agent shell cwd recovery, Windows and WSL path spellings, atomic writes, structured-value redaction, denied approvals, composer draft recovery, and inline completion caching.
 - Refused agent shell commands whose folder was deleted, replaced, or redirected, instead of running them in the session's starting folder, and let the session recover afterwards.
 - Redacted secrets with unlisted names, YAML blocks, unclosed or multi-line quotes, and dotted names, while keeping working directories and ordinary session, cookie, and key values readable.
+- Redacted credential-shaped leaves inside hint-named JSON arrays and objects, 8+ digit hint values, and glued password/pass variants, while preserving valid JSON around apostrophes and harmless inline mapping siblings.
+- Narrowed the secret-path source-extension exemption to bare leaf names, blocked more secret file/folder spellings and backup copies across TypeScript and Rust, and kept ordinary repository folders readable.
+- Guarded reviewed writes and editor saves with full-precision file stamps re-checked immediately before rename, serialized overlapping editor saves, and updated the external-change warning for deleted files.
+- Split Linux secret-store writes into stage and commit steps with a stamp re-check before rename and bounded retry on torn reads, without ever overwriting a corrupt store.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
@@ -445,6 +449,7 @@ Added:
 - `src/modules/ai/store/planStore.test.ts`
 - `src/modules/ai/tools/shell.test.ts`
 - `src/modules/editor/lib/autocomplete/inlineExtension.test.ts`
+- `src/modules/editor/lib/useDocument.test.ts`
 
 Modified:
 
@@ -485,5 +490,7 @@ Modified:
 - `src/modules/ai/tools/subagent.ts`
 - `src/modules/editor/EditorPane.tsx`
 - `src/modules/editor/lib/autocomplete/inlineExtension.ts`
+- `src/modules/editor/lib/externalFormat.ts`
+- `src/modules/editor/lib/useDocument.ts`
 - `src/modules/terminal/lib/terminalPaste.test.ts`
 - `src/modules/terminal/lib/terminalPaste.ts`
