@@ -7,7 +7,8 @@ const SECRET_HEADER = /\b(x-api-key|x-goog-api-key)\s*:\s*[^\s,;]+/gi;
 const AUTH_HEADER =
   /\b(Authorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+)[A-Za-z0-9._~+/-]+=*/gi;
 const URL_USERINFO = /([a-z][a-z\d+.-]{0,31}):\/\/([^\s/?#"'<>`\\]+)@/gi;
-const ENV_NAME = /\b\w+(?:[-.]\w+){0,8}(?=\s*[:=])/g;
+const ENV_NAME = /\w+(?:[-.]\w+)*/g;
+const BEFORE_ASSIGN = /[^\S\r\n]*[:=]/y;
 // `https://api.key:443/x` or `connect api.key:443` is a host and port, not
 // a secret assignment.
 const HOST_PORT = /:\d{1,5}(?=$|[/?#\s,;)\\\]}"'])/y;
@@ -27,7 +28,7 @@ const BENIGN_NAME = new RegExp(
     "password_?less_",
   ].join("|"),
 );
-const LIKELY_NAME = /key|token|secret|pass|cookie|session/i;
+const LIKELY_NAME = /key|token|secret|pass|pwd|cookie|session/i;
 const STRONG_WORDS =
   "api_?key|access_?key|private_?key|secret_?key|passw(?:or)?d|secret";
 const SECRET_ENV_NAME = new RegExp(`${STRONG_WORDS}|token_|_pass_$`);
@@ -47,8 +48,58 @@ const WEAK_ENV_NAME = /^_pass_$/;
 const WEAK_JSON_NAME = /_(?:pass|cookie|session)_$|^_session_id_$/;
 // In lowercase these are ordinary words and fields.
 const WEAK_ENV_NAMES = new Set(["SESSION_ID", "COOKIE"]);
+
+// The rules above always apply. The ones below cover more names, so their
+// exemptions can never expose what the first ones redact.
+const BENIGN_WORDS = new RegExp(
+  [
+    "secret(?:e[ds]?|ing|ions?|ory|ive(?:ly)?)",
+    "token(?:iz(?:e[drs]?|ing|ation)|ism|istic)",
+    "(?:by|com|encom|over|under|sur|tres|out|re|low|high|band|all|multi|sub|pre|post)pass",
+    "(?:ob|pos|dispos|prepos|repos)session",
+    "old_?pwd",
+  ]
+    .map((word) => `_${word}(?=_)`)
+    .join("|"),
+  "g",
+);
+const BROAD_SECRET_NAME = new RegExp(
+  [
+    "secret",
+    "passw(?:or)?d(?:\\d*_|[a-z]{2,}_)",
+    "token(?!s_)",
+    "pwd\\d*_",
+    "[a-z\\d]pass\\d*_",
+    "[a-z\\d]_pass_|_pass_[a-z\\d]",
+    "_pass\\d+_",
+    "pass(?:phrase|code|key|value|val|hash)\\d*_",
+  ].join("|"),
+);
+const STRONG_KEY_NAME =
+  /_(?:api|access|private|secret|encryption|signing|master)_?key\d*_/;
+const KEY_BENIGN_SUFFIX =
+  /key_?(?:ids?|refs?|path|file|dir|name|types?|alg|algo|algorithm|size|length|bits|format|fingerprint|version|usage|status|state|counts?|url|uri|endpoint|arn|alias|label|prefix|ttl|expiry|expiration|expires(?:_?(?:in|at))?)_$/;
+const COMPOUND_SECRET_KEY =
+  /_(?:api|access|private|secret|encryption|decryption|signing|master|deploy|ssh|auth|session|cookie|client|service|app|webhook|hmac|jwt|aes|rsa|tls|ssl|gpg|pgp|pass|stripe|openai|anthropic|google|aws|gcp|azure|github|gitlab)key\d*_/;
+const HARMLESS_KEY_PREFIX =
+  /_(?:primary|foreign|unique|composite|surrogate|natural|candidate|sort|partition|shard|routing|lookup|index|range|row|col|column|join|group|grouping|cache|react|item|entry|record|field|query|search|order|cursor|i18n|locale|translation|storage|hot|shortcut|modifier|arrow|function|enter|escape|return|space|shift|ctrl|control|meta|tab|pressed|dead)_key\d*(?=_)/g;
+const SEPARATED_KEY = /[a-z\d]_key\d*_/;
+const SESSION_COOKIE_HINT = /cookie|session(?!s_)/;
+const SESSION_COOKIE_BENIGN =
+  /(?:session_?(?:counts?|limits?|timeout|ttl|duration|expiry|expiration|expires(?:_?(?:in|at))?|path|file|dir|name|title|types?|mode|status|state|driver|store|url|uri|endpoint)|cookie_?(?:counts?|limits?|max_?age|ttl|expiry|expiration|expires(?:_?(?:in|at))?|path|domain|same_?site|secure|http_?only|name|types?|policy|consent|banner))_$/;
+const UPPER_ENV_NAME = /^[^a-z]*[A-Z][^a-z]*$/;
+const DOTTED_PATH = /\.path$/i;
+const BROAD_PUBLIC_KEY_NAME = /_pub_?key\d*_/;
 // Holds either several tokens or how many there are.
 const PLURAL_NAME = /(?:access|auth|refresh|session)_?tokens_$/;
+const PWD_PATH =
+  /^(?:\/|~(?:$|[/\\])|[A-Za-z]:[/\\]|\\\\[^\\\s]+\\|\.\.?(?:$|[/\\]))/;
+const CREDENTIAL_PIECE = /[^\s,;]+/g;
+const PIECE_PREFIX = /^[A-Za-z_][\w.:-]{0,31}=(?=[^=\s])/;
+const RELATIVE_PATH = /^[a-z\d._-]+(?:\/[a-z\d._-]+)+$/;
+const PLAIN_URL = /^[a-z][a-z\d+.-]{0,15}:\/\/[^\s@]+$/i;
+const TIMESTAMP =
+  /^\d{4}-?\d{2}-?\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
 const COUNT = String.raw`\d{1,5}(?:[.,/:]\d{1,5})?(?:%|ms|s)?`;
 const WEAK_VALUE = new RegExp(
   String.raw`^(?:[+-]?${COUNT}|true|false|yes|no|null|none)?[,;.)\]}]*$`,
@@ -204,7 +255,8 @@ function nameForms(name: string): [string, string] {
   return [form(split), form(name)];
 }
 
-type Strength = "strong" | "weak" | "plural";
+/** A hint only suggests a credential, so the value has to look like one. */
+type Strength = "strong" | "weak" | "plural" | "hint";
 
 /** Also `page.next_token`, but not `auth.next_token`. */
 function isPagination(name: string, words: string): boolean {
@@ -217,7 +269,7 @@ function isPagination(name: string, words: string): boolean {
   );
 }
 
-function classifyName(
+function classifyCore(
   name: string,
   strong: RegExp,
   weak: RegExp,
@@ -236,14 +288,108 @@ function classifyName(
     : null;
 }
 
-function classifyAssignment(name: string): Strength | null {
+function classifyCoreAssignment(name: string): Strength | null {
   if (WEAK_ENV_NAMES.has(name)) return "weak";
   // `app.secret.path` is as harmless as in JSON, `app.SECRET_PATH` is not.
   const leaf = name.slice(name.lastIndexOf(".") + 1);
-  const strength = classifyName(leaf, SECRET_ENV_NAME, WEAK_ENV_NAME);
+  const strength = classifyCore(leaf, SECRET_ENV_NAME, WEAK_ENV_NAME);
   return strength || leaf === name
     ? strength
-    : classifyName(name, SECRET_JSON_NAME, WEAK_ENV_NAME);
+    : classifyCore(name, SECRET_JSON_NAME, WEAK_ENV_NAME);
+}
+
+function classifyKey(
+  name: string,
+  words: string,
+  compact: string,
+  isJson: boolean,
+): Strength | null {
+  if (
+    PUBLIC_KEY_NAME.test(words) ||
+    BROAD_PUBLIC_KEY_NAME.test(words) ||
+    KEY_BENIGN_SUFFIX.test(words)
+  )
+    return null;
+  if (
+    STRONG_KEY_NAME.test(words) ||
+    STRONG_KEY_NAME.test(compact)
+  )
+    return "strong";
+  const hasCompound =
+    COMPOUND_SECRET_KEY.test(words) || COMPOUND_SECRET_KEY.test(compact);
+  const hasSeparated =
+    !hasCompound && SEPARATED_KEY.test(words.replace(HARMLESS_KEY_PREFIX, ""));
+  if (!hasCompound && !hasSeparated) return null;
+  if (!isJson && UPPER_ENV_NAME.test(name)) return "strong";
+  return "hint";
+}
+
+function classifyBroad(name: string, isJson: boolean): Strength | null {
+  if (!LIKELY_NAME.test(name) || DOTTED_PATH.test(name)) return null;
+  const [words, compact] = nameForms(name);
+  if (isPagination(name, words)) return null;
+  const strip = (form: string) =>
+    form.replace(BENIGN_NAME, "_").replace(BENIGN_WORDS, "");
+  const rest = strip(words);
+  const compactRest = rest === words ? strip(compact) : "";
+  if (isJson && /token_?ids?_$/.test(rest)) return "hint";
+  if (BROAD_SECRET_NAME.test(rest) || BROAD_SECRET_NAME.test(compactRest))
+    return "strong";
+  const key = classifyKey(name, rest, compactRest, isJson);
+  if (key) return key;
+  return (SESSION_COOKIE_HINT.test(rest) ||
+    SESSION_COOKIE_HINT.test(compactRest)) &&
+    !SESSION_COOKIE_BENIGN.test(rest)
+    ? "hint"
+    : null;
+}
+
+function classifyName(name: string, isJson: boolean): Strength | null {
+  const core = isJson
+    ? classifyCore(name, SECRET_JSON_NAME, WEAK_JSON_NAME)
+    : classifyCoreAssignment(name);
+  return core ?? classifyBroad(name, isJson);
+}
+
+/** `PWD` usually holds the current directory. */
+function isPwdPath(name: string, value: string): boolean {
+  const leaf = name.slice(
+    Math.max(
+      name.lastIndexOf("."),
+      name.lastIndexOf("/"),
+      name.lastIndexOf(":"),
+    ) + 1,
+  );
+  return /^pwd$/i.test(leaf) && PWD_PATH.test(value);
+}
+
+function isPathLike(piece: string): boolean {
+  if (PWD_PATH.test(piece) || RELATIVE_PATH.test(piece)) return true;
+  return (
+    /[/\\]/.test(piece) &&
+    /\.[a-z]{1,6}$/i.test(piece) &&
+    !/[+=?&#]/.test(piece)
+  );
+}
+
+function looksLikeCredential(value: string): boolean {
+  let pieceCount = 0;
+  let longPiece = false;
+  for (const { 0: raw } of value.matchAll(CREDENTIAL_PIECE)) {
+    pieceCount++;
+    const piece = raw.replace(PIECE_PREFIX, "");
+    if (
+      /[()]/.test(piece) ||
+      isPathLike(piece) ||
+      PLAIN_URL.test(piece) ||
+      TIMESTAMP.test(piece)
+    )
+      continue;
+    if (piece.length >= 8 && /[A-Za-z]/.test(piece) && /\d/.test(piece))
+      return true;
+    if (piece.length >= 20) longPiece = true;
+  }
+  return pieceCount === 1 && longPiece;
 }
 
 const LINE_TEXT = /[^\r\n]*/y;
@@ -287,7 +433,12 @@ class Scanner {
         break;
       }
       const width = 2 ** quoteDepth(slashes);
-      if (char === '"' && width < quote.length) {
+      // Only punctuation or a line end shows that the string around it ended.
+      if (
+        char === '"' &&
+        width < quote.length &&
+        /^(?:[,}\]\r\n]|$)/.test(text.slice(at + 1, at + 2))
+      ) {
         result = { end: at - width + 1, closed: false };
         break;
       }
@@ -366,7 +517,9 @@ function quotedValue(
   const after = text[end] ?? "";
   const opensProseQuote = /[ \t]/.test(before) && /[\w"']/.test(after);
   // A clear closer can enclose lines that look like separate assignments.
-  const clearCloser = !/[\s=:([,{]/.test(before) && !/[\w"']/.test(after);
+  const clearCloser =
+    /^(?:[\s;,)}\]&|#<]|$)/.test(after) ||
+    (!/[\s=:([,{]/.test(before) && !/[\w"']/.test(after));
   if (closed && !opensProseQuote && (end === limit || clearCloser))
     return { end, quote };
   const truncated = truncatedValueEnd(scanner, eol, limit, closed && end === limit);
@@ -587,10 +740,11 @@ function redactJson(text: string, structures: string[]): string {
     found = JSON_KEY.exec(text)
   ) {
     const { 0: match, 1: keyQuote, 2: key, index } = found;
-    const strength = classifyName(key, SECRET_JSON_NAME, WEAK_JSON_NAME);
+    const strength = classifyName(key, true);
     if (!strength) continue;
     let start = index + match.length;
     if (text[start] === "{" || text[start] === "[") {
+      if (strength === "hint") continue;
       if (
         !escapeSentinels &&
         structures.length === 0 &&
@@ -630,6 +784,14 @@ function redactJson(text: string, structures: string[]): string {
       }
     }
     if (!value) continue;
+    const rawValue = quote
+      ? text.slice(start + quote.length, value.end - value.quote.length)
+      : text.slice(start, value.end);
+    if (
+      (quote && value.quote && isPwdPath(key, rawValue)) ||
+      (strength === "hint" && !looksLikeCredential(rawValue))
+    )
+      continue;
     pushRaw(text.slice(cursor, start));
     chunks.push(`${padding}${value.quote}<REDACTED>${value.quote}`);
     cursor = value.end;
@@ -790,11 +952,23 @@ function redactAssignments(text: string): string {
     const { 0: name, index } = found;
     if (index < cursor) continue;
     const nameEnd = index + name.length;
+    if (matchEnd(BEFORE_ASSIGN, text, nameEnd) < 0) continue;
     if (name.includes(".") && matchEnd(HOST_PORT, text, nameEnd) >= 0) continue;
-    const strength = classifyAssignment(name);
+    const strength = classifyName(name, false);
     if (!strength) continue;
     const value = findValue(scanner, index, nameEnd);
     if (!value) continue;
+    const rawValue = value.quote
+      ? text.slice(
+          value.start + value.quote.length,
+          value.end - value.quote.length,
+        )
+      : text.slice(value.start, value.end).trim();
+    if (
+      isPwdPath(name, rawValue) ||
+      (strength === "hint" && !looksLikeCredential(rawValue))
+    )
+      continue;
     const isSummary =
       /^pass$/i.test(name) && text.slice(nameEnd, value.start).trim() === ":";
     if (

@@ -170,13 +170,16 @@ describe("redactSensitive", () => {
     "PHP_SESSION_ID=abc",
     '{"session_id":42,"sessionId":true}',
     '{"passwordless":"yes","password1x":"b"}',
-    '{"TOKEN_FOO":"abc","token_backup_plan":"def"}',
     '{"my_session_id":"abc"}',
   ])("keeps the harmless values in %j", (text) => {
     expect(redactSensitive(text)).toBe(text);
   });
 
   it.each([
+    [
+      '{"TOKEN_FOO":"abc","token_backup_plan":"def"}',
+      '{"TOKEN_FOO":"<REDACTED>","token_backup_plan":"<REDACTED>"}',
+    ],
     ["_API_KEY=abc", "_API_KEY=<REDACTED>"],
     ["_SECRET=abc", "_SECRET=<REDACTED>"],
     ["__PASSWORD=abc", "__PASSWORD=<REDACTED>"],
@@ -418,6 +421,10 @@ describe("value boundaries", () => {
         'last line","next":1}',
       '{"body":"{\\"password\\":<REDACTED>","next":1}',
     ],
+    ['API_KEY="one\nMODE=dev\ntwo,"\nok', 'API_KEY="<REDACTED>"\nok'],
+    // A plain quote inside of an escaped value does not end it.
+    ['token=\\"one" two\\" now', 'token=\\"<REDACTED>\\" now'],
+    ['{"token": \\"one" two\nMODE=dev', '{"token": <REDACTED>\nMODE=dev'],
     ["DB_PASSWORD=correct #horse", "DB_PASSWORD=<REDACTED>"],
     ["DB_PASSWORD=correct #comment", "DB_PASSWORD=<REDACTED>"],
     ["DB_PASSWORD=correct # comment", "DB_PASSWORD=<REDACTED> # comment"],
@@ -888,5 +895,215 @@ describe("credential shapes", () => {
     expect(redactSensitive("https://TOKEN@example.test/path")).toBe(
       "https://<REDACTED>@example.test/path",
     );
+  });
+});
+
+describe("name classification", () => {
+  it.each([
+    ["SESSION=hunter2Xy9", "SESSION=<REDACTED>"],
+    ["SESSION=s9f8a7b6c5d4e3f2a1b0", "SESSION=<REDACTED>"],
+    ["SESSION=AbCdEfGhIjKlMnOpQrStUv", "SESSION=<REDACTED>"],
+    ["PWD=hunter2Xy9", "PWD=<REDACTED>"],
+    ["PWD=MyS3cr3tP@ss!", "PWD=<REDACTED>"],
+    ['{"pwd":"MyS3cr3tP@ss!"}', '{"pwd":"<REDACTED>"}'],
+    ["myCookie=hunter2Xy9", "myCookie=<REDACTED>"],
+    ["myCookie=sid_9f8a7b6c5d4e3f2a", "myCookie=<REDACTED>"],
+    ['myCookie="foo=1; sid=hunter2Xy9"', 'myCookie="<REDACTED>"'],
+    ["session_id=hunter2Xy9", "session_id=<REDACTED>"],
+    ["session_id=sess_9f8a7b6c5d4e3f2a", "session_id=<REDACTED>"],
+    ["FOO_KEY=hunter2Xy9", "FOO_KEY=<REDACTED>"],
+    ["FOO_KEY=k_9f8a7b6c5d4e3f2a", "FOO_KEY=<REDACTED>"],
+    ["DEPLOY_KEY=hunter2Xy9", "DEPLOY_KEY=<REDACTED>"],
+    ["DEPLOY_KEY=dk_9f8a7b6c5d4e3f2a", "DEPLOY_KEY=<REDACTED>"],
+    ["SSH_KEY=hunter2Xy9", "SSH_KEY=<REDACTED>"],
+    ["SSH_KEY=ssh_priv_9f8a7b6c5d4e", "SSH_KEY=<REDACTED>"],
+    ["STRIPE_KEY=hunter2Xy9", "STRIPE_KEY=<REDACTED>"],
+    ['{"custom_key":"hunter2Xy9"}', '{"custom_key":"<REDACTED>"}'],
+    ['{"custom_key":"ck_9f8a7b6c5d4e3f2a"}', '{"custom_key":"<REDACTED>"}'],
+    ['{"custom_key":"AbCdEfGhIjKlMnOpQrStUv"}', '{"custom_key":"<REDACTED>"}'],
+    ['{"TOKEN_FOO":"hunter2Xy9"}', '{"TOKEN_FOO":"<REDACTED>"}'],
+    ['{"TOKEN_FOO":"tok_9f8a7b6c5d4e3f2a"}', '{"TOKEN_FOO":"<REDACTED>"}'],
+    ['{"password_hash":"hunter2Xy9"}', '{"password_hash":"<REDACTED>"}'],
+    [
+      '{"password_hash":"$2b$12$abcdefghijklmnopqrstuv"}',
+      '{"password_hash":"<REDACTED>"}',
+    ],
+    ['{"token2":"hunter2Xy9"}', '{"token2":"<REDACTED>"}'],
+    ['{"token2":"tok_9f8a7b6c5d4e3f2a"}', '{"token2":"<REDACTED>"}'],
+    ['{"my_session_id":"hunter2Xy9"}', '{"my_session_id":"<REDACTED>"}'],
+    [
+      '{"my_session_id":"sess_9f8a7b6c5d4e3f2a"}',
+      '{"my_session_id":"<REDACTED>"}',
+    ],
+    ["DBPASS=hunter2Xy9", "DBPASS=<REDACTED>"],
+    ["DBPASS=p@ssw0rd_9f8a7b6c", "DBPASS=<REDACTED>"],
+    ["TOKENVALUE=hunter2Xy9", "TOKENVALUE=<REDACTED>"],
+    ["TOKENVALUE=tok_9f8a7b6c5d4e3f2a", "TOKENVALUE=<REDACTED>"],
+    [
+      "TOKEN-a-b-c-d-e-f-g-h-i=hunter2Xy9",
+      "TOKEN-a-b-c-d-e-f-g-h-i=<REDACTED>",
+    ],
+    [
+      "TOKEN-a-b-c-d-e-f-g-h-i=tok_9f8a7b6c5d4e3f2a",
+      "TOKEN-a-b-c-d-e-f-g-h-i=<REDACTED>",
+    ],
+    ["SECRET_KEY_ID=abc", "SECRET_KEY_ID=<REDACTED>"],
+    ["API_KEY_ID=abc", "API_KEY_ID=<REDACTED>"],
+    ["PASSWORD_FILE=/etc/pw", "PASSWORD_FILE=<REDACTED>"],
+    ["SECRET_PATH=/etc/secret", "SECRET_PATH=<REDACTED>"],
+    ["PRIVATE_KEY_PATH=/etc/key", "PRIVATE_KEY_PATH=<REDACTED>"],
+    ["api_key_name=my_key", "api_key_name=<REDACTED>"],
+    ["PGPASS=p@ssw0rd_9f8a7b6c", "PGPASS=<REDACTED>"],
+    ["DB_PWD=/not/a/cwd/secret", "DB_PWD=<REDACTED>"],
+    [
+      '{"pwd":"/home/me/app","db_pwd":"/not/a/cwd"}',
+      '{"pwd":"/home/me/app","db_pwd":"<REDACTED>"}',
+    ],
+    ["PWD=~s3cr3tpass", "PWD=<REDACTED>"],
+    ["PWD=.s3cr3tpass", "PWD=<REDACTED>"],
+    ["PWD=p@ss/w0rd_9f8a", "PWD=<REDACTED>"],
+    [
+      "PWD=/home/me/app API_KEY=k_9f8a7b6c",
+      "PWD=/home/me/app API_KEY=<REDACTED>",
+    ],
+    ["PASSPHRASE=correct-horse-battery-staple", "PASSPHRASE=<REDACTED>"],
+    [
+      "SSH_KEY_PASSPHRASE=correct-horse-battery-staple",
+      "SSH_KEY_PASSPHRASE=<REDACTED>",
+    ],
+    ["JSESSIONID=9F8A7B6C5D4E3F2A1B0C", "JSESSIONID=<REDACTED>"],
+    ["APIKEY=k_9f8a7b6c5d4e3f2a", "APIKEY=<REDACTED>"],
+    ["SSHKEY=ssh_priv_9f8a7b6c5d4e", "SSHKEY=<REDACTED>"],
+    ["DEPLOYKEY=dk_9f8a7b6c5d4e3f2a", "DEPLOYKEY=<REDACTED>"],
+    ["MYCOOKIE=sid_9f8a7b6c5d4e3f2a", "MYCOOKIE=<REDACTED>"],
+    ["bypass_token=tok_9f8a7b6c5d4e", "bypass_token=<REDACTED>"],
+    ["compass_api_key=k_9f8a7b6c5d4e", "compass_api_key=<REDACTED>"],
+    ["PUBLIC_KEY_SECRET=s3cr3t_9f8a7b6c", "PUBLIC_KEY_SECRET=<REDACTED>"],
+    ["primary_key_secret=s3cr3t_9f8a7b6c", "primary_key_secret=<REDACTED>"],
+    [
+      "a.b.c.d.e.f.g.h.i.API_KEY=k_9f8a7b6c5d4e",
+      "a.b.c.d.e.f.g.h.i.API_KEY=<REDACTED>",
+    ],
+    [
+      '{"DBPASS":"p@ssw0rd_9f8a","TOKENVALUE":"tok_9f8a7b6c","DEPLOY_KEY":"dk_9f8a7b6c"}',
+      '{"DBPASS":"<REDACTED>","TOKENVALUE":"<REDACTED>","DEPLOY_KEY":"<REDACTED>"}',
+    ],
+    ['{"passcode":"948271"}', '{"passcode":"<REDACTED>"}'],
+  ])("redacts secret name in %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it.each([
+    "PWD=/home/me/app",
+    "PWD=/Users/dev/project",
+    "PWD=~/projects/app",
+    "PWD=~",
+    String.raw`PWD=C:\Users\me\app`,
+    "PWD=C:/Users/me/app",
+    String.raw`PWD=\\fileserver\share\app`,
+    "PWD=./subdir",
+    "PWD=../parent",
+    'PWD="/home/me/my app"',
+    "process.env.PWD=/home/me/app",
+    '{"pwd":"/home/me/app"}',
+    String.raw`{"pwd":"C:\\Users\\me\\app"}`,
+    '{"pwd":"~/projects/app"}',
+    "OLDPWD=/home/me/prev",
+    "OLDPWD=previous_dir_value",
+    "primary_key=user_id",
+    "foreign_key=account_id",
+    "cache_key=user:123",
+    "sort_key=created_at",
+    "shortcut_key=Cmd+K",
+    '{"key":"theme","value":"dark"}',
+    "key_name=Escape key_code=27 key_type=string",
+    '{"primary_key":"id","foreign_key":"org_id"}',
+    '{"primaryKey":"id","foreignKey":"org_id"}',
+    "PUBLIC_KEY=ssh-ed25519_AAAAC3Nza",
+    "SSH_PUBLIC_KEY=ssh-ed25519_AAAAC3Nza",
+    '{"public_key":"pk_public_cert_data"}',
+    "DEPLOY_KEY_ID=dk_id_42",
+    "SSH_KEY_ID=ssh_id_99",
+    "SSH_KEY_PATH=/home/me/.ssh/id_ed25519",
+    '{"api_key_id":"kid_12345","sshKeyId":"ssh_id_99"}',
+    "token_count=42",
+    "token_limit=8192",
+    "max_tokens=4096",
+    "tokens_used=350",
+    "next_token=cursor_abc123",
+    "page_token=page_xyz789",
+    "compass=north",
+    "bypass=enabled",
+    "monkey=wrench",
+    "keyboard=qwerty",
+    "passenger=alice",
+    "tokenizer=cl100k_base",
+    "donkey=kong turkey=bird hockey=ice whiskey=rye",
+    "keyword=const keymap=vim keyframe=fade",
+    "obsession=chess possession=ball",
+    '{"sessions":["main","dev"]}',
+    "SESSION_TIMEOUT=30m COOKIE_DOMAIN=example.com COOKIE_SAME_SITE=lax",
+    '{"compass":"north","bypass":"enabled","monkey":"wrench","keyboard":"qwerty","passenger":"alice","tokenizer":"cl100k_base"}',
+    "SESSION=true",
+    "SESSION=42",
+    "session_id=7",
+    "myCookie=false",
+    '{"session":12,"myCookie":false,"my_session_id":99}',
+    "function foo(session: Session) {}",
+    "const cookie: Cookie = x",
+    "session: started",
+    "Session: connected to host",
+    "tmux session: main",
+    "DESKTOP_SESSION=hyprland",
+    "XDG_SESSION_CLASS=user",
+    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+    "config_key=theme",
+    "s3_key=a/b.txt",
+    "registry_key=HKLM",
+    "idempotency_key=abc",
+    '{"object_key":"a/b.txt"}',
+    "session_id=2026-12-25T20:32:49Z",
+    "custom_key=https://example.com/v1/items/123",
+    "const x = { session: getSession1(id) }",
+  ])("keeps harmless name or value in %j", (text) => {
+    expect(redactSensitive(text)).toBe(text);
+  });
+
+  it.each([
+    [
+      "long segmented secret",
+      `TOKEN-${"a-".repeat(80_000)}b=secret_val`,
+      `TOKEN-${"a-".repeat(80_000)}b=<REDACTED>`,
+    ],
+    [
+      "long segmented trailing secret",
+      `${"a-".repeat(80_000)}TOKEN=secret_val`,
+      `${"a-".repeat(80_000)}TOKEN=<REDACTED>`,
+    ],
+    [
+      "repeated harmless key prefixes",
+      `${"primary_key_".repeat(15_000)}x=kept`,
+      `${"primary_key_".repeat(15_000)}x=kept`,
+    ],
+    [
+      "repeated prefixes ending in token_count",
+      `${"foo_".repeat(30_000)}token_count=5`,
+      `${"foo_".repeat(30_000)}token_count=5`,
+    ],
+    [
+      "repeated token words ending in count",
+      `${"token_".repeat(30_000)}count=5`,
+      `${"token_".repeat(30_000)}count=<REDACTED>`,
+    ],
+    [
+      "long harmless hint prose",
+      `Session: ${"word ".repeat(32_000)}end`,
+      `Session: ${"word ".repeat(32_000)}end`,
+    ],
+  ])("handles %s in linear time", (_label, text, expected) => {
+    const start = performance.now();
+    const result = redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(400);
+    expect(result).toBe(expected);
   });
 });
