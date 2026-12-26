@@ -42,7 +42,6 @@ symlinks), so this list is their notice:
 - `public/logo.png`
 - `src-tauri/Cargo.lock`
 - `src-tauri/capabilities/desktop.json`
-- `src-tauri/src/modules/fs/secret_path_cases.json`
 - `src-tauri/icons/128x128.png`
 - `src-tauri/icons/128x128@2x.png`
 - `src-tauri/icons/32x32.png`
@@ -147,6 +146,7 @@ symlinks), so this list is their notice:
 - `src/modules/theme/omarchyWatch.test.ts`
 - `src/modules/theme/themes/fork-ade-default.ts`
 - `src/styles/terminalTheme.test.ts`
+- `src-tauri/src/modules/fs/secret_path_cases.json`
 
 ## Modified
 
@@ -418,13 +418,39 @@ symlinks), so this list is their notice:
 
 ## AI hardening and verification
 
+Added:
+
 - `src-tauri/src/modules/cancel.rs`
+- `src-tauri/src/modules/fs/secret_path.rs`
+- `src-tauri/src/modules/proc/group.rs`
+- `src/modules/ai/agents/runSubagent.test.ts`
+- `src/modules/ai/lib/approvalFiles.test.ts`
+- `src/modules/ai/lib/approvalFiles.ts`
+- `src/modules/ai/lib/approvals.ts`
+- `src/modules/ai/lib/collectStreamText.test.ts`
+- `src/modules/ai/lib/collectStreamText.ts`
+- `src/modules/ai/lib/composer.test.ts`
+- `src/modules/ai/lib/fileEdits.ts`
+- `src/modules/ai/lib/hardening.test.ts`
+- `src/modules/ai/lib/history.test.ts`
+- `src/modules/ai/lib/history.ts`
+- `src/modules/ai/lib/modelCache.ts`
+- `src/modules/ai/lib/proxyFetch.test.ts`
+- `src/modules/ai/lib/raceAbort.ts`
+- `src/modules/ai/lib/securityWindows.test.ts`
+- `src/modules/ai/lib/sessions.test.ts`
+- `src/modules/ai/lib/stt.test.ts`
+- `src/modules/ai/store/chatStore.test.ts`
+- `src/modules/ai/store/planStore.test.ts`
+- `src/modules/ai/tools/shell.test.ts`
+- `src/modules/editor/lib/autocomplete/inlineExtension.test.ts`
+
+Modified:
+
 - `src-tauri/src/modules/fs/mod.rs`
 - `src-tauri/src/modules/fs/mutate.rs`
 - `src-tauri/src/modules/fs/search.rs`
-- `src-tauri/src/modules/fs/secret_path.rs`
 - `src-tauri/src/modules/fs/tree.rs`
-- `src-tauri/src/modules/proc/group.rs`
 - `src-tauri/src/modules/proc/mod.rs`
 - `src-tauri/src/modules/shell/background.rs`
 - `src-tauri/src/modules/shell/ringbuffer.rs`
@@ -432,52 +458,31 @@ symlinks), so this list is their notice:
 - `src/components/ai-elements/markdown-code.tsx`
 - `src/components/ai-elements/message.tsx`
 - `src/modules/agents/lib/review.ts`
-- `src/modules/ai/agents/runSubagent.test.ts`
 - `src/modules/ai/agents/runSubagent.ts`
 - `src/modules/ai/components/AgentRunBridge.tsx`
 - `src/modules/ai/components/AiToolApproval.tsx`
 - `src/modules/ai/components/PlanDiffReview.tsx`
 - `src/modules/ai/hooks/useWhisperRecording.ts`
-- `src/modules/ai/lib/approvalFiles.test.ts`
-- `src/modules/ai/lib/approvalFiles.ts`
-- `src/modules/ai/lib/approvals.ts`
-- `src/modules/ai/lib/collectStreamText.test.ts`
-- `src/modules/ai/lib/collectStreamText.ts`
 - `src/modules/ai/lib/compact.test.ts`
 - `src/modules/ai/lib/compact.ts`
-- `src/modules/ai/lib/composer.test.ts`
-- `src/modules/ai/lib/fileEdits.ts`
-- `src/modules/ai/lib/hardening.test.ts`
-- `src/modules/ai/lib/history.test.ts`
-- `src/modules/ai/lib/history.ts`
 - `src/modules/ai/lib/miniWindowGeometry.ts`
-- `src/modules/ai/lib/modelCache.ts`
 - `src/modules/ai/lib/native.ts`
 - `src/modules/ai/lib/prompt.ts`
-- `src/modules/ai/lib/proxyFetch.test.ts`
 - `src/modules/ai/lib/proxyFetch.ts`
-- `src/modules/ai/lib/raceAbort.ts`
 - `src/modules/ai/lib/redact.test.ts`
 - `src/modules/ai/lib/redact.ts`
 - `src/modules/ai/lib/security.test.ts`
 - `src/modules/ai/lib/security.ts`
-- `src/modules/ai/lib/securityWindows.test.ts`
-- `src/modules/ai/lib/sessions.test.ts`
-- `src/modules/ai/lib/stt.test.ts`
 - `src/modules/ai/lib/stt.ts`
-- `src/modules/ai/store/chatStore.test.ts`
-- `src/modules/ai/store/planStore.test.ts`
 - `src/modules/ai/store/planStore.ts`
 - `src/modules/ai/tools/context.ts`
 - `src/modules/ai/tools/edit.test.ts`
 - `src/modules/ai/tools/edit.ts`
 - `src/modules/ai/tools/fs.ts`
 - `src/modules/ai/tools/search.ts`
-- `src/modules/ai/tools/shell.test.ts`
 - `src/modules/ai/tools/shell.ts`
 - `src/modules/ai/tools/subagent.ts`
 - `src/modules/editor/EditorPane.tsx`
-- `src/modules/editor/lib/autocomplete/inlineExtension.test.ts`
 - `src/modules/editor/lib/autocomplete/inlineExtension.ts`
 - `src/modules/terminal/lib/terminalPaste.test.ts`
 - `src/modules/terminal/lib/terminalPaste.ts`
