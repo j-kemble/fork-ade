@@ -24,6 +24,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Narrowed the secret-path source-extension exemption to bare leaf names, blocked more secret file/folder spellings and backup copies across TypeScript and Rust, and kept ordinary repository folders readable.
 - Guarded reviewed writes and editor saves with full-precision file stamps re-checked immediately before rename, serialized overlapping editor saves, and updated the external-change warning for deleted files.
 - Split Linux secret-store writes into stage and commit steps with a stamp re-check before rename and bounded retry on torn reads, without ever overwriting a corrupt store.
+- Closed Kilo review findings in `isScrubbed`, secret-path tooling/glued/service-account rules, editor failed overwrites and mid-write notifications, and Windows persist error cleanup.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
