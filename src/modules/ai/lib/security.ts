@@ -38,6 +38,16 @@ import { IS_WINDOWS } from "@/lib/platform";
 const END = "(?![a-z])";
 const START = "(?:^|[^a-z])";
 
+const BACKUP_WORDS =
+  "backups?|bak|bkp|old|orig|original|copy|saved?|prev|previous|te?mp|archive|swp|tar|t?gz|zip";
+const ENVIRONMENT_WORDS =
+  "production|prod|development|dev|staging|stage|local";
+const DATA_FORMATS =
+  "json|ya?ml|toml|env|txt|ini|cfg|conf|csv|xml|properties";
+const BACKUP_SUFFIX = new RegExp(
+  `^(?:[^a-z]+(?:${BACKUP_WORDS})(?![a-z]))*[^a-z]*$`,
+);
+
 // Secret under any name around them, even with a source file extension.
 const SECRET_NAMES = [
   String.raw`\.(?:env|envrc|git-credentials|vault-token|npmrc|netrc|pgpass|pypirc)${END}`,
@@ -45,25 +55,22 @@ const SECRET_NAMES = [
   String.raw`\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|ppk|kdbx|tfvars|tfstate)${END}`,
   // key4.db and logins.json hold Firefox passwords.
   String.raw`${START}(?:_netrc|key4\.db|logins\.json|id_(?:rsa|dsa|ecdsa|ed25519))${END}`,
+  String.raw`^\.secrets?${END}`,
+  String.raw`(?:secret|credential)s?(?:[^a-z]+(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS})(?![a-z]))*[^a-z]*\.(?:${DATA_FORMATS})${END}`,
 ].map((pattern) => new RegExp(pattern));
-
-const BACKUP_WORDS =
-  "backups?|bak|bkp|old|orig|original|copy|saved?|prev|previous|te?mp|archive|swp|tar|t?gz|zip";
-const ENVIRONMENT_WORDS =
-  "production|prod|development|dev|staging|stage|local";
-const BACKUP_SUFFIX = new RegExp(
-  `^(?:[^a-z]+(?:${BACKUP_WORDS})(?![a-z]))*[^a-z]*$`,
-);
 
 // Ordinary words, which also name source files such as `credentials.ts`.
 const GENERIC_NAMES = [
   `${START}(?:known_hosts|authorized_keys|htpasswd)${END}`,
   String.raw`(?:credentials|\.secrets?)${END}`,
-  String.raw`(?:secret|credential)s?(?:[^a-z]+(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS})(?![a-z]))*[^a-z]*\.(?:json|ya?ml|toml|env|txt|ini|cfg|conf|csv|xml|properties)${END}`,
 ].map((pattern) => new RegExp(pattern));
 
 const SOURCE_FILE =
   /\.(?:[cm]?[jt]sx?|rs|py|go|java|kt|rb|php|cs|swift|cc?|cpp|hh?|hpp|vue|svelte|css|scss)$/;
+// `credentials.bak.ts` is a copy of a secret, not code.
+const COPY_EXTENSION = new RegExp(
+  String.raw`\.(?:${BACKUP_WORDS}|${DATA_FORMATS})${END}`,
+);
 // Files that make a directory called `credentials` a package or its docs.
 const PROJECT_FILE =
   /\.(?:mdx?|rst)$|^(?:package|tsconfig)\.json$|^cargo\.toml$|^go\.mod$/;
@@ -80,13 +87,13 @@ function isSecretName(name: string): boolean {
 /** The first segment that names a secret, as in `.env/settings`. */
 function findSecretSegment(segments: string[]): string | undefined {
   const leaf = segments[segments.length - 1] ?? "";
-  const inProject = SOURCE_FILE.test(leaf) || PROJECT_FILE.test(leaf);
+  const isCode = SOURCE_FILE.test(leaf) && !COPY_EXTENSION.test(leaf);
+  const inProject = isCode || PROJECT_FILE.test(leaf);
   return segments.find(
     (name, index) =>
       isSecretName(name) ||
-      (GENERIC_NAMES.some((pattern) => pattern.test(name)) &&
-        !SOURCE_FILE.test(name) &&
-        !(inProject && index < segments.length - 1)),
+      (!(index === segments.length - 1 ? isCode : inProject) &&
+        GENERIC_NAMES.some((pattern) => pattern.test(name))),
   );
 }
 

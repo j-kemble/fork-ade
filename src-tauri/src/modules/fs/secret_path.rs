@@ -344,18 +344,27 @@ fn has_secret_segment(segments: &[&str]) -> bool {
     let Some((leaf, parents)) = segments.split_last() else {
         return false;
     };
-    let in_project = has_extension(leaf, SOURCE_EXTENSIONS)
-        || has_extension(leaf, DOC_EXTENSIONS)
-        || MANIFESTS.contains(leaf);
-    let generic = |name: &str| generic_name(name) && !has_extension(name, SOURCE_EXTENSIONS);
+    let is_code = has_extension(leaf, SOURCE_EXTENSIONS) && !has_copy_extension(leaf);
+    let in_project = is_code || has_extension(leaf, DOC_EXTENSIONS) || MANIFESTS.contains(leaf);
     segments.iter().any(|name| secret_name(name))
-        || generic(leaf)
-        || (!in_project && parents.iter().any(|name| generic(name)))
+        || (!is_code && generic_name(leaf))
+        || (!in_project && parents.iter().any(|name| generic_name(name)))
 }
 
 fn has_extension(name: &str, extensions: &[&str]) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, extension)| extensions.contains(&extension))
+}
+
+/// `credentials.bak.ts` is a copy of a secret, not code.
+fn has_copy_extension(name: &str) -> bool {
+    contains_name(name, DATA_FORMATS, false)
+        || after(name, ".", false).any(|rest| BACKUP_WORDS.contains(&leading_word(rest)))
+}
+
+fn leading_word(text: &str) -> &str {
+    let end = text.find(|c: char| !c.is_ascii_lowercase());
+    &text[..end.unwrap_or(text.len())]
 }
 
 /// What follows each place a word appears. With `bounded`, no letter may come
@@ -379,6 +388,10 @@ fn contains_name(name: &str, words: &[&str], bounded: bool) -> bool {
 fn secret_name(name: &str) -> bool {
     contains_name(name, SECRET_SUFFIXES, false)
         || contains_name(name, SECRET_WORDS, true)
+        || name
+            .strip_prefix(".secret")
+            .is_some_and(|rest| !starts_with_letter(rest.strip_prefix('s').unwrap_or(rest)))
+        || secret_data_file(name)
         || ["service-account", "service_account", "serviceaccount"]
             .iter()
             .any(|word| {
@@ -389,20 +402,22 @@ fn secret_name(name: &str) -> bool {
 }
 
 fn generic_name(name: &str) -> bool {
-    contains_name(name, GENERIC_SUFFIXES, false)
-        || contains_name(name, GENERIC_WORDS, true)
-        || ["secret", "credential"].iter().any(|word| {
-            after(name, word, false).any(|rest| {
-                let rest = rest.strip_prefix('s').unwrap_or(rest);
-                !starts_with_letter(rest)
-                    && DATA_FORMATS.iter().any(|format| {
-                        rest.match_indices(format).any(|(index, _)| {
-                            !starts_with_letter(&rest[index + format.len()..])
-                                && only_words(&rest[..index], &[BACKUP_WORDS, ENVIRONMENT_WORDS])
-                        })
+    contains_name(name, GENERIC_SUFFIXES, false) || contains_name(name, GENERIC_WORDS, true)
+}
+
+fn secret_data_file(name: &str) -> bool {
+    ["secret", "credential"].iter().any(|word| {
+        after(name, word, false).any(|rest| {
+            let rest = rest.strip_prefix('s').unwrap_or(rest);
+            !starts_with_letter(rest)
+                && DATA_FORMATS.iter().any(|format| {
+                    rest.match_indices(format).any(|(index, _)| {
+                        !starts_with_letter(&rest[index + format.len()..])
+                            && only_words(&rest[..index], &[BACKUP_WORDS, ENVIRONMENT_WORDS])
                     })
-            })
+                })
         })
+    })
 }
 
 #[cfg(test)]
