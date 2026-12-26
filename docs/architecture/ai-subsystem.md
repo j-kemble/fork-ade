@@ -69,7 +69,7 @@ Tool definitions live under `src/modules/ai/tools/`:
 
 Auto-send after approval uses `lastAssistantMessageIsCompleteWithApprovalResponses`.
 
-Agent shell commands run in process groups on Unix and Job Objects on Windows. On Unix they use `/bin/sh -c` with the captured login-shell environment. Persistent shell sessions serialize cwd updates and only retain authorized directories. If the session's folder was deleted or replaced by a file, the next command is refused and the session returns to its starting folder. Foreground cancellation terminates the process tree and bounds pipe draining.
+Agent shell commands run in process groups on Unix and Job Objects on Windows. On Unix they use `/bin/sh -c` with the captured login-shell environment. Persistent shell sessions serialize cwd updates and only retain authorized directories. If the session's folder is missing, replaced, redirected, or no longer authorized, the next command is refused and the session returns to its starting folder. Foreground cancellation terminates the process tree and bounds pipe draining.
 
 ## Edit diffs
 

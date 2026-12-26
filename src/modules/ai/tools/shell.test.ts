@@ -87,7 +87,7 @@ describe("shellApprovalCwd", () => {
     );
   });
 
-  it("pins a deleted session folder so the run itself refuses and recovers", async () => {
+  it("pins the session folder unresolved so the run can refuse a missing or redirected one", async () => {
     native.shellSessionRun.mockResolvedValueOnce({
       stdout: "",
       stderr: "",
@@ -100,15 +100,12 @@ describe("shellApprovalCwd", () => {
       { command: "cd inner" },
       options,
     );
-    native.shellSessionCwd.mockResolvedValue("/repo/inner");
-    native.canonicalize.mockResolvedValueOnce("/repo/other");
-    expect(await shellApprovalCwd("moved", "/repo", workspace)).toBe(
-      "/repo/other",
-    );
-    native.canonicalize.mockRejectedValueOnce("not found");
+    native.shellSessionCwd.mockResolvedValueOnce("/repo/inner");
+    native.canonicalize.mockClear();
     expect(await shellApprovalCwd("moved", "/repo", workspace)).toBe(
       "/repo/inner",
     );
+    expect(native.canonicalize).not.toHaveBeenCalled();
     closeSessionShells("moved");
   });
 });

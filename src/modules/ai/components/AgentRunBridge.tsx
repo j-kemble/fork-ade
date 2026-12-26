@@ -97,13 +97,14 @@ async function preflight(
       if (!safety.ok) throw new Error(safety.reason);
       if (planMode)
         throw new Error("Shell commands are unavailable in plan mode");
-      const backgroundCwd =
-        typeof input.cwd === "string" ? resolvePath(input.cwd, cwd) : cwd;
-      const pinnedCwd =
-        part.type === "tool-bash_run"
-          ? await shellApprovalCwd(sessionId, cwd, workspace)
-          : backgroundCwd &&
-            (await native.canonicalize(backgroundCwd, workspace));
+      let pinnedCwd: string | null;
+      if (part.type === "tool-bash_run") {
+        pinnedCwd = await shellApprovalCwd(sessionId, cwd, workspace);
+      } else {
+        const requested =
+          typeof input.cwd === "string" ? resolvePath(input.cwd, cwd) : cwd;
+        pinnedCwd = requested && (await native.canonicalize(requested, workspace));
+      }
       if (!pinnedCwd)
         throw new Error("No workspace cwd is available for this command");
       target.cwd = pinnedCwd;

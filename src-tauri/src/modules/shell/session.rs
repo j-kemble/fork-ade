@@ -1,6 +1,6 @@
 // Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
-use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -9,8 +9,7 @@ use serde::Serialize;
 use super::{run_blocking, Foreground};
 use crate::modules::fs::file::canonical_display;
 use crate::modules::workspace::{
-    authorize_spawn_cwd, resolve_path, try_authorize_spawn_cwd, SpawnCwdError, WorkspaceEnv,
-    WorkspaceRegistry,
+    authorize_spawn_cwd, resolve_path, WorkspaceEnv, WorkspaceRegistry,
 };
 
 pub struct ShellSession {
@@ -111,7 +110,7 @@ impl ShellSession {
         })
     }
 
-    /// Picks and authorizes the cwd of the next command. A deleted tracked cwd
+    /// Picks and authorizes the cwd of the next command. An unusable tracked cwd
     /// refuses the command, because its relative paths were meant for that cwd.
     fn authorized_cwd(
         &self,
@@ -120,118 +119,63 @@ impl ShellSession {
         registry: &WorkspaceRegistry,
         pinned: bool,
     ) -> Result<String, String> {
-        let workspace = &self.workspace;
-        let display = |canonical: Option<PathBuf>| {
-            canonical_display(
-                &canonical.ok_or("shell session cwd is required")?,
-                workspace,
-            )
-        };
-        let hint = hint.filter(|hint| !hint.is_empty() && (state.pristine || pinned));
+        let hint = hint.filter(|hint| !hint.trim().is_empty());
         if pinned {
-            let cwd = hint
-                .as_deref()
-                .map(str::trim)
-                .filter(|hint| !hint.is_empty())
-                .ok_or("conflict: pinned shell run requires a reviewed cwd")?;
-            let canonical = match try_authorize_spawn_cwd(registry, Some(cwd), workspace) {
-                Err(error) if cwd == state.cwd => {
-                    return Err(self.refuse_tracked_cwd(state, registry, error))
+            let cwd = hint.ok_or("conflict: pinned shell run requires a reviewed cwd")?;
+            return self.unmoved_cwd(registry, &cwd).map_err(|error| {
+                if cwd == state.cwd {
+                    self.refuse_tracked_cwd(state, registry, &error)
+                } else {
+                    format!("conflict: the reviewed cwd is no longer usable: {error}")
                 }
-                result => result.map_err(|error| error.to_string())?,
-            };
-            let current = display(canonical)?;
-            return if current == cwd {
-                Ok(current)
-            } else {
-                Err("conflict: reviewed cwd now resolves elsewhere".into())
-            };
+            });
         }
-        if let Some(hint) = hint {
-            return display(authorize_spawn_cwd(registry, Some(&hint), workspace)?);
+        if let Some(hint) = hint.filter(|_| state.pristine) {
+            let canonical = authorize_spawn_cwd(registry, Some(&hint), &self.workspace)?
+                .ok_or("shell session cwd is required")?;
+            return canonical_display(&canonical, &self.workspace);
         }
-        let canonical = match try_authorize_spawn_cwd(registry, Some(&state.cwd), workspace) {
-            Err(error) => return Err(self.refuse_tracked_cwd(state, registry, error)),
-            Ok(canonical) => canonical,
-        };
-        let current = display(canonical)?;
-        if current != state.cwd {
-            return Err("conflict: shell session cwd now resolves elsewhere".into());
-        }
-        Ok(current)
+        self.unmoved_cwd(registry, &state.cwd)
+            .map_err(|error| self.refuse_tracked_cwd(state, registry, &error))
     }
 
-    /// Explains why the tracked cwd is unusable. If it was deleted, the session
-    /// returns to its initial cwd so that later commands are not stuck.
+    /// Authorizes a canonical cwd, unless a link now leads somewhere else.
+    fn unmoved_cwd(&self, registry: &WorkspaceRegistry, cwd: &str) -> Result<String, String> {
+        let canonical = authorize_spawn_cwd(registry, Some(cwd), &self.workspace)?
+            .ok_or("shell session cwd is required")?;
+        let current = canonical_display(&canonical, &self.workspace)?;
+        if current == cwd {
+            Ok(current)
+        } else {
+            Err(format!("cwd now resolves elsewhere: {current}"))
+        }
+    }
+
+    /// Returns the session to its initial cwd, so that later commands are not
+    /// stuck, and explains why this one did not run.
     fn refuse_tracked_cwd(
         &self,
         state: &mut SessionState,
         registry: &WorkspaceRegistry,
-        error: SpawnCwdError,
+        error: &str,
     ) -> String {
-        if !was_deleted(&state.cwd, &self.workspace, &error) {
-            return error.to_string();
-        }
         let refusal = format!(
-            "The command was not run: the shell session's folder {} was deleted or replaced ({error}).",
+            "The command was not run: the shell session's folder {} is no longer usable ({error}).",
             state.cwd
         );
         let initial = &self.initial_cwd;
         if state.cwd == *initial {
-            return refusal;
+            return format!("{refusal} Restore that folder or start a new chat.");
         }
-        let restored = authorize_spawn_cwd(registry, Some(initial), &self.workspace)
-            .and_then(|canonical| canonical.ok_or("shell session cwd is required".into()))
-            .and_then(|canonical| canonical_display(&canonical, &self.workspace))
-            .and_then(|current| {
-                if current == *initial {
-                    Ok(current)
-                } else {
-                    Err("it now resolves elsewhere".into())
-                }
-            });
-        match restored {
+        match self.unmoved_cwd(registry, initial) {
             Ok(cwd) => {
                 state.cwd = cwd;
                 format!("{refusal} The session is now in its starting folder {initial}. Check relative paths before running it again.")
             }
             Err(error) => {
-                format!("{refusal} Its starting folder {initial} is also unavailable: {error}")
+                format!("{refusal} Its starting folder {initial} is also unavailable ({error}). Restore either folder or start a new chat.")
             }
         }
-    }
-}
-
-/// Whether a canonical directory is really gone, or a regular file took its
-/// place. A link anywhere on the path means it was redirected instead.
-fn was_deleted(cwd: &str, workspace: &WorkspaceEnv, error: &SpawnCwdError) -> bool {
-    let unmoved = |path: &str, canonical: &Path| {
-        canonical_display(canonical, workspace)
-            .is_ok_and(|current| current.trim_end_matches('/') == path.trim_end_matches('/'))
-    };
-    match error {
-        SpawnCwdError::NotADirectory(canonical) => {
-            std::fs::symlink_metadata(resolve_path(cwd, workspace)).is_ok_and(|m| m.is_file())
-                && unmoved(cwd, canonical)
-        }
-        SpawnCwdError::Inaccessible(error) if error.kind() == ErrorKind::NotFound => {
-            for ancestor in Path::new(cwd).ancestors() {
-                let ancestor = ancestor.to_string_lossy();
-                let host = resolve_path(&ancestor, workspace);
-                match std::fs::symlink_metadata(&host) {
-                    Ok(metadata) => {
-                        return ancestor != cwd
-                            && metadata.is_dir()
-                            && std::fs::canonicalize(&host)
-                                .is_ok_and(|canonical| unmoved(&ancestor, &canonical))
-                    }
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    Err(_) => return false,
-                }
-            }
-            false
-        }
-        _ => false,
     }
 }
 
@@ -470,6 +414,7 @@ mod tests {
         let error = next_cwd(&session, &registry).unwrap_err();
         assert!(error.contains("was not run"), "{error}");
         assert!(!error.contains("starting folder"), "{error}");
+        assert!(error.contains("start a new chat"), "{error}");
     }
 
     fn session_at(cwd: &str, initial: &str, workspace: &WorkspaceEnv) -> ShellSession {
@@ -559,17 +504,16 @@ mod tests {
             std::fs::write(&deep, "now a file").unwrap();
             refuses_then_recovers();
 
-            // A file further up replaced more than the tracked directory.
+            // A file may also have replaced a parent.
             std::fs::remove_dir_all(root_path.join("a")).unwrap();
             std::fs::write(root_path.join("a"), "now a file").unwrap();
-            assert!(next_cwd(&session, &registry).is_err());
-            assert_eq!(session.current_cwd(), show(&deep));
+            refuses_then_recovers();
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_redirected_cwd_is_refused_without_running_anything() {
+    fn a_redirected_cwd_refuses_the_command_then_recovers() {
         use std::os::unix::fs::symlink;
         for (link_ancestor, target) in [
             (false, "inside"),
@@ -600,38 +544,61 @@ mod tests {
                 symlink(&destination, &tracked).unwrap();
             }
             let marker = root_path.join("ran");
-            let session = session_at(&to_canon(&tracked), &initial, &WorkspaceEnv::Local);
-            let result = session.run(
-                format!("touch '{}'", marker.display()),
-                None,
-                None,
-                Duration::from_secs(10),
-                &registry,
-                &Foreground::default(),
-                false,
-            );
-            assert!(result.is_err(), "{link_ancestor} {target}");
-            assert_eq!(session.current_cwd(), to_canon(&tracked));
-            assert!(!marker.exists(), "{link_ancestor} {target}");
+            let tracked = to_canon(&tracked);
+            for pinned in [false, true] {
+                let case = format!("{link_ancestor} {target} pinned={pinned}");
+                let session = session_at(&tracked, &initial, &WorkspaceEnv::Local);
+                let run = |cwd: &str| {
+                    session.run(
+                        format!("touch '{}'", marker.display()),
+                        pinned.then(|| cwd.to_owned()),
+                        None,
+                        Duration::from_secs(10),
+                        &registry,
+                        &Foreground::default(),
+                        pinned,
+                    )
+                };
+                let error = run(&tracked).err().unwrap();
+                assert!(error.contains("was not run"), "{case}: {error}");
+                assert!(!marker.exists(), "{case}");
+                assert_eq!(session.current_cwd(), initial, "{case}");
+                assert_eq!(run(&initial).unwrap().cwd_after, initial, "{case}");
+                std::fs::remove_file(&marker).unwrap();
+            }
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn an_unreadable_or_looping_cwd_is_not_a_deleted_one() {
-        use std::os::unix::fs::symlink;
+    fn a_looping_cwd_refuses_the_command_then_recovers() {
         let root = tempfile::tempdir().unwrap();
         let registry = WorkspaceRegistry::default();
         let root_path = registry.authorize(root.path()).unwrap();
         let initial = to_canon(&root_path);
         let looping = root_path.join("loop");
-        symlink(&looping, &looping).unwrap();
+        std::os::unix::fs::symlink(&looping, &looping).unwrap();
         let session = session_at(&to_canon(&looping), &initial, &WorkspaceEnv::Local);
         assert!(next_cwd(&session, &registry).is_err());
+        assert_eq!(next_cwd(&session, &registry), Ok(initial));
+    }
 
-        let denied = SpawnCwdError::Inaccessible(ErrorKind::PermissionDenied.into());
-        let missing = to_canon(root_path.join("missing"));
-        assert!(!was_deleted(&missing, &WorkspaceEnv::Local, &denied));
+    #[cfg(unix)]
+    #[test]
+    fn a_cwd_with_a_trailing_space_never_runs_in_its_trimmed_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = WorkspaceRegistry::default();
+        let root_path = registry.authorize(root.path()).unwrap();
+        std::fs::create_dir(root_path.join("app")).unwrap();
+        let session = session_at(
+            &to_canon(root_path.join("app ")),
+            &to_canon(&root_path),
+            &WorkspaceEnv::Local,
+        );
+        let hint = Some(session.current_cwd());
+        let result =
+            session.authorized_cwd(&mut session.state.lock().unwrap(), hint, &registry, true);
+        assert!(result.is_err());
     }
 
     #[test]

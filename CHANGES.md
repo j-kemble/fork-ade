@@ -18,7 +18,7 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 - Refined redaction and secret-path precision, preserved metadata on `Response.clone()`, enforced aggregate stream queue caps, bounded Linux secret-store locking, and hardened opened-file checks across reads, writes, grep, and directory listings.
 - Checked AI file reads against the file actually opened, shared one secret-path guard between Rust and TypeScript, locked the Linux secret store across processes, and capped proxy memory, unread stream data, and stalled DNS lookups.
 - Closed edge cases in agent shell cwd recovery, Windows and WSL path spellings, atomic writes, structured-value redaction, denied approvals, composer draft recovery, and inline completion caching.
-- Refused agent shell commands whose folder was deleted or replaced, instead of running them in the session's starting folder, and let the session recover afterwards.
+- Refused agent shell commands whose folder was deleted, replaced, or redirected, instead of running them in the session's starting folder, and let the session recover afterwards.
 
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.

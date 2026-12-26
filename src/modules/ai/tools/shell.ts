@@ -53,11 +53,10 @@ export async function shellApprovalCwd(
   workspace: WorkspaceEnv,
 ): Promise<string | null> {
   const shell = sessionShells.get(workspaceSessionKey(sessionId, workspace));
-  if (!shell) return cwd ? native.canonicalize(cwd, workspace) : null;
-  const tracked = await native.shellSessionCwd(await shell);
-  // Pin a deleted folder as is: running there is refused, and that refusal is
-  // what moves the session back to a usable folder.
-  return native.canonicalize(tracked, workspace).catch(() => tracked);
+  // The run compares the session's folder with the disk. It refuses a missing or
+  // redirected one and moves the session back, so do not resolve it here.
+  if (shell) return native.shellSessionCwd(await shell);
+  return cwd ? native.canonicalize(cwd, workspace) : null;
 }
 
 export function closeSessionShells(sessionId: string): void {

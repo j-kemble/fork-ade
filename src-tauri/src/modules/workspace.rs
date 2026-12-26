@@ -71,55 +71,29 @@ impl WorkspaceRegistry {
     }
 }
 
-#[derive(Debug)]
-pub enum SpawnCwdError {
-    Inaccessible(std::io::Error),
-    NotADirectory(PathBuf),
-    Unauthorized(PathBuf),
-}
-
-impl std::fmt::Display for SpawnCwdError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Inaccessible(error) => write!(f, "cwd not accessible: {error}"),
-            Self::NotADirectory(path) => write!(f, "cwd is not a directory: {}", path.display()),
-            Self::Unauthorized(path) => write!(
-                f,
-                "cwd is outside the authorized workspace: {}",
-                path.display()
-            ),
-        }
-    }
-}
-
 // `None` means "use bootstrapped default". `Some` is canonicalized to defeat
 // symlink/`..` traversal and must sit under an authorized root.
-pub fn try_authorize_spawn_cwd(
-    registry: &WorkspaceRegistry,
-    cwd: Option<&str>,
-    workspace: &WorkspaceEnv,
-) -> Result<Option<PathBuf>, SpawnCwdError> {
-    let Some(cwd) = cwd.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    let canonical =
-        std::fs::canonicalize(resolve_path(cwd, workspace)).map_err(SpawnCwdError::Inaccessible)?;
-    let metadata = std::fs::metadata(&canonical).map_err(SpawnCwdError::Inaccessible)?;
-    if !metadata.is_dir() {
-        return Err(SpawnCwdError::NotADirectory(canonical));
-    }
-    if !registry.is_authorized(&canonical) {
-        return Err(SpawnCwdError::Unauthorized(canonical));
-    }
-    Ok(Some(canonical))
-}
-
 pub fn authorize_spawn_cwd(
     registry: &WorkspaceRegistry,
     cwd: Option<&str>,
     workspace: &WorkspaceEnv,
 ) -> Result<Option<PathBuf>, String> {
-    try_authorize_spawn_cwd(registry, cwd, workspace).map_err(|error| error.to_string())
+    let Some(cwd) = cwd.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let resolved = resolve_path(cwd, workspace);
+    let canonical =
+        std::fs::canonicalize(&resolved).map_err(|e| format!("cwd not accessible: {e}"))?;
+    if !canonical.is_dir() {
+        return Err(format!("cwd is not a directory: {}", canonical.display()));
+    }
+    if !registry.is_authorized(&canonical) {
+        return Err(format!(
+            "cwd is outside the authorized workspace: {}",
+            canonical.display()
+        ));
+    }
+    Ok(Some(canonical))
 }
 
 // User-initiated terminal spawn: canonicalize, require a real dir, and register
