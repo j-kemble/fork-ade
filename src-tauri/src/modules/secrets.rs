@@ -13,7 +13,7 @@
 //!   isolation the secret-service collection would have otherwise.
 //!
 //! The frontend talks to `secrets_get`, `secrets_set`, `secrets_delete`,
-//! and `secrets_get_all` — no platform branching in JS.
+//! and `secrets_get_all`. The platform backend is selected in Rust.
 //!
 //! All commands take `&AppHandle` so we can resolve the data directory
 //! once via Tauri's path API.
@@ -27,7 +27,7 @@ use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::fs;
 #[cfg(target_os = "linux")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use tauri::Manager;
 
@@ -56,7 +56,7 @@ struct FileStamp {
 }
 
 #[cfg(target_os = "linux")]
-fn file_stamp(path: &std::path::Path) -> Result<Option<FileStamp>, String> {
+fn file_stamp(path: &Path) -> Result<Option<FileStamp>, String> {
     use std::os::unix::fs::MetadataExt;
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(FileStamp {
@@ -83,7 +83,7 @@ const MAX_STORE_BYTES: u64 = 2 * 1024 * 1024;
 
 #[cfg(target_os = "linux")]
 impl FileLock {
-    fn acquire(store: &std::path::Path, operation: libc::c_int) -> Result<Option<Self>, String> {
+    fn acquire(store: &Path, operation: libc::c_int) -> Result<Option<Self>, String> {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let lock_path = store.with_extension("json.lock");
@@ -147,7 +147,7 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn secure_store_dir(dir: &std::path::Path) -> std::io::Result<()> {
+fn secure_store_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     fs::DirBuilder::new()
         .recursive(true)
@@ -169,9 +169,23 @@ fn secure_store_dir(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn read_store_at(path: &std::path::Path) -> Result<HashMap<String, String>, String> {
+enum ReadStoreError {
+    Parse(String),
+    Other(String),
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn read_store_at(path: &Path) -> Result<HashMap<String, String>, String> {
+    read_store_checked(path).map_err(|error| match error {
+        ReadStoreError::Parse(message) | ReadStoreError::Other(message) => message,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn read_store_checked(path: &Path) -> Result<HashMap<String, String>, ReadStoreError> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
+    let other = |error: std::io::Error| ReadStoreError::Other(error.to_string());
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -179,20 +193,24 @@ pub(crate) fn read_store_at(path: &std::path::Path) -> Result<HashMap<String, St
     {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(other(error)),
     };
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(other)?;
     if !metadata.is_file() {
-        return Err("secrets store is not a regular file".into());
+        return Err(ReadStoreError::Other(
+            "secrets store is not a regular file".into(),
+        ));
     }
     let mut bytes = Vec::new();
     file.take(MAX_STORE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(other)?;
     if bytes.len() as u64 > MAX_STORE_BYTES {
-        return Err("secrets store exceeds maximum size".into());
+        return Err(ReadStoreError::Other(
+            "secrets store exceeds maximum size".into(),
+        ));
     }
-    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+    serde_json::from_slice(&bytes).map_err(|error| ReadStoreError::Parse(error.to_string()))
 }
 
 // Some filesystems cannot sync a directory at all, which is not a failure.
@@ -205,11 +223,16 @@ fn dir_sync_unsupported(error: &std::io::Error) -> bool {
         )
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn write_store_at(path: &Path, map: &HashMap<String, String>) -> Result<(), String> {
+    commit_store_at(stage_store_at(path, map)?, path)
+}
+
 #[cfg(target_os = "linux")]
-pub(crate) fn write_store_at(
-    path: &std::path::Path,
+fn stage_store_at(
+    path: &Path,
     map: &HashMap<String, String>,
-) -> Result<(), String> {
+) -> Result<tempfile::NamedTempFile, String> {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
@@ -221,6 +244,12 @@ pub(crate) fn write_store_at(
         .map_err(|e| e.to_string())?;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+fn commit_store_at(file: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
+    let dir = path.parent().ok_or("secrets file has no parent")?;
     file.persist(path).map_err(|e| e.error.to_string())?;
     // Makes the rename durable.
     match fs::File::open(dir).and_then(|dir| dir.sync_all()) {
@@ -233,42 +262,87 @@ pub(crate) fn write_store_at(
 impl SecretsState {
     fn read<R>(
         &self,
-        path: &std::path::Path,
+        path: &Path,
         read: impl FnOnce(&HashMap<String, String>) -> R,
+    ) -> Result<R, String> {
+        self.read_with(path, read, || {})
+    }
+
+    fn read_with<R>(
+        &self,
+        path: &Path,
+        read: impl FnOnce(&HashMap<String, String>) -> R,
+        on_parse_error: impl FnOnce(),
     ) -> Result<R, String> {
         // Acquire the cross-process lock before the in-process mutex so a slow
         // peer never blocks unrelated cache operations.
         let _lock = FileLock::acquire(path, libc::LOCK_SH)?;
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         // Stamp before reading: a racing edit then looks stale next time.
-        let stamp = file_stamp(path)?;
+        let mut stamp = file_stamp(path)?;
         let cached = match cache.take() {
             Some(cached) if cached.stamp == stamp => cached,
-            _ => CachedStore {
-                stamp,
-                map: read_store_at(path)?,
-            },
+            _ => {
+                let map = match read_store_checked(path) {
+                    Ok(map) => map,
+                    Err(ReadStoreError::Parse(error)) => {
+                        on_parse_error();
+                        let current = file_stamp(path)?;
+                        if current == stamp {
+                            return Err(error);
+                        }
+                        stamp = current;
+                        read_store_at(path)?
+                    }
+                    Err(ReadStoreError::Other(error)) => return Err(error),
+                };
+                CachedStore { stamp, map }
+            }
         };
         Ok(read(&cache.insert(cached).map))
     }
 
     fn update(
         &self,
-        path: &std::path::Path,
+        path: &Path,
+        update: impl FnMut(&mut HashMap<String, String>),
+    ) -> Result<(), String> {
+        self.update_with(path, update, || {}, || {})
+    }
+
+    fn update_with(
+        &self,
+        path: &Path,
         mut update: impl FnMut(&mut HashMap<String, String>),
+        mut on_parse_error: impl FnMut(),
+        mut on_staged: impl FnMut(),
     ) -> Result<(), String> {
         let _lock = FileLock::acquire(path, libc::LOCK_EX)?;
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         // Never start from the cache: that would undo external edits.
         *cache = None;
-        for _ in 0..2 {
+        for _ in 0..3 {
             let before = file_stamp(path)?;
-            let mut map = read_store_at(path)?;
+            let mut map = match read_store_checked(path) {
+                Ok(map) => map,
+                Err(ReadStoreError::Parse(error)) => {
+                    on_parse_error();
+                    if file_stamp(path)? != before {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                Err(ReadStoreError::Other(error)) => return Err(error),
+            };
             update(&mut map);
+            let staged = stage_store_at(path, &map)?;
+            on_staged();
             if file_stamp(path)? != before {
+                drop(staged);
                 continue;
             }
-            return write_store_at(path, &map);
+            // Writers that ignore the lock can still change the store before rename.
+            return commit_store_at(staged, path);
         }
         Err("conflict: secrets store modified concurrently".into())
     }
@@ -277,7 +351,7 @@ impl SecretsState {
 #[cfg(target_os = "linux")]
 async fn with_state<R: Send + 'static>(
     app: AppHandle,
-    run: impl FnOnce(&SecretsState, &std::path::Path) -> Result<R, String> + Send + 'static,
+    run: impl FnOnce(&SecretsState, &Path) -> Result<R, String> + Send + 'static,
 ) -> Result<R, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = store_path(&app)?;
@@ -465,6 +539,142 @@ mod tests {
     }
 
     #[test]
+    fn retries_an_outside_edit_after_staging() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("secrets.json");
+        let state = SecretsState::default();
+        let mut outside = Some(HashMap::from([("outside".into(), "edit".into())]));
+        state
+            .update_with(
+                &path,
+                |map| {
+                    map.insert("app".into(), "edit".into());
+                },
+                || panic!("unexpected parse error"),
+                || {
+                    if let Some(map) = outside.take() {
+                        write_store_at(&path, &map).unwrap();
+                    }
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            read_store_at(&path).unwrap(),
+            HashMap::from([
+                ("outside".into(), "edit".into()),
+                ("app".into(), "edit".into())
+            ])
+        );
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn conflicts_after_three_outside_edits_and_removes_every_staged_file() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("secrets.json");
+        let state = SecretsState::default();
+        let mut attempts = 0;
+        let error = state
+            .update_with(
+                &path,
+                |map| {
+                    map.insert("app".into(), "edit".into());
+                },
+                || panic!("unexpected parse error"),
+                || {
+                    attempts += 1;
+                    write_store_at(
+                        &path,
+                        &HashMap::from([("outside".into(), attempts.to_string())]),
+                    )
+                    .unwrap();
+                },
+            )
+            .unwrap_err();
+        assert_eq!(attempts, 3);
+        assert_eq!(error, "conflict: secrets store modified concurrently");
+        assert_eq!(
+            read_store_at(&path).unwrap(),
+            HashMap::from([("outside".into(), "3".into())])
+        );
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn update_retries_a_torn_read_and_merges_both_edits() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("secrets.json");
+        fs::write(&path, br#"{"outside":"#).unwrap();
+        let state = SecretsState::default();
+        let mut parse_errors = 0;
+        state
+            .update_with(
+                &path,
+                |map| {
+                    map.insert("app".into(), "edit".into());
+                },
+                || {
+                    parse_errors += 1;
+                    fs::write(&path, br#"{"outside":"edit"}"#).unwrap();
+                },
+                || {},
+            )
+            .unwrap();
+        assert_eq!(parse_errors, 1);
+        assert_eq!(
+            read_store_at(&path).unwrap(),
+            HashMap::from([
+                ("outside".into(), "edit".into()),
+                ("app".into(), "edit".into())
+            ])
+        );
+    }
+
+    #[test]
+    fn read_retries_a_torn_read_once() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("secrets.json");
+        fs::write(&path, br#"{"outside":"#).unwrap();
+        let state = SecretsState::default();
+        let read = state
+            .read_with(&path, Clone::clone, || {
+                fs::write(&path, br#"{"outside":"edit"}"#).unwrap();
+            })
+            .unwrap();
+        assert_eq!(read, HashMap::from([("outside".into(), "edit".into())]));
+
+        fs::write(&path, br#"{"outside":"#).unwrap();
+        let mut parse_errors = 0;
+        let result = state.read_with(&path, Clone::clone, || {
+            parse_errors += 1;
+            fs::write(&path, br#"{"outside":"still incomplete"#).unwrap();
+        });
+        assert!(result.is_err());
+        assert_eq!(parse_errors, 1);
+    }
+
+    #[test]
+    fn unchanged_corrupt_store_stops_reads_and_updates() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("secrets.json");
+        fs::write(&path, b"not json").unwrap();
+        let state = SecretsState::default();
+        let mut read_parse_errors = 0;
+        let mut update_parse_errors = 0;
+        let read = state.read_with(&path, Clone::clone, || read_parse_errors += 1);
+        let update = state.update_with(
+            &path,
+            |_| panic!("corrupt store must not be updated"),
+            || update_parse_errors += 1,
+            || panic!("corrupt store must not be staged"),
+        );
+        assert_eq!(read.unwrap_err(), update.unwrap_err());
+        assert_eq!((read_parse_errors, update_parse_errors), (1, 1));
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
     fn concurrent_updates_from_separate_instances_keep_every_entry() {
         let tmp = TempDir::new().unwrap();
         let p = tmp.path().join("secrets.json");
@@ -622,7 +832,7 @@ mod tests {
     }
 }
 
-/// Batch read — single IPC roundtrip for the cold-boot fan-out.
+/// Batch read for the cold-boot fan-out.
 #[tauri::command]
 pub async fn secrets_get_all(
     app: AppHandle,
