@@ -360,7 +360,7 @@ function cachedKeyClassifier(): ClassifyKey {
     let strength = known.get(key);
     if (strength === undefined) {
       strength = classifyName(key, true);
-      known.set(key, strength);
+      if (known.size < 4096) known.set(key, strength);
     }
     return strength;
   };
@@ -747,6 +747,14 @@ function numberValue(
 // structure is emitted so it cannot collide with a placeholder.
 const PLACEHOLDER = /\ufdd0(?:\ufdd0|(\d{1,9})\ufdd1)/g;
 const SENTINEL = /\ufdd0/g;
+
+function expandStructures(text: string, structures: string[]): string {
+  return structures.length
+    ? text.replace(PLACEHOLDER, (match, index?: string) =>
+        index === undefined ? "\ufdd0" : (structures[Number(index)] ?? match),
+      )
+    : text;
+}
 
 type Edit = { from: number; to: number; replacement: string };
 
@@ -1191,28 +1199,43 @@ function isBenignValue(
 }
 
 const REDACTED_VALUE = /^"<REDACTED(?::[a-z-]+)?>"$/;
+const JSON_SCALAR = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g;
 
-/** Whether the value is valid JSON in which no credential is left. */
-function isScrubbed(value: string): boolean {
-  if (!/^[{[]/.test(value)) return false;
-  const json = value.replace(/\ufdd0\d{1,9}\ufdd1/g, '"<REDACTED>"');
+/** Whether the value is redacted JSON in which no credential is left. */
+function isScrubbed(value: string, structures: string[]): boolean {
+  if (!/^[{[]/.test(value) || !/<REDACTED|\ufdd0\d+\ufdd1/.test(value))
+    return false;
+  const json = expandStructures(value, structures);
   try {
     JSON.parse(json);
   } catch {
     return false;
   }
+  // Parsing drops duplicate keys, so the keys and values are read from the text.
+  for (const [scalar] of json.matchAll(JSON_SCALAR)) {
+    const words = String(JSON.parse(scalar)).split(/[\s,;]+/);
+    if (!REDACTED_VALUE.test(scalar) && words.some(looksLikeCredential))
+      return false;
+  }
   const edits: Edit[] = [];
+  const nested: string[] = [];
   const classify = cachedKeyClassifier();
-  findSecretLeaves(new Scanner(json), 0, '"', classify, [], edits, []);
-  return edits.every(({ from, to }) => REDACTED_VALUE.test(json.slice(from, to)));
+  findSecretLeaves(new Scanner(json), 0, '"', classify, nested, edits, []);
+  return edits.every(({ from, to, replacement }) => {
+    const kept = json.slice(from, to);
+    return (
+      REDACTED_VALUE.test(kept) || expandStructures(replacement, nested) === kept
+    );
+  });
 }
 
-function redactAssignments(text: string): string {
+function redactAssignments(text: string, structures: string[]): string {
   const chunks: string[] = [];
   let cursor = 0;
   // Blocks inside of a block end with it, so they are not read again.
   let blockEnd = 0;
   let sealedEnd = 0;
+  let scrubbedEnd = 0;
   const scanner = new Scanner(text);
   for (const found of text.matchAll(ENV_NAME)) {
     const { 0: name, index } = found;
@@ -1246,10 +1269,18 @@ function redactAssignments(text: string): string {
     if (
       isPwdPath(name, rawValue) ||
       (strength === "hint" &&
-        ((!looksLikeCredential(rawValue) && !REDACTED_LEAF.test(rawValue)) ||
-          isScrubbed(rawValue)))
+        !looksLikeCredential(rawValue) &&
+        !REDACTED_LEAF.test(rawValue))
     )
       continue;
+    if (
+      strength === "hint" &&
+      index >= scrubbedEnd &&
+      isScrubbed(rawValue, structures)
+    ) {
+      scrubbedEnd = Math.max(scrubbedEnd, value.end);
+      continue;
+    }
     const isSummary =
       /^pass$/i.test(name) && text.slice(nameEnd, value.start).trim() === ":";
     if (
@@ -1290,22 +1321,19 @@ function redactShapes(text: string): string {
 }
 
 /** Redacts everything that is recognized without reading the text as JSON. */
-function redactPlain(text: string): string {
+function redactPlain(text: string, structures: string[] = []): string {
   return redactAssignments(
     redactShapes(
       text
         .replace(SECRET_HEADER, "$1: <REDACTED>")
         .replace(AUTH_HEADER, "$1<REDACTED>"),
     ),
+    structures,
   );
 }
 
 export function redactSensitive(text: string): string {
   const structures: string[] = [];
-  const out = redactPlain(redactJson(redactPrivateKeys(text), structures));
-  return structures.length
-    ? out.replace(PLACEHOLDER, (match, index?: string) =>
-        index === undefined ? "\ufdd0" : (structures[Number(index)] ?? match),
-      )
-    : out;
+  const json = redactJson(redactPrivateKeys(text), structures);
+  return expandStructures(redactPlain(json, structures), structures);
 }

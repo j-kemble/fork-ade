@@ -142,8 +142,10 @@ const ENVIRONMENT_WORDS: &[&str] = &[
 
 // Also attached without a separator, as in `.envbackup` or `id_rsakey`.
 const GLUED_WORDS: &[&str] = &[
-    "key", "keys", "priv", "private", "pub", "public", "secret", "secrets", "file",
+    "key", "keys", "priv", "private", "pub", "public", "secret", "secrets", "cred", "creds",
+    "token", "tokens", "file", "final",
 ];
+const CONFIG_FORMATS: &[&str] = &[".json", ".yaml", ".yml", ".toml"];
 // What tools that deal with secrets are called, as in `secret-scanning.yml`.
 const TOOLING_WORDS: &[&str] = &[
     "scanning", "scanner", "lint", "linter", "policy", "rule", "rules", "pattern", "patterns",
@@ -405,8 +407,13 @@ fn has_extension(name: &str, extensions: &[&str]) -> bool {
 
 /// `credentials.bak.ts` is a copy of a secret, not code.
 fn has_copy_extension(name: &str) -> bool {
-    contains_name(name, DATA_FORMATS, false)
-        || after(name, ".", false).any(|rest| BACKUP_WORDS.contains(&leading_word(rest)))
+    after(name, ".", false).any(|rest| {
+        let word = leading_word(rest);
+        let formats = DATA_FORMATS.iter().map(|format| &format[1..]);
+        formats
+            .chain(BACKUP_WORDS.iter().copied())
+            .any(|copy| word.strip_prefix(copy).is_some_and(only_glued_words))
+    })
 }
 
 fn leading_word(text: &str) -> &str {
@@ -446,13 +453,22 @@ fn secret_name(name: &str) -> bool {
         || secret_data_file(name)
 }
 
-/// Whether a name ends here, or after one more word as in `.envbackup`.
+/// Whether a name ends here, or after more words as in `.envbackup`.
 fn ends_name(rest: &str) -> bool {
-    let word = leading_word(rest);
-    word.is_empty()
-        || [BACKUP_WORDS, ENVIRONMENT_WORDS, GLUED_WORDS]
-            .iter()
-            .any(|list| list.contains(&word))
+    only_glued_words(leading_word(rest))
+}
+
+fn only_glued_words(text: &str) -> bool {
+    let mut rests = vec![text];
+    while let Some(rest) = rests.pop() {
+        if rest.is_empty() {
+            return true;
+        }
+        for list in [BACKUP_WORDS, ENVIRONMENT_WORDS, GLUED_WORDS] {
+            rests.extend(list.iter().filter_map(|word| rest.strip_prefix(word)));
+        }
+    }
+    false
 }
 
 fn private_key_file(name: &str) -> bool {
@@ -466,16 +482,15 @@ fn private_key_file(name: &str) -> bool {
     })
 }
 
-/// GCP service account keys.
+/// GCP service account keys, such as `serviceAccountKey.json`.
 fn service_account_file(name: &str) -> bool {
     after(name, "service", false).any(|rest| {
-        let mut chars = rest.chars();
-        let rest = match chars.next() {
-            Some(c) if !c.is_ascii_lowercase() => chars.as_str(),
-            _ => rest,
-        };
-        rest.strip_prefix("account")
-            .is_some_and(|rest| contains_name(rest, DATA_FORMATS, false))
+        rest.trim_start_matches(|c: char| !c.is_ascii_lowercase())
+            .strip_prefix("account")
+            .is_some_and(|rest| {
+                (ends_name(rest) || rest.strip_prefix('s').is_some_and(ends_name))
+                    && contains_name(rest, DATA_FORMATS, false)
+            })
     })
 }
 
@@ -498,9 +513,9 @@ fn names_tooling(text: &str) -> bool {
     words(text).next().is_some() && words(text).all(|word| TOOLING_WORDS.contains(&word))
 }
 
-/// Such as `prod-secrets`, but not `secret-scanning`.
+/// Such as `prod-secrets`.
 fn secret_folder(name: &str) -> bool {
-    after_plural(name, "secret", true).any(|rest| !names_tooling(rest))
+    after_plural(name, "secret", true).next().is_some()
 }
 
 fn secret_data_file(name: &str) -> bool {
@@ -509,7 +524,7 @@ fn secret_data_file(name: &str) -> bool {
             DATA_FORMATS.iter().any(|format| {
                 rest.match_indices(format).any(|(index, _)| {
                     !starts_with_letter(&rest[index + format.len()..])
-                        && !names_tooling(&rest[..index])
+                        && !(CONFIG_FORMATS.contains(format) && names_tooling(&rest[..index]))
                 })
             })
         })

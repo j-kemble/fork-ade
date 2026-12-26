@@ -43,7 +43,7 @@ const BACKUP_WORDS =
 const ENVIRONMENT_WORDS =
   "production|prod|development|dev|staging|stage|local";
 // Also attached without a separator, as in `.envbackup` or `id_rsakey`.
-const GLUED_WORDS = `(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS}|keys?|priv|private|pub|public|secrets?|file)?`;
+const GLUED_WORDS = `(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS}|keys?|priv|private|pub|public|secrets?|creds?|tokens?|file|final)*`;
 const DATA_FORMATS =
   "json|ya?ml|toml|env|txt|ini|cfg|conf|csv|xml|properties|bak|backup|bkp|old|orig|sql|dump";
 const BACKUP_SUFFIX = new RegExp(
@@ -65,7 +65,11 @@ const SECRET_NAMES = [
 
 const SECRET_DATA_NAME = /(?:secret|credential)s?(?![a-z])/;
 const SECRET_FOLDER = /(?:^|[^a-z])secrets?(?![a-z])/;
+const CONFIG_EXTENSION = /^\.(?:json|ya?ml|toml)$/;
 const DATA_EXTENSION = new RegExp(String.raw`\.(?:${DATA_FORMATS})${END}`, "g");
+const SERVICE_ACCOUNT = new RegExp(
+  `service[^a-z]*accounts?${GLUED_WORDS}${END}`,
+);
 // What tools that deal with secrets are called, as in `secret-scanning.yml`.
 const TOOLING_WORDS =
   /^(?:scanning|scanner|lint|linter|policy|rules?|patterns?|schema|store)$/;
@@ -81,7 +85,7 @@ const SOURCE_FILE =
   /\.(?:[cm]?[jt]sx?|rs|py|go|java|kt|rb|php|cs|swift|cc?|cpp|hh?|hpp|vue|svelte|css|scss)$/;
 // `credentials.bak.ts` is a copy of a secret, not code.
 const COPY_EXTENSION = new RegExp(
-  String.raw`\.(?:${BACKUP_WORDS}|${DATA_FORMATS})${END}`,
+  String.raw`\.(?:${BACKUP_WORDS}|${DATA_FORMATS})${GLUED_WORDS}${END}`,
 );
 // Files that make a directory called `credentials` a package or its docs.
 const PROJECT_FILE =
@@ -100,20 +104,22 @@ function namesTooling(text: string): boolean {
 
 function isSecretName(name: string): boolean {
   if (SECRET_NAMES.some((pattern) => pattern.test(name))) return true;
-  // GCP service account keys.
-  const account = textAfter(name, /service[^a-z]?account/u);
+  // GCP service account keys, such as `serviceAccountKey.json`.
+  const account = textAfter(name, SERVICE_ACCOUNT);
   if (account !== undefined && account.search(DATA_EXTENSION) >= 0) return true;
   const rest = textAfter(name, SECRET_DATA_NAME) ?? "";
   return Array.from(rest.matchAll(DATA_EXTENSION)).some(
-    ({ index }) => !namesTooling(rest.slice(0, index)),
+    ({ 0: extension, index }) =>
+      !CONFIG_EXTENSION.test(extension) || !namesTooling(rest.slice(0, index)),
   );
 }
 
-/** Also a folder such as `prod-secrets`, but not `secret-scanning`. */
+/** Also a folder such as `prod-secrets`. */
 function isGenericName(name: string, isFolder: boolean): boolean {
-  if (GENERIC_NAMES.some((pattern) => pattern.test(name))) return true;
-  const rest = isFolder ? textAfter(name, SECRET_FOLDER) : undefined;
-  return rest !== undefined && !namesTooling(rest);
+  return (
+    GENERIC_NAMES.some((pattern) => pattern.test(name)) ||
+    (isFolder && SECRET_FOLDER.test(name))
+  );
 }
 
 /** The first segment that names a secret, as in `.env/settings`. */
