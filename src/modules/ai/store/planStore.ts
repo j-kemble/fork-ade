@@ -16,6 +16,7 @@ export type PlanOperation = {
   workspace: WorkspaceEnv;
   baseContent: string;
   baseMtime?: number;
+  baseStamp?: string;
   isNewFile: boolean;
   edits?: EditOperation[];
   content?: string;
@@ -193,6 +194,7 @@ export const usePlanStore = create<PlanState>((set, get) => ({
           } else {
             await native.writeFile(path, last.proposedContent, {
               expectedMtime: first.baseMtime,
+              expectedStamp: first.baseStamp,
               expectedNotExists: first.isNewFile,
               workspace,
             });

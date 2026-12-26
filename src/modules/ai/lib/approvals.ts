@@ -9,6 +9,7 @@ export type PendingApprovalTarget = {
   absPath?: string;
   cwd?: string;
   expectedMtime?: number;
+  expectedStamp?: string;
   isNewFile?: boolean;
   baseContent?: string;
   reviewedContent?: string;

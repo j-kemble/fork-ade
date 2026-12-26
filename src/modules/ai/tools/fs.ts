@@ -152,6 +152,7 @@ export function buildFsTools(ctx: ToolContext) {
               workspace,
               baseContent: snapshot.baseContent,
               baseMtime: snapshot.expectedMtime,
+              baseStamp: snapshot.expectedStamp,
               isNewFile: snapshot.isNewFile,
               content,
               readCache: ctx.readCache,
@@ -162,6 +163,7 @@ export function buildFsTools(ctx: ToolContext) {
           checkPlanSnapshot(pin, false);
           await native.writeFile(abs, content, {
             expectedMtime: pin?.expectedMtime,
+            expectedStamp: pin?.expectedStamp,
             expectedNotExists: pin?.isNewFile,
             workspace,
           });

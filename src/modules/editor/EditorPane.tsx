@@ -232,7 +232,7 @@ export const EditorPane = memo(
           if (readBack !== null && view && view.state.doc === docAtSave) {
             applyFormattedContent(
               view,
-              adoptDiskTextRef.current(readBack.text, readBack.mtime),
+              adoptDiskTextRef.current(readBack.text, readBack.mtime, readBack.stamp),
             );
           }
         }

@@ -6,7 +6,7 @@ import type { ToolContext } from "@/modules/ai/tools/context";
 const nativeMock = vi.hoisted(() => ({
   canonicalize: vi.fn(async (path: string) => path),
   readFile: vi.fn(),
-  writeFile: vi.fn(async () => undefined),
+  writeFile: vi.fn(async () => ({ mtime: 13, stamp: "v1:saved" })),
 }));
 
 vi.mock("@/modules/ai/lib/native", () => ({ native: nativeMock }));
@@ -16,6 +16,7 @@ vi.mock("@/modules/ai/store/planStore", () => ({
   usePlanStore: { getState: () => ({ active: false, enqueue: vi.fn() }) },
 }));
 
+import { checkPlanSnapshot } from "@/modules/ai/lib/approvalFiles";
 import { pinApproval } from "@/modules/ai/lib/approvals";
 import { buildEditTools } from "@/modules/ai/tools/edit";
 
@@ -46,12 +47,13 @@ function readContext() {
   return makeContext(new Map([[FILE, { size: 0, hash: 0 }]]));
 }
 
-function setFile(content: string) {
+function setFile(content: string, stamp?: string) {
   nativeMock.readFile.mockResolvedValue({
     kind: "text",
     content,
     size: content.length,
     mtime: 12,
+    stamp,
   });
 }
 
@@ -78,7 +80,6 @@ async function runMultiEdit(
 beforeEach(() => {
   vi.clearAllMocks();
   nativeMock.canonicalize.mockImplementation(async (p: string) => p);
-  nativeMock.writeFile.mockResolvedValue(undefined);
 });
 
 describe("edit tool guards", () => {
@@ -236,9 +237,37 @@ describe("multi_edit atomicity", () => {
   });
 });
 
+describe("reviewed plan snapshots", () => {
+  it("uses stamps in preference to mtime", () => {
+    const pin = {
+      approvalId: "review",
+      workspace: { kind: "local" } as const,
+      planMode: true,
+      isNewFile: false,
+      reviewedContent: "hello",
+      expectedMtime: 12,
+      expectedStamp: "v1:reviewed",
+    };
+    const snapshot = {
+      content: "hello",
+      isNewFile: false,
+      expectedMtime: 12,
+      expectedStamp: "v1:outside",
+    };
+    expect(() => checkPlanSnapshot(pin, true, snapshot)).toThrow("conflict");
+    expect(() =>
+      checkPlanSnapshot(pin, true, {
+        ...snapshot,
+        expectedMtime: 13,
+        expectedStamp: "v1:reviewed",
+      }),
+    ).not.toThrow();
+  });
+});
+
 describe("reviewed edit targets", () => {
   it("uses the reviewed absolute path after the live cwd changes", async () => {
-    setFile("hello");
+    setFile("hello", "v1:reviewed");
     const ctx = {
       ...readContext(),
       getCwd: () => "/other",
@@ -249,6 +278,7 @@ describe("reviewed edit targets", () => {
       absPath: FILE,
       workspace: { kind: "local" },
       expectedMtime: 12,
+      expectedStamp: "v1:reviewed",
       reviewedContent: "hello",
       planMode: false,
     });
@@ -261,6 +291,7 @@ describe("reviewed edit targets", () => {
     ).toMatchObject({ replacements: 1 });
     expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "bye", {
       expectedMtime: 12,
+      expectedStamp: "v1:reviewed",
       workspace: { kind: "local" },
     });
     expect(
@@ -272,6 +303,31 @@ describe("reviewed edit targets", () => {
         })
       ).error,
     ).toContain("reviewed tool target is unavailable");
+  });
+
+  it.each([
+    ["v1:reviewed", "v1:outside"],
+    [undefined, "v1:outside"],
+    ["v1:reviewed", undefined],
+  ])("refuses different stamps at the same mtime (%s, %s)", async (expectedStamp, stamp) => {
+    setFile("hello", stamp);
+    const ctx = { ...readContext(), requirePinnedApprovals: true };
+    pinApproval("session", toolOptions.toolCallId, {
+      approvalId: "review",
+      absPath: FILE,
+      workspace: { kind: "local" },
+      expectedMtime: 12,
+      expectedStamp,
+      reviewedContent: "hello",
+      planMode: false,
+    });
+    const result = await runEdit(ctx, {
+      path: FILE,
+      old_string: "hello",
+      new_string: "bye",
+    });
+    expect(result.error).toContain("conflict");
+    expect(nativeMock.writeFile).not.toHaveBeenCalled();
   });
 
   it("refuses a target with a version newer than the approval", async () => {

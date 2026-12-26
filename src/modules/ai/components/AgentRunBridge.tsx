@@ -119,6 +119,7 @@ async function preflight(
     target.baseContent = file.baseContent;
     target.reviewedContent = file.content;
     target.expectedMtime = file.expectedMtime;
+    target.expectedStamp = file.expectedStamp;
     target.isNewFile = file.isNewFile;
     let proposed: string;
     if (part.type === "tool-write_file") {

@@ -4,14 +4,17 @@ import { currentWorkspaceEnv } from "@/modules/workspace";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { detectEol, type Eol, normalizeToLf, restoreEol } from "./eol";
+import { detectEol, type Eol, normalizeToLf, restoreEol } from "@/modules/editor/lib/eol";
 
 type ReadResult =
-  | { kind: "text"; content: string; size: number; mtime: number }
+  | { kind: "text"; content: string; size: number; mtime: number; stamp?: string }
   | { kind: "binary"; size: number }
   | { kind: "toolarge"; size: number; limit: number };
 
-type FileStat = { size: number; mtime: number; kind: string };
+type FileStat = { size: number; mtime: number; stamp?: string; kind: string };
+type WriteResult = { mtime: number; stamp?: string };
+type ExpectedVersion = { expectedMtime?: number; expectedStamp?: string };
+type SaveQueue = { path: string; pending: Promise<boolean> };
 
 /// Mirrors FORCE_MAX_READ_BYTES in src-tauri fs/file.rs.
 export const FORCE_READ_LIMIT = 50 * 1024 * 1024;
@@ -56,45 +59,96 @@ export function useDocument({ path, onDirtyChange }: Options) {
     }
   }, []);
 
-  const diskMtimeRef = useRef<number | null>(null);
+  const diskMtimeRef = useRef<number | undefined>(undefined);
+  const diskStampRef = useRef<string | undefined>(undefined);
 
-  const writeToDisk = useCallback(async () => {
-    const content = bufferRef.current;
-    const mtime = await invoke<number>("fs_write_file", {
-      path,
-      content: restoreEol(content, eolRef.current),
-      workspace: currentWorkspaceEnv(),
-      source: "editor",
-    });
-    diskMtimeRef.current = mtime;
-    savedRef.current = content;
-    // Edits typed while the write was in flight must stay dirty.
-    setDirty(bufferRef.current !== content);
-    notifyDocumentSaved(path);
-  }, [path]);
+  const saveQueueRef = useRef<SaveQueue | null>(null);
+  const enqueueSave = useCallback(
+    (save: (queue: SaveQueue) => Promise<boolean>) => {
+      const queue = saveQueueRef.current;
+      if (queue?.path !== path) return Promise.resolve(false);
+      const run = () => queue === saveQueueRef.current && save(queue);
+      const pending = queue.pending.then(run, run);
+      queue.pending = pending;
+      return pending;
+    },
+    [path],
+  );
 
-  // False when the write was withheld because the file changed on disk
-  // since load; overwriting is an explicit user action from the toast.
-  const saveNow = useCallback(async (): Promise<boolean> => {
-    const known = diskMtimeRef.current;
-    if (known !== null) {
-      const stat = await invoke<FileStat>("fs_stat", {
+  const writeToDisk = useCallback(
+    async (queue: SaveQueue, expected?: ExpectedVersion): Promise<boolean> => {
+      if (queue !== saveQueueRef.current) return false;
+      const content = bufferRef.current;
+      const result = await invoke<WriteResult>("fs_write_file", {
         path,
+        content: restoreEol(content, eolRef.current),
         workspace: currentWorkspaceEnv(),
-      }).catch(() => null);
-      if (stat && stat.mtime !== known) {
-        const name = path.split(/[\\/]/).pop() ?? path;
-        toast.warning("File changed on disk", {
-          id: `save-conflict:${path}`,
-          description: `${name} was modified by another program while you had unsaved changes. Overwrite to keep your version.`,
-          action: { label: "Overwrite", onClick: () => void writeToDisk() },
-        });
-        return false;
+        source: "editor",
+        ...expected,
+      });
+      if (queue !== saveQueueRef.current) return false;
+      diskMtimeRef.current = result.mtime;
+      diskStampRef.current = result.stamp;
+      savedRef.current = content;
+      // Edits typed while the write was in flight must stay dirty.
+      setDirty(bufferRef.current !== content);
+      notifyDocumentSaved(path);
+      return true;
+    },
+    [path],
+  );
+
+  const showSaveConflict = useCallback(
+    (queue: SaveQueue) => {
+      if (queue !== saveQueueRef.current) return false;
+      const name = path.split(/[\\/]/).pop() ?? path;
+      toast.warning("File changed on disk", {
+        id: `save-conflict:${path}`,
+        description: `${name} was modified or deleted by another program while you had unsaved changes. Overwrite to keep your version.`,
+        action: {
+          label: "Overwrite",
+          onClick: () => {
+            if (queue === saveQueueRef.current) void enqueueSave(writeToDisk);
+          },
+        },
+      });
+      return false;
+    },
+    [enqueueSave, path, writeToDisk],
+  );
+
+  const saveChecked = useCallback(
+    async (queue: SaveQueue): Promise<boolean> => {
+      if (bufferRef.current === savedRef.current) return true;
+      const knownMtime = diskMtimeRef.current;
+      const knownStamp = diskStampRef.current;
+      if (knownMtime !== undefined) {
+        const stat = await invoke<FileStat>("fs_stat", {
+          path,
+          workspace: currentWorkspaceEnv(),
+        }).catch(() => null);
+        if (
+          stat &&
+          (stat.stamp !== undefined && knownStamp !== undefined
+            ? stat.stamp !== knownStamp
+            : stat.mtime !== knownMtime)
+        ) {
+          return showSaveConflict(queue);
+        }
       }
-    }
-    await writeToDisk();
-    return true;
-  }, [path, writeToDisk]);
+      try {
+        return await writeToDisk(queue, {
+          expectedMtime: knownMtime,
+          expectedStamp: knownStamp,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.startsWith("conflict:")) throw error;
+        return showSaveConflict(queue);
+      }
+    },
+    [path, showSaveConflict, writeToDisk],
+  );
 
   // Notify parent of dirty transitions.
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -114,6 +168,7 @@ export function useDocument({ path, onDirtyChange }: Options) {
     if (res.kind === "text") {
       eolRef.current = detectEol(res.content);
       diskMtimeRef.current = res.mtime;
+      diskStampRef.current = res.stamp;
       const content = normalizeToLf(res.content);
       if (skipIfUnchanged && content === savedRef.current) return;
       savedRef.current = content;
@@ -140,8 +195,11 @@ export function useDocument({ path, onDirtyChange }: Options) {
   // Load on path change.
   useEffect(() => {
     let cancelled = false;
+    saveQueueRef.current = { path, pending: Promise.resolve(true) };
     // "Open anyway" is a per-file decision; a new path starts unforced.
     forceRef.current = false;
+    diskMtimeRef.current = undefined;
+    diskStampRef.current = undefined;
     setDoc({ status: "loading" });
     setDirty(false);
 
@@ -155,8 +213,10 @@ export function useDocument({ path, onDirtyChange }: Options) {
 
     return () => {
       cancelled = true;
+      saveQueueRef.current = null;
+      clearAutoSaveTimer();
     };
-  }, [readFromDisk, adoptRead]);
+  }, [path, readFromDisk, adoptRead, clearAutoSaveTimer]);
 
   const openAnyway = useCallback(() => {
     forceRef.current = true;
@@ -180,21 +240,18 @@ export function useDocument({ path, onDirtyChange }: Options) {
     return true;
   }, [readFromDisk, adoptRead, path]);
 
-  const save = useCallback(async (): Promise<boolean> => {
+  const save = useCallback(() => {
     clearAutoSaveTimer();
-    if (bufferRef.current === savedRef.current) return true;
-    return saveNow();
-  }, [clearAutoSaveTimer, saveNow]);
+    return enqueueSave(saveChecked);
+  }, [clearAutoSaveTimer, enqueueSave, saveChecked]);
 
   // Adopt externally formatted disk content as the saved baseline before the
-  // matching editor dispatch lands, so the buffer never flashes dirty. The
-  // formatter's own write must also become the known mtime, or the next save
-  // would report it as an external conflict.
-  // Returns the LF-normalized text the caller should dispatch.
+  // matching editor dispatch lands, so the buffer never flashes dirty.
   const adoptDiskText = useCallback(
-    (diskText: string, mtime: number): string => {
+    (diskText: string, mtime: number, stamp?: string): string => {
       eolRef.current = detectEol(diskText);
       diskMtimeRef.current = mtime;
+      diskStampRef.current = stamp;
       const content = normalizeToLf(diskText);
       savedRef.current = content;
       setDirty(bufferRef.current !== content);
@@ -214,14 +271,12 @@ export function useDocument({ path, onDirtyChange }: Options) {
       const { autoSave: active, autoSaveDelay: delay } = autoSaveRef.current;
       if (active && isDirty) {
         timeoutRef.current = setTimeout(() => {
-          saveNow().catch((e) => console.error("[autosave]", e));
+          save().catch((e) => console.error("[autosave]", e));
         }, delay);
       }
     },
-    [clearAutoSaveTimer, saveNow],
+    [clearAutoSaveTimer, save],
   );
-
-  useEffect(() => clearAutoSaveTimer, [path, clearAutoSaveTimer]);
 
   return { doc, dirty, onChange, save, reload, adoptDiskText, openAnyway };
 }

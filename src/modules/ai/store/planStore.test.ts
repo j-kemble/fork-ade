@@ -24,6 +24,7 @@ function operation(
     workspace: { kind: "local" },
     baseContent: "first",
     baseMtime: 123,
+    baseStamp: `v1:${path}`,
     isNewFile: false,
     edits: [{ old_string: from, new_string: to }],
   };
@@ -54,7 +55,7 @@ describe("plan review", () => {
 
   it("applies a composed file once and retains a conflicting file in review", async () => {
     mock.writeFile
-      .mockResolvedValueOnce(234)
+      .mockResolvedValueOnce({ mtime: 234, stamp: "v1:saved" })
       .mockRejectedValueOnce(new Error("conflict: changed on disk"));
     const store = usePlanStore.getState();
     const readCache = new Map([
@@ -68,6 +69,7 @@ describe("plan review", () => {
     expect(mock.writeFile).toHaveBeenCalledWith("/repo/notes.txt", "third", {
       workspace: { kind: "local" },
       expectedMtime: 123,
+      expectedStamp: "v1:/repo/notes.txt",
       expectedNotExists: false,
     });
     expect(readCache.size).toBe(0);

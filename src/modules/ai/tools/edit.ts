@@ -5,6 +5,7 @@ import { approvalPayload } from "@/modules/ai/lib/approvals";
 import { native } from "@/modules/ai/lib/native";
 import {
   checkPlanSnapshot,
+  matchesFileVersion,
   mutationTarget,
   readFileSnapshot,
 } from "@/modules/ai/lib/approvalFiles";
@@ -57,6 +58,7 @@ async function applyEdits(
         edits,
         baseContent: snapshot.baseContent,
         baseMtime: snapshot.expectedMtime,
+        baseStamp: snapshot.expectedStamp,
         isNewFile: snapshot.isNewFile,
         readCache: ctx.readCache,
       });
@@ -69,7 +71,7 @@ async function applyEdits(
     }
     if (
       pin &&
-      (pin.expectedMtime !== snapshot.expectedMtime ||
+      (!matchesFileVersion(pin, snapshot) ||
         pin.reviewedContent !== snapshot.content)
     ) {
       return {
@@ -79,6 +81,7 @@ async function applyEdits(
     }
     await native.writeFile(abs, content, {
       expectedMtime: pin?.expectedMtime ?? snapshot.expectedMtime,
+      expectedStamp: snapshot.expectedStamp,
       workspace,
     });
     const entry = describeRead(content, false);

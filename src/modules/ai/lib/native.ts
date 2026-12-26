@@ -4,7 +4,7 @@ import { raceAbort } from "@/modules/ai/lib/raceAbort";
 import { currentWorkspaceEnv, type WorkspaceEnv } from "@/modules/workspace";
 
 export type ReadResult =
-  | { kind: "text"; content: string; size: number; mtime: number }
+  | { kind: "text"; content: string; size: number; mtime: number; stamp?: string }
   | { kind: "binary"; size: number }
   | { kind: "toolarge"; size: number; limit: number };
 
@@ -173,10 +173,11 @@ export const native = {
   // itself, so users can still save their own secret files.
   writeFile: (path: string, content: string, options?: {
     expectedMtime?: number;
+    expectedStamp?: string;
     expectedNotExists?: boolean;
     workspace?: WorkspaceEnv;
   }) =>
-    invoke<number>("fs_write_file", {
+    invoke<{ mtime: number; stamp: string }>("fs_write_file", {
       path,
       content,
       ...options,

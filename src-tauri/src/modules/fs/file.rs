@@ -26,6 +26,7 @@ pub enum ReadResult {
         content: String,
         size: u64,
         mtime: u64,
+        stamp: String,
     },
     Binary {
         size: u64,
@@ -49,7 +50,60 @@ pub enum StatKind {
 pub struct FileStat {
     pub size: u64,
     pub mtime: u64,
+    pub stamp: String,
     pub kind: StatKind,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WriteResult {
+    pub mtime: u64,
+    pub stamp: String,
+}
+
+#[cfg(not(windows))]
+fn stamp_mtime(meta: &fs::Metadata) -> String {
+    let Ok(modified) = meta.modified() else {
+        return "unknown".into();
+    };
+    let (sign, duration) = match modified.duration_since(UNIX_EPOCH) {
+        Ok(duration) => ("", duration),
+        Err(error) => ("-", error.duration()),
+    };
+    format!(
+        "{sign}{}:{:09}",
+        duration.as_secs(),
+        duration.subsec_nanos()
+    )
+}
+
+#[cfg(unix)]
+fn file_stamp(meta: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!(
+        "v1:{}:{}:{}:{}:{}:{}",
+        stamp_mtime(meta),
+        meta.len(),
+        meta.dev(),
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec()
+    )
+}
+
+#[cfg(windows)]
+fn file_stamp(meta: &fs::Metadata) -> String {
+    use std::os::windows::fs::MetadataExt;
+    format!(
+        "v1:{}:{}:{}",
+        meta.file_size(),
+        meta.last_write_time(),
+        meta.creation_time()
+    )
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_stamp(meta: &fs::Metadata) -> String {
+    format!("v1:{}:{}", stamp_mtime(meta), meta.len())
 }
 
 fn mtime_millis(meta: &fs::Metadata) -> u64 {
@@ -217,6 +271,7 @@ fn read_file_sync(
             content,
             size,
             mtime: mtime_millis(&meta),
+            stamp: file_stamp(&meta),
         }),
         Err(_) => Ok(ReadResult::Binary { size }),
     }
@@ -353,28 +408,53 @@ fn write_atomic(
     target: &Path,
     content: &[u8],
     expected_mtime: Option<u64>,
+    expected_stamp: Option<String>,
     expected_not_exists: bool,
     exclude_secrets: bool,
-) -> std::io::Result<u64> {
+) -> std::io::Result<WriteResult> {
     write_atomic_with(
         target,
         content,
         expected_mtime,
+        expected_stamp,
         expected_not_exists,
         exclude_secrets,
         || {},
     )
 }
 
-/// Runs `on_staged` between writing the content and putting it in place.
 fn write_atomic_with(
     target: &Path,
     content: &[u8],
     expected_mtime: Option<u64>,
+    expected_stamp: Option<String>,
     expected_not_exists: bool,
     exclude_secrets: bool,
     on_staged: impl FnOnce(),
-) -> std::io::Result<u64> {
+) -> std::io::Result<WriteResult> {
+    write_atomic_hooks(
+        target,
+        content,
+        expected_mtime,
+        expected_stamp,
+        expected_not_exists,
+        exclude_secrets,
+        on_staged,
+        || {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_atomic_hooks(
+    target: &Path,
+    content: &[u8],
+    expected_mtime: Option<u64>,
+    expected_stamp: Option<String>,
+    expected_not_exists: bool,
+    exclude_secrets: bool,
+    on_staged: impl FnOnce(),
+    before_persist: impl FnOnce(),
+) -> std::io::Result<WriteResult> {
     use std::io::{Error, ErrorKind};
 
     let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
@@ -396,42 +476,74 @@ fn write_atomic_with(
     let _guard = WRITES
         .lock()
         .map_err(|_| Error::other("file write lock poisoned"))?;
-    if exclude_secrets {
-        ensure_writable_non_secret(target)?;
-    }
-    if canonical_base(parent)? != directory {
-        return Err(Error::other(
-            "conflict: directory changed while the file was written",
-        ));
-    }
-    let target = directory.join(name);
+    let check_path = || {
+        if exclude_secrets {
+            ensure_writable_non_secret(target)?;
+        }
+        if canonical_base(parent)? != directory {
+            return Err(Error::other(
+                "conflict: directory changed while the file was written",
+            ));
+        }
+        Ok(())
+    };
+    check_path()?;
+    let destination = directory.join(name);
     let existing = |result: std::io::Result<fs::Metadata>| match result {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     };
-    // A dangling link is an entry without a file behind it.
-    let has_entry = existing(fs::symlink_metadata(&target))?.is_some();
-    let current = existing(fs::metadata(&target))?.filter(fs::Metadata::is_file);
-    if expected_not_exists && has_entry {
-        return Err(Error::new(
-            ErrorKind::AlreadyExists,
-            "conflict: file already exists",
-        ));
-    }
-    // Reads report the mtime behind a symlink, so compare the same one.
-    if expected_mtime.is_some() && expected_mtime != current.as_ref().map(mtime_millis) {
-        return Err(Error::other("conflict: file changed since it was reviewed"));
-    }
-    if let Some(metadata) = current {
-        tmp.as_file().set_permissions(metadata.permissions())?;
+    let current_file =
+        || Ok::<_, Error>(existing(fs::metadata(&destination))?.filter(fs::Metadata::is_file));
+    let permissions = if expected_not_exists {
+        None
+    } else {
+        current_file()?.map(|metadata| metadata.permissions())
+    };
+    if let Some(permissions) = &permissions {
+        tmp.as_file().set_permissions(permissions.clone())?;
     } else {
         #[cfg(unix)]
         tmp.as_file()
             .set_permissions(new_file_permissions(&directory)?)?;
     }
+
+    before_persist();
+    let check_version = || {
+        check_path()?;
+        let has_entry = existing(fs::symlink_metadata(&destination))?.is_some();
+        if expected_not_exists && has_entry {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                "conflict: file already exists",
+            ));
+        }
+        let current = current_file()?;
+        let changed = if expected_stamp.is_some() {
+            expected_stamp != current.as_ref().map(file_stamp)
+        } else {
+            expected_mtime.is_some() && expected_mtime != current.as_ref().map(mtime_millis)
+        };
+        if changed {
+            return Err(Error::other("conflict: file changed since it was reviewed"));
+        }
+        Ok(())
+    };
+    let checked = check_version();
+    #[cfg(windows)]
+    #[allow(clippy::permissions_set_readonly_false)]
+    if let Some(mut permissions) =
+        permissions.filter(|permissions| checked.is_err() && permissions.readonly())
+    {
+        permissions.set_readonly(false);
+        let _ = tmp.as_file().set_permissions(permissions);
+    }
+    checked?;
+
+    // A small race remains because POSIX and Windows rename cannot check the version atomically.
     let file = if expected_not_exists {
-        tmp.persist_noclobber(&target).map_err(|error| {
+        tmp.persist_noclobber(&destination).map_err(|error| {
             if error.error.kind() == ErrorKind::AlreadyExists {
                 Error::new(ErrorKind::AlreadyExists, "conflict: file already exists")
             } else {
@@ -439,13 +551,22 @@ fn write_atomic_with(
             }
         })?
     } else {
-        tmp.persist(&target).map_err(|e| e.error)?
+        tmp.persist(&destination).map_err(|e| e.error)?
     };
-    Ok(mtime_millis(&file.metadata()?))
+    #[cfg(windows)]
+    let meta = {
+        // NTFS may finalize the last-write time only after the handle closes.
+        drop(file);
+        fs::metadata(&destination)?
+    };
+    #[cfg(not(windows))]
+    let meta = file.metadata()?;
+    Ok(WriteResult {
+        mtime: mtime_millis(&meta),
+        stamp: file_stamp(&meta),
+    })
 }
 
-/// Returns the new mtime so the editor can track disk state for conflict
-/// detection without a follow-up stat.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn fs_write_file(
@@ -454,17 +575,19 @@ pub async fn fs_write_file(
     workspace: Option<WorkspaceEnv>,
     source: Option<String>,
     expected_mtime: Option<u64>,
+    expected_stamp: Option<String>,
     expected_not_exists: Option<bool>,
     exclude_secrets: Option<bool>,
     app: tauri::AppHandle,
-) -> Result<u64, String> {
+) -> Result<WriteResult, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
     let write_path = path.clone();
-    let mtime = super::blocking(move || {
+    let result = super::blocking(move || {
         write_atomic(
             &resolve_path(&write_path, &workspace),
             content.as_bytes(),
             expected_mtime,
+            expected_stamp,
             expected_not_exists.unwrap_or(false),
             exclude_secrets.unwrap_or(false),
         )
@@ -479,7 +602,7 @@ pub async fn fs_write_file(
         },
     );
 
-    Ok(mtime)
+    Ok(result)
 }
 
 #[tauri::command]
@@ -548,6 +671,7 @@ pub async fn fs_stat(path: String, workspace: Option<WorkspaceEnv>) -> Result<Fi
         Ok(FileStat {
             size: meta.len(),
             mtime: mtime_millis(&meta),
+            stamp: file_stamp(&meta),
             kind,
         })
     })
@@ -599,7 +723,7 @@ mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
         symlink(&target, &link).unwrap();
 
-        write_atomic(&link, b"updated", None, false, false).unwrap();
+        write_atomic(&link, b"updated", None, None, false, false).unwrap();
         assert_eq!(fs::read(&link).unwrap(), b"updated");
         assert_eq!(
             fs::metadata(&link).unwrap().permissions().mode() & 0o777,
@@ -623,39 +747,143 @@ mod tests {
         };
         set_modified(1_000);
         symlink(&target, &link).unwrap();
-        let ReadResult::Text { mtime, .. } = read_guarded_file(&link, false, false).unwrap() else {
-            panic!("expected text");
+        let read_version = || {
+            let ReadResult::Text { mtime, stamp, .. } =
+                read_guarded_file(&link, false, false).unwrap()
+            else {
+                panic!("expected text");
+            };
+            (mtime, stamp)
         };
+        let (mtime, stamp) = read_version();
+        std::thread::sleep(std::time::Duration::from_millis(20));
 
-        set_modified(2_000);
-        assert!(write_atomic(&link, b"updated", Some(mtime), false, false)
-            .unwrap_err()
-            .to_string()
-            .contains("conflict"));
-        assert_eq!(fs::read(&link).unwrap(), b"original");
+        for seconds in [2_000, 1_000] {
+            set_modified(seconds);
+            let error = write_atomic(
+                &link,
+                b"updated",
+                Some(mtime),
+                Some(stamp.clone()),
+                false,
+                false,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("conflict"), "{error}");
+            assert_eq!(fs::read(&link).unwrap(), b"original");
+        }
 
-        set_modified(1_000);
-        write_atomic(&link, b"updated", Some(mtime), false, false).unwrap();
+        let (restored_mtime, fresh_stamp) = read_version();
+        assert_eq!(restored_mtime, mtime);
+        write_atomic(
+            &link,
+            b"updated",
+            Some(mtime),
+            Some(fresh_stamp),
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(fs::read(&link).unwrap(), b"updated");
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+    }
+
+    #[test]
+    fn a_different_size_conflicts_with_an_identical_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.txt");
+        let version = write_atomic(&target, b"old", None, None, true, false).unwrap();
+        let modified = fs::metadata(&target).unwrap().modified().unwrap();
+
+        fs::write(&target, "outside edit").unwrap();
+        set_test_mtime(&target, modified);
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+
+        let error = write_atomic(
+            &target,
+            b"new",
+            Some(version.mtime),
+            Some(version.stamp),
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"outside edit");
+    }
+
+    #[test]
+    fn a_submillisecond_mtime_change_conflicts() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.txt");
+        fs::write(&target, "old").unwrap();
+        let before = UNIX_EPOCH + Duration::new(1_000, 100_000);
+        let after = UNIX_EPOCH + Duration::new(1_000, 200_000);
+        set_test_mtime(&target, before);
+        let version = fs::metadata(&target).unwrap();
+        let stamp = file_stamp(&version);
+
+        fs::write(&target, "out").unwrap();
+        set_test_mtime(&target, after);
+        let current = fs::metadata(&target).unwrap();
+        assert_eq!(version.modified().unwrap(), before);
+        assert_eq!(current.modified().unwrap(), after);
+        assert_eq!(mtime_millis(&version), mtime_millis(&current));
+        assert_eq!(version.len(), current.len());
+
+        let error = write_atomic(&target, b"new", None, Some(stamp), false, false).unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"out");
+    }
+
+    #[test]
+    fn a_change_after_permission_setup_conflicts_without_leaving_a_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("note.txt");
+        let version = write_atomic(&target, b"old", None, None, true, false).unwrap();
+        let error = write_atomic_hooks(
+            &target,
+            b"new",
+            None,
+            Some(version.stamp),
+            false,
+            false,
+            || {},
+            || fs::write(&target, "outside edit").unwrap(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"outside edit");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    fn set_test_mtime(path: &Path, time: std::time::SystemTime) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
     }
 
     #[test]
     fn detects_version_and_create_conflicts_without_replacing_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("reviewed.txt");
-        let version = write_atomic(&path, b"first", None, true, false).unwrap();
-        assert!(write_atomic(&path, b"later", None, true, false)
+        let version = write_atomic(&path, b"first", None, None, true, false).unwrap();
+        assert!(write_atomic(&path, b"later", None, None, true, false)
             .unwrap_err()
             .to_string()
             .contains("conflict"));
         assert!(
-            write_atomic(&path, b"later", Some(version + 1), false, false)
+            write_atomic(&path, b"later", Some(version.mtime + 1), None, false, false)
                 .unwrap_err()
                 .to_string()
                 .contains("conflict")
         );
         assert_eq!(fs::read(&path).unwrap(), b"first");
-        write_atomic(&path, b"later", Some(version), false, false).unwrap();
+        write_atomic(&path, b"later", Some(version.mtime), None, false, false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"later");
         #[cfg(unix)]
         {
@@ -675,7 +903,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let target = dir.path().join("new.txt");
-        write_atomic_with(&target, b"text", None, true, false, || {
+        write_atomic_with(&target, b"text", None, None, true, false, || {
             let staged = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
             assert_eq!(fs::read(staged.path()).unwrap(), b"text");
             assert_eq!(mode(&staged.path()), 0o600);
@@ -695,7 +923,7 @@ mod tests {
         let target = dir.path().join("note.txt");
         fs::write(&target, "old").unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-        write_atomic_with(&target, b"new", None, false, false, || {
+        write_atomic_with(&target, b"new", None, None, false, false, || {
             fs::set_permissions(&target, fs::Permissions::from_mode(0o751)).unwrap();
         })
         .unwrap();
@@ -708,18 +936,26 @@ mod tests {
     fn changes_made_while_staging_are_conflicts() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.txt");
-        let version = write_atomic(&target, b"old", None, true, false).unwrap();
-        let error = write_atomic_with(&target, b"new", Some(version), false, false, || {
-            let file = fs::File::options().write(true).open(&target).unwrap();
-            file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000))
-                .unwrap();
-        })
+        let version = write_atomic(&target, b"old", None, None, true, false).unwrap();
+        let error = write_atomic_with(
+            &target,
+            b"new",
+            Some(version.mtime),
+            None,
+            false,
+            false,
+            || {
+                let file = fs::File::options().write(true).open(&target).unwrap();
+                file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+                    .unwrap();
+            },
+        )
         .unwrap_err();
         assert!(error.to_string().contains("conflict"), "{error}");
         assert_eq!(fs::read(&target).unwrap(), b"old");
 
         fs::remove_file(&target).unwrap();
-        let error = write_atomic_with(&target, b"new", None, true, false, || {
+        let error = write_atomic_with(&target, b"new", None, None, true, false, || {
             fs::write(&target, "other").unwrap();
         })
         .unwrap_err();
@@ -740,7 +976,7 @@ mod tests {
                 .map(|writer| {
                     let (target, barrier) = (&target, &barrier);
                     scope.spawn(move || {
-                        write_atomic_with(target, &content(writer), None, true, false, || {
+                        write_atomic_with(target, &content(writer), None, None, true, false, || {
                             barrier.wait();
                         })
                     })
@@ -764,9 +1000,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let link = dir.path().join("link");
         symlink(dir.path().join("gone"), &link).unwrap();
-        let error = write_atomic(&link, b"text", None, true, false).unwrap_err();
+        let error = write_atomic(&link, b"text", None, None, true, false).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-        write_atomic(&link, b"text", None, false, false).unwrap();
+        write_atomic(&link, b"text", None, None, false, false).unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().is_file());
         assert!(!dir.path().join("gone").exists());
     }
@@ -788,7 +1024,7 @@ mod tests {
             let _ = fs::remove_file(&link);
             symlink(dir.path().join("first"), &link).unwrap();
             let target = link.join("note.txt");
-            let error = write_atomic_with(&target, b"text", None, false, guarded, || {
+            let error = write_atomic_with(&target, b"text", None, None, false, guarded, || {
                 fs::remove_file(&link).unwrap();
                 symlink(dir.path().join(destination), &link).unwrap();
             })
@@ -807,7 +1043,7 @@ mod tests {
     fn bare_names_are_written_to_the_current_directory() {
         const CHILD: &str = "FORK_ADE_TEST_BARE_WRITE";
         if let Ok(expected) = std::env::var(CHILD) {
-            let result = write_atomic(Path::new("notes.txt"), b"text", None, true, true);
+            let result = write_atomic(Path::new("notes.txt"), b"text", None, None, true, true);
             match expected.as_str() {
                 "written" => assert!(result.is_ok(), "{result:?}"),
                 _ => assert_eq!(result.unwrap_err().to_string(), SECRET_REFUSED),
@@ -967,10 +1203,12 @@ mod tests {
                 content,
                 size,
                 mtime,
+                stamp,
             } => {
                 assert_eq!(content, "hello world");
                 assert_eq!(size, 11);
                 assert!(mtime > 0);
+                assert_eq!(stamp, file_stamp(&fs::metadata(&f).unwrap()));
             }
             _ => panic!("expected text"),
         }
@@ -1019,7 +1257,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.txt");
         std::fs::write(&target, b"old").unwrap();
-        write_atomic(&target, b"new", None, false, false).unwrap();
+        write_atomic(&target, b"new", None, None, false, false).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
@@ -1036,7 +1274,7 @@ mod tests {
         let legacy = dir.path().join(".note.txt.fork-ade.tmp");
         symlink(&outside, &legacy).unwrap();
 
-        write_atomic(&target, b"payload", None, false, false).unwrap();
+        write_atomic(&target, b"payload", None, None, false, false).unwrap();
 
         assert_eq!(std::fs::read(&target).unwrap(), b"payload");
         // The pre-staged symlink target must not have been written through.
@@ -1051,14 +1289,14 @@ mod tests {
         let link = dir.path().join("dangling.txt");
         symlink(dir.path().join("missing-target"), &link).unwrap();
 
-        let err = write_atomic(&link, b"nope", None, true, false).unwrap_err();
+        let err = write_atomic(&link, b"nope", None, None, true, false).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
 
         let sibling = dir.path().join("sibling.txt");
         std::fs::write(&sibling, b"ok").unwrap();
         let expected_mode = std::fs::metadata(&sibling).unwrap().permissions().mode() & 0o777;
 
-        write_atomic(&link, b"replaced", None, false, false).unwrap();
+        write_atomic(&link, b"replaced", None, None, false, false).unwrap();
         let meta = std::fs::symlink_metadata(&link).unwrap();
         assert!(meta.file_type().is_file());
         assert_eq!(meta.permissions().mode() & 0o777, expected_mode);

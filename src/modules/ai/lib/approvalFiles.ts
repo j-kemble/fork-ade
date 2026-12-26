@@ -98,6 +98,7 @@ export async function readFileSnapshot(
       content: queued.proposedContent,
       baseContent: queued.baseContent,
       expectedMtime: queued.baseMtime,
+      expectedStamp: queued.baseStamp,
       isNewFile: queued.isNewFile,
     };
   }
@@ -116,6 +117,7 @@ export async function readFileSnapshot(
       content: file.content,
       baseContent: file.content,
       expectedMtime: file.mtime,
+      expectedStamp: file.stamp,
       isNewFile: false,
     };
   } catch (error) {
@@ -124,6 +126,7 @@ export async function readFileSnapshot(
       content: "",
       baseContent: "",
       expectedMtime: undefined,
+      expectedStamp: undefined,
       isNewFile: true,
     };
   }
@@ -144,17 +147,28 @@ export async function mutationTarget(
   return { abs, workspace, pin };
 }
 
+type FileVersion = Pick<PendingApprovalTarget, "expectedMtime" | "expectedStamp">;
+
+export function matchesFileVersion(
+  reviewed: FileVersion,
+  snapshot: FileVersion | undefined,
+): boolean {
+  if (reviewed.expectedStamp !== undefined || snapshot?.expectedStamp !== undefined)
+    return reviewed.expectedStamp === snapshot?.expectedStamp;
+  return reviewed.expectedMtime === snapshot?.expectedMtime;
+}
+
 export function checkPlanSnapshot(
   pin: PendingApprovalTarget | undefined,
   planMode: boolean,
-  snapshot?: { content: string; expectedMtime?: number; isNewFile: boolean },
+  snapshot?: FileVersion & { content: string; isNewFile: boolean },
 ): void {
   if (
     pin &&
     (pin.planMode !== planMode ||
       (planMode &&
         (pin.reviewedContent !== snapshot?.content ||
-          pin.expectedMtime !== snapshot?.expectedMtime ||
+          !matchesFileVersion(pin, snapshot) ||
           pin.isNewFile !== snapshot?.isNewFile)))
   ) {
     throw new Error(
