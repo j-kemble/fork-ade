@@ -16,12 +16,13 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
   release workflows and the auto-updater, all of which pointed at the upstream project.
 - Adapted the CodeRabbit review config for Fork ADE: manual reviews only, with a check against targeting upstream.
 - Added third-party license notices that ship with the app.
+- Replaced the agent notification sound.
 - Added an Omarchy-only live-aware default theme (colors, light/dark mode, Hyprland corner rounding and borders, terminal palette, and Auto editor syntax) and optimized Settings startup and theme-switching responsiveness.
 - Consolidated dependency updates, removed `react-scan` and unused `tauri-plugin-process`, upgraded pnpm to 11.29.1, pinned the Rust toolchain to 1.99.0, fixed macOS clippy errors, pinned GitHub Actions to commit SHAs, and hardened CI security checks and Dependabot grouping.
 
 Every file listed below as modified was changed by j-kemble. Files that support comments also
 carry a notice at the top. These modified files cannot carry one (JSON, lockfiles, images,
-symlinks), so this list is their notice:
+audio, symlinks), so this list is their notice:
 
 - `.size-limit.json`
 - `biome.json`
@@ -29,6 +30,7 @@ symlinks), so this list is their notice:
 - `package.json`
 - `pnpm-lock.yaml`
 - `public/logo.png`
+- `public/notification.mp3`
 - `src-tauri/Cargo.lock`
 - `src-tauri/capabilities/desktop.json`
 - `src-tauri/icons/128x128.png`
@@ -161,6 +163,7 @@ symlinks), so this list is their notice:
 - `package.json`
 - `pnpm-lock.yaml`
 - `public/logo.png`
+- `public/notification.mp3`
 - `scripts/build-cli.mjs`
 - `settings.html`
 - `src-tauri/Cargo.lock`
