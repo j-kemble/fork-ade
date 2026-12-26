@@ -20,7 +20,7 @@
  *    Unix-style root prefix checks behave consistently on both platforms.
  *  - Every segment is checked, not just the last one, so `.env/settings` is
  *    refused like `.env`. Protected directories match whole segments, their
- *    backup copies (`.ssh-backup`) and case-variants (`.SSH`).
+ *    copies and variants (`.ssh-backup`, `.aws-work`) and other cases (`.SSH`).
  *  - The caller is expected to additionally validate the *canonical* path
  *    (post symlink resolution) via `native.canonicalize` + a second
  *    `checkReadable` pass, since a symlink at an "innocent" path can point
@@ -42,26 +42,38 @@ const BACKUP_WORDS =
   "backups?|bak|bkp|old|orig|original|copy|saved?|prev|previous|te?mp|archive|swp|tar|t?gz|zip";
 const ENVIRONMENT_WORDS =
   "production|prod|development|dev|staging|stage|local";
+// Also attached without a separator, as in `.envbackup` or `id_rsakey`.
+const GLUED_WORDS = `(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS}|keys?|priv|private|pub|public|secrets?|file)?`;
 const DATA_FORMATS =
-  "json|ya?ml|toml|env|txt|ini|cfg|conf|csv|xml|properties";
+  "json|ya?ml|toml|env|txt|ini|cfg|conf|csv|xml|properties|bak|backup|bkp|old|orig|sql|dump";
 const BACKUP_SUFFIX = new RegExp(
   `^(?:[^a-z]+(?:${BACKUP_WORDS})(?![a-z]))*[^a-z]*$`,
 );
 
 // Secret under any name around them, even with a source file extension.
 const SECRET_NAMES = [
-  String.raw`\.(?:env|envrc|git-credentials|vault-token|npmrc|netrc|pgpass|pypirc)${END}`,
+  String.raw`\.(?:env|envrc|git-credentials|vault-token|npmrc|netrc|pgpass|pypirc)${GLUED_WORDS}${END}`,
   // Private keys, keystores, password databases and Terraform state.
-  String.raw`\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|ppk|kdbx|tfvars|tfstate)${END}`,
+  String.raw`\.(?:pem|key|p12|pfx|asc|gpg|keystore|jks|ppk|kdbx|tfvars|tfstate)${GLUED_WORDS}${END}`,
   // key4.db and logins.json hold Firefox passwords.
-  String.raw`${START}(?:_netrc|key4\.db|logins\.json|id_(?:rsa|dsa|ecdsa|ed25519))${END}`,
+  String.raw`(?:key4\.db|logins\.json)${END}`,
+  `${START}_netrc${END}`,
+  // Also `myid_rsa`, but not words that end in "id", as in `valid_rsa`.
+  `${START}(?!(?:valid|invalid|solid|hybrid|rapid|android|uuid|guid|grid|openid|fluid|rigid|liquid|void|paid|said|avoid|mid|kid|bid|did|lid|rid|aid)_)[a-z]*id_(?:rsa|dsa|ecdsa|ed25519)${GLUED_WORDS}${END}`,
   String.raw`^\.secrets?${END}`,
-  String.raw`(?:secret|credential)s?(?:[^a-z]+(?:${BACKUP_WORDS}|${ENVIRONMENT_WORDS})(?![a-z]))*[^a-z]*\.(?:${DATA_FORMATS})${END}`,
 ].map((pattern) => new RegExp(pattern));
+
+const SECRET_DATA_NAME = /(?:secret|credential)s?(?![a-z])/;
+const SECRET_FOLDER = /(?:^|[^a-z])secrets?(?![a-z])/;
+const DATA_EXTENSION = new RegExp(String.raw`\.(?:${DATA_FORMATS})${END}`, "g");
+// What tools that deal with secrets are called, as in `secret-scanning.yml`.
+const TOOLING_WORDS =
+  /^(?:scanning|scanner|lint|linter|policy|rules?|patterns?|schema|store)$/;
 
 // Ordinary words, which also name source files such as `credentials.ts`.
 const GENERIC_NAMES = [
   `${START}(?:known_hosts|authorized_keys|htpasswd)${END}`,
+  `_netrc${END}`,
   String.raw`(?:credentials|\.secrets?)${END}`,
 ].map((pattern) => new RegExp(pattern));
 
@@ -75,13 +87,33 @@ const COPY_EXTENSION = new RegExp(
 const PROJECT_FILE =
   /\.(?:mdx?|rst)$|^(?:package|tsconfig)\.json$|^cargo\.toml$|^go\.mod$/;
 
+/** What follows the first match, or nothing if there is none. */
+function textAfter(name: string, pattern: RegExp): string | undefined {
+  const match = pattern.exec(name);
+  return match ? name.slice(match.index + match[0].length) : undefined;
+}
+
+function namesTooling(text: string): boolean {
+  const words = text.split(/[^a-z]+/).filter(Boolean);
+  return words.length > 0 && words.every((word) => TOOLING_WORDS.test(word));
+}
+
 function isSecretName(name: string): boolean {
   if (SECRET_NAMES.some((pattern) => pattern.test(name))) return true;
   // GCP service account keys.
-  const account = /service[-_]?account/.exec(name);
-  return (
-    account !== null && /\.json(?![a-z])/.test(name.slice(account.index))
+  const account = textAfter(name, /service[^a-z]?account/u);
+  if (account !== undefined && account.search(DATA_EXTENSION) >= 0) return true;
+  const rest = textAfter(name, SECRET_DATA_NAME) ?? "";
+  return Array.from(rest.matchAll(DATA_EXTENSION)).some(
+    ({ index }) => !namesTooling(rest.slice(0, index)),
   );
+}
+
+/** Also a folder such as `prod-secrets`, but not `secret-scanning`. */
+function isGenericName(name: string, isFolder: boolean): boolean {
+  if (GENERIC_NAMES.some((pattern) => pattern.test(name))) return true;
+  const rest = isFolder ? textAfter(name, SECRET_FOLDER) : undefined;
+  return rest !== undefined && !namesTooling(rest);
 }
 
 /** The first segment that names a secret, as in `.env/settings`. */
@@ -89,15 +121,16 @@ function findSecretSegment(segments: string[]): string | undefined {
   const leaf = segments[segments.length - 1] ?? "";
   const isCode = SOURCE_FILE.test(leaf) && !COPY_EXTENSION.test(leaf);
   const inProject = isCode || PROJECT_FILE.test(leaf);
-  return segments.find(
-    (name, index) =>
+  return segments.find((name, index) => {
+    const isFolder = index < segments.length - 1;
+    return (
       isSecretName(name) ||
-      (!(index === segments.length - 1 ? isCode : inProject) &&
-        GENERIC_NAMES.some((pattern) => pattern.test(name))),
-  );
+      (!(isFolder ? inProject : isCode) && isGenericName(name, isFolder))
+    );
+  });
 }
 
-// Protected wherever they appear, together with copies such as `.ssh-backup`.
+// Protected wherever they appear, together with variants such as `.ssh-work`.
 const PROTECTED_DIRS = [
   ".ssh",
   ".gnupg",
@@ -144,25 +177,42 @@ PROFILE_ROOTS.push("home$");
 const MACHINE_ROOTS = ["windows", "programdata"];
 const APP_DATA = ["appdata", "application data"];
 
+type IsCopy = (suffix: string, segment: string, isParent: boolean) => boolean;
+
+const isBackup: IsCopy = (suffix) =>
+  !/^[a-z]/.test(suffix) && BACKUP_SUFFIX.test(suffix);
+
+// Folders of other tools, whose names start like a protected directory.
+const OTHER_TOOLS =
+  /^(?:\.git-blame-ignore-revs|\.git-hooks|\.azure-pipelines|\.aws-sam|\.docker-compose(?![a-z])[\s\S]*|gh-dash|git-cola)$/;
+
+// Parents such as `library` are ordinary words, unlike `.ssh`.
+const isVariant: IsCopy = (suffix, segment, isParent) =>
+  isParent && !segment.startsWith(".")
+    ? isBackup(suffix, segment, isParent)
+    : !/^[a-z]/.test(suffix) && !OTHER_TOOLS.test(segment);
+
 function matchesAt(
   segments: string[],
   start: number,
   dir: string,
-  copies = false,
+  isCopy?: IsCopy,
 ): boolean {
-  return dir.split("/").every((name, offset) => {
+  return dir.split("/").every((name, offset, names) => {
     const segment = segments[start + offset];
     if (!segment?.startsWith(name)) return false;
     const suffix = segment.slice(name.length);
-    return (
-      !suffix ||
-      (copies && !/^[a-z]/.test(suffix) && BACKUP_SUFFIX.test(suffix))
-    );
+    const isParent = offset < names.length - 1;
+    return !suffix || isCopy?.(suffix, segment, isParent) === true;
   });
 }
 
-function containsDir(segments: string[], dir: string, copies = false): boolean {
-  return segments.some((_, index) => matchesAt(segments, index, dir, copies));
+function containsDir(
+  segments: string[],
+  dir: string,
+  isCopy?: IsCopy,
+): boolean {
+  return segments.some((_, index) => matchesAt(segments, index, dir, isCopy));
 }
 
 /**
@@ -200,7 +250,7 @@ function profileDataStarts(path: string[], copies: boolean): number[] {
 function isProfileDir(paths: string[][], dir: string, copies = false): boolean {
   return paths.some((path) =>
     profileDataStarts(path, copies).some((start) =>
-      matchesAt(path, start, dir, copies),
+      matchesAt(path, start, dir, copies ? isBackup : undefined),
     ),
   );
 }
@@ -383,7 +433,7 @@ export function checkReadable(path: string): SafetyResult {
       roots.some((segments) => matchesAt(segments, 0, dir)),
     ) ??
     PROTECTED_DIRS.find((dir) =>
-      roots.some((segments) => containsDir(segments, dir, true)),
+      roots.some((segments) => containsDir(segments, dir, isVariant)),
     ) ??
     PROFILE_DIRS.find((dir) => isProfileDir(profiles, dir, true));
   return dir === undefined

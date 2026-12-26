@@ -16,7 +16,7 @@ const SYSTEM_DIRS: &[&str] = &[
     "private/var/root",
 ];
 
-// Protected wherever they appear, together with copies such as `.ssh-backup`.
+// Protected wherever they appear, together with variants such as `.ssh-work`.
 const PROTECTED_DIRS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -92,18 +92,17 @@ const SECRET_SUFFIXES: &[&str] = &[
     ".tfvars",
     ".tfstate",
 ];
-const SECRET_WORDS: &[&str] = &[
-    "_netrc",
-    "key4.db",
-    "logins.json",
-    "id_rsa",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
+const SECRET_FILES: &[&str] = &["key4.db", "logins.json"];
+const KEY_FILES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+// Words that end in "id", as in `valid_rsa`, unlike `myid_rsa`.
+const ID_WORDS: &[&str] = &[
+    "valid", "invalid", "solid", "hybrid", "rapid", "android", "uuid", "guid", "grid", "openid",
+    "fluid", "rigid", "liquid", "void", "paid", "said", "avoid", "mid", "kid", "bid", "did", "lid",
+    "rid", "aid",
 ];
 
 // Ordinary words, which also name source files such as `credentials.ts`.
-const GENERIC_SUFFIXES: &[&str] = &["credentials", ".secret", ".secrets"];
+const GENERIC_SUFFIXES: &[&str] = &["credentials", ".secret", ".secrets", "_netrc"];
 const GENERIC_WORDS: &[&str] = &["known_hosts", "authorized_keys", "htpasswd"];
 const DATA_FORMATS: &[&str] = &[
     ".json",
@@ -118,6 +117,13 @@ const DATA_FORMATS: &[&str] = &[
     ".csv",
     ".xml",
     ".properties",
+    ".bak",
+    ".backup",
+    ".bkp",
+    ".old",
+    ".orig",
+    ".sql",
+    ".dump",
 ];
 
 const BACKUP_WORDS: &[&str] = &[
@@ -132,6 +138,25 @@ const ENVIRONMENT_WORDS: &[&str] = &[
     "staging",
     "stage",
     "local",
+];
+
+// Also attached without a separator, as in `.envbackup` or `id_rsakey`.
+const GLUED_WORDS: &[&str] = &[
+    "key", "keys", "priv", "private", "pub", "public", "secret", "secrets", "file",
+];
+// What tools that deal with secrets are called, as in `secret-scanning.yml`.
+const TOOLING_WORDS: &[&str] = &[
+    "scanning", "scanner", "lint", "linter", "policy", "rule", "rules", "pattern", "patterns",
+    "schema", "store",
+];
+// Folders of other tools, whose names start like a protected directory.
+const OTHER_TOOLS: &[&str] = &[
+    ".git-blame-ignore-revs",
+    ".git-hooks",
+    ".azure-pipelines",
+    ".aws-sam",
+    "gh-dash",
+    "git-cola",
 ];
 
 const SOURCE_EXTENSIONS: &[&str] = &[
@@ -178,10 +203,10 @@ fn in_secret_root(segments: &[&str]) -> bool {
     has_secret_segment(segments)
         || SYSTEM_DIRS
             .iter()
-            .any(|dir| matches_at(segments, 0, dir, false))
+            .any(|dir| matches_at(segments, 0, dir, |_, _, _| false))
         || PROTECTED_DIRS
             .iter()
-            .any(|dir| (0..segments.len()).any(|start| matches_at(segments, start, dir, true)))
+            .any(|dir| (0..segments.len()).any(|at| matches_at(segments, at, dir, is_variant)))
         || in_profile_dir(segments)
 }
 
@@ -290,21 +315,40 @@ fn starts_with_letter(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
-/// Whether only the given words, digits and punctuation follow a name.
-fn only_words(rest: &str, words: &[&[&str]]) -> bool {
-    !starts_with_letter(rest)
-        && rest
-            .split(|c: char| !c.is_ascii_lowercase())
-            .all(|word| word.is_empty() || words.iter().any(|list| list.contains(&word)))
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_lowercase())
+        .filter(|word| !word.is_empty())
 }
 
-fn matches_at(segments: &[&str], start: usize, dir: &str, copies: bool) -> bool {
+fn is_backup(suffix: &str, _segment: &str, _is_parent: bool) -> bool {
+    !starts_with_letter(suffix) && words(suffix).all(|word| BACKUP_WORDS.contains(&word))
+}
+
+fn is_variant(suffix: &str, segment: &str, is_parent: bool) -> bool {
+    // Parents such as `library` are ordinary words, unlike `.ssh`.
+    if is_parent && !segment.starts_with('.') {
+        return is_backup(suffix, segment, is_parent);
+    }
+    !starts_with_letter(suffix)
+        && !OTHER_TOOLS.contains(&segment)
+        && segment
+            .strip_prefix(".docker-compose")
+            .is_none_or(starts_with_letter)
+}
+
+fn matches_at(
+    segments: &[&str],
+    start: usize,
+    dir: &str,
+    is_copy: impl Fn(&str, &str, bool) -> bool,
+) -> bool {
     let mut rest = segments[start.min(segments.len())..].iter();
-    dir.split('/').all(|name| {
+    let last = dir.matches('/').count();
+    dir.split('/').enumerate().all(|(index, name)| {
         rest.next()
-            .and_then(|segment| segment.strip_prefix(name))
-            .is_some_and(|suffix| {
-                suffix.is_empty() || (copies && only_words(suffix, &[BACKUP_WORDS]))
+            .and_then(|segment| Some((segment.strip_prefix(name)?, segment)))
+            .is_some_and(|(suffix, segment)| {
+                suffix.is_empty() || is_copy(suffix, segment, index < last)
             })
     })
 }
@@ -314,7 +358,7 @@ fn matches_at(segments: &[&str], start: usize, dir: &str, copies: bool) -> bool 
 fn is_anchor(segment: &str, names: &[&str]) -> bool {
     names.iter().any(|name| {
         segment.strip_prefix(name).is_some_and(|suffix| {
-            !suffix.starts_with(|c: char| c.is_ascii_digit()) && only_words(suffix, &[BACKUP_WORDS])
+            !suffix.starts_with(|c: char| c.is_ascii_digit()) && is_backup(suffix, segment, false)
         })
     })
 }
@@ -323,7 +367,7 @@ fn in_profile_dir(path: &[&str]) -> bool {
     let at = |start: usize| {
         PROFILE_DIRS
             .iter()
-            .any(|dir| matches_at(path, start, dir, true))
+            .any(|dir| matches_at(path, start, dir, is_backup))
     };
     let root = path.first().copied().unwrap_or_default();
     if is_anchor(root, MACHINE_ROOTS) && (1..path.len()).any(at) {
@@ -348,7 +392,10 @@ fn has_secret_segment(segments: &[&str]) -> bool {
     let in_project = is_code || has_extension(leaf, DOC_EXTENSIONS) || MANIFESTS.contains(leaf);
     segments.iter().any(|name| secret_name(name))
         || (!is_code && generic_name(leaf))
-        || (!in_project && parents.iter().any(|name| generic_name(name)))
+        || (!in_project
+            && parents
+                .iter()
+                .any(|name| generic_name(name) || secret_folder(name)))
 }
 
 fn has_extension(name: &str, extensions: &[&str]) -> bool {
@@ -386,36 +433,85 @@ fn contains_name(name: &str, words: &[&str], bounded: bool) -> bool {
 }
 
 fn secret_name(name: &str) -> bool {
-    contains_name(name, SECRET_SUFFIXES, false)
-        || contains_name(name, SECRET_WORDS, true)
+    SECRET_SUFFIXES
+        .iter()
+        .any(|word| after(name, word, false).any(ends_name))
+        || contains_name(name, SECRET_FILES, false)
+        || contains_name(name, &["_netrc"], true)
+        || private_key_file(name)
         || name
             .strip_prefix(".secret")
             .is_some_and(|rest| !starts_with_letter(rest.strip_prefix('s').unwrap_or(rest)))
+        || service_account_file(name)
         || secret_data_file(name)
-        || ["service-account", "service_account", "serviceaccount"]
+}
+
+/// Whether a name ends here, or after one more word as in `.envbackup`.
+fn ends_name(rest: &str) -> bool {
+    let word = leading_word(rest);
+    word.is_empty()
+        || [BACKUP_WORDS, ENVIRONMENT_WORDS, GLUED_WORDS]
             .iter()
-            .any(|word| {
-                after(name, word, false)
-                    .next()
-                    .is_some_and(|rest| contains_name(rest, &[".json"], false))
-            })
+            .any(|list| list.contains(&word))
+}
+
+fn private_key_file(name: &str) -> bool {
+    KEY_FILES.iter().any(|key| {
+        name.match_indices(key).any(|(index, _)| {
+            let id = &name[..index + "id".len()];
+            let word = id.rsplit(|c: char| !c.is_ascii_lowercase()).next();
+            !word.is_some_and(|word| ID_WORDS.contains(&word))
+                && ends_name(&name[index + key.len()..])
+        })
+    })
+}
+
+/// GCP service account keys.
+fn service_account_file(name: &str) -> bool {
+    after(name, "service", false).any(|rest| {
+        let mut chars = rest.chars();
+        let rest = match chars.next() {
+            Some(c) if !c.is_ascii_lowercase() => chars.as_str(),
+            _ => rest,
+        };
+        rest.strip_prefix("account")
+            .is_some_and(|rest| contains_name(rest, DATA_FORMATS, false))
+    })
 }
 
 fn generic_name(name: &str) -> bool {
     contains_name(name, GENERIC_SUFFIXES, false) || contains_name(name, GENERIC_WORDS, true)
 }
 
+/// What follows `secret` or `credentials`, unless they are part of a word.
+fn after_plural<'a>(
+    name: &'a str,
+    word: &'a str,
+    bounded: bool,
+) -> impl Iterator<Item = &'a str> + 'a {
+    after(name, word, bounded)
+        .map(|rest| rest.strip_prefix('s').unwrap_or(rest))
+        .filter(|rest| !starts_with_letter(rest))
+}
+
+fn names_tooling(text: &str) -> bool {
+    words(text).next().is_some() && words(text).all(|word| TOOLING_WORDS.contains(&word))
+}
+
+/// Such as `prod-secrets`, but not `secret-scanning`.
+fn secret_folder(name: &str) -> bool {
+    after_plural(name, "secret", true).any(|rest| !names_tooling(rest))
+}
+
 fn secret_data_file(name: &str) -> bool {
     ["secret", "credential"].iter().any(|word| {
-        after(name, word, false).any(|rest| {
-            let rest = rest.strip_prefix('s').unwrap_or(rest);
-            !starts_with_letter(rest)
-                && DATA_FORMATS.iter().any(|format| {
-                    rest.match_indices(format).any(|(index, _)| {
-                        !starts_with_letter(&rest[index + format.len()..])
-                            && only_words(&rest[..index], &[BACKUP_WORDS, ENVIRONMENT_WORDS])
-                    })
+        after_plural(name, word, false).any(|rest| {
+            DATA_FORMATS.iter().any(|format| {
+                rest.match_indices(format).any(|(index, _)| {
+                    !starts_with_letter(&rest[index + format.len()..])
+                        && !names_tooling(&rest[..index])
                 })
+            })
         })
     })
 }
