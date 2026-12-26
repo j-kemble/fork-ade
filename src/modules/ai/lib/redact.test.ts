@@ -106,6 +106,8 @@ describe("redactSensitive", () => {
     ["echo 'API_KEY=abc'", "echo 'API_KEY=<REDACTED>'"],
     ["echo 'MODE=dev API_KEY=abc' done", "echo 'MODE=dev API_KEY=<REDACTED>' done"],
     ["['API_KEY=abc','MODE=dev']", "['API_KEY=<REDACTED>','MODE=dev']"],
+    ["'api.key:ab'cd'", "'api.key=<REDACTED>'"],
+    ["'API_KEY=ab'cd' done", "'API_KEY=<REDACTED>' done"],
     ["reexport DB_PASSWORD=two words", "reexport DB_PASSWORD=<REDACTED> words"],
   ])("redacts unquoted values with spaces and apostrophes in %j", (text, expected) => {
     expect(redactSensitive(text)).toBe(expected);
@@ -140,6 +142,8 @@ describe("redactSensitive", () => {
     "secretary=Jane",
     "secretKeyRef: db",
     "pass: 12 failed: 0, skipped: 3",
+    "pass: 12 fail: 2",
+    "pass: 12345 fail: 12345",
     "tokens: 42",
     "access_tokens=12",
     "run access_tokens=12 fake tail",
@@ -202,6 +206,9 @@ describe("redactSensitive", () => {
     ["pass=12345.67890.11111", "pass=<REDACTED>"],
     ["pass: 12345.67890.11111", "pass=<REDACTED>"],
     ["pass=12345.67890", "pass=<REDACTED>"],
+    ["pass: 12345.67890 fail: 2", "pass=<REDACTED>"],
+    ["pass: 5 fail: 12345.67890", "pass=<REDACTED>"],
+    ["pass: 5/10, 12345.67890 done", "pass=<REDACTED>"],
     ["run stripe.private.key := abc now", "run stripe.private.key=<REDACTED> now"],
     ["process.env.API_KEY=abc", "process.env.API_KEY=<REDACTED>"],
     ["db.password:abc", "db.password=<REDACTED>"],

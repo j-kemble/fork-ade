@@ -68,10 +68,9 @@ const ASSIGN =
 // Tail lines of a longer quoted value are not recognized as part of it.
 const MAX_MULTILINE_VALUE = 4096;
 // An apostrophe followed by more text is part of the value, a closing one is
-// not. After an opening quote, any apostrophe ends the value.
+// not.
 const INLINE_VALUE =
   /[;&|]*[^\s"';|&](?:[^\s"';|&]|'(?=[^\s"';|&,)\]}]))*/y;
-const WRAPPED_VALUE = /[;&|]*[^\s"';|&]+/y;
 const QUERY_PARAMETER = /&[\w.%[\]-]+=[^\s&]/y;
 
 const KEY_LABEL = String.raw`\s+(?:[A-Z\d]{1,16}\s+){0,4}PRIVATE\s+KEY(?:\s+BLOCK)?-----`;
@@ -630,11 +629,7 @@ function findValue(
     end = lineValueEnd(text, start);
   } else {
     if (matchEnd(QUERY_PARAMETER, text, start) >= 0) return null;
-    end = matchEnd(
-      text[index - 1] === "'" ? WRAPPED_VALUE : INLINE_VALUE,
-      text,
-      start,
-    );
+    end = matchEnd(INLINE_VALUE, text, start);
   }
   return end > start ? { start, end, quote: "" } : null;
 }
@@ -649,7 +644,11 @@ function isBenignValue(
   if (strength !== "weak") return false;
   return (
     (WEAK_VALUE.test(value) && !isLongNumber(value, 0, value.length)) ||
-    (isSummary && SUMMARY_VALUE.test(value))
+    (isSummary &&
+      SUMMARY_VALUE.test(value) &&
+      value
+        .split(/[^\d.,/:]+/)
+        .every((count) => !isLongNumber(count, 0, count.length)))
   );
 }
 
