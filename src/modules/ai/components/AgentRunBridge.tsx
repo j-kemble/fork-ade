@@ -97,15 +97,16 @@ async function preflight(
       if (!safety.ok) throw new Error(safety.reason);
       if (planMode)
         throw new Error("Shell commands are unavailable in plan mode");
-      const effectiveCwd =
+      const backgroundCwd =
+        typeof input.cwd === "string" ? resolvePath(input.cwd, cwd) : cwd;
+      const pinnedCwd =
         part.type === "tool-bash_run"
           ? await shellApprovalCwd(sessionId, cwd, workspace)
-          : typeof input.cwd === "string"
-            ? resolvePath(input.cwd, cwd)
-            : cwd;
-      if (!effectiveCwd)
+          : backgroundCwd &&
+            (await native.canonicalize(backgroundCwd, workspace));
+      if (!pinnedCwd)
         throw new Error("No workspace cwd is available for this command");
-      target.cwd = await native.canonicalize(effectiveCwd, workspace);
+      target.cwd = pinnedCwd;
       return { target };
     }
     if (!FILE_TOOLS.has(part.type)) return { target };

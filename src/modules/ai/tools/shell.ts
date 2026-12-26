@@ -53,7 +53,11 @@ export async function shellApprovalCwd(
   workspace: WorkspaceEnv,
 ): Promise<string | null> {
   const shell = sessionShells.get(workspaceSessionKey(sessionId, workspace));
-  return shell ? native.shellSessionCwd(await shell) : cwd;
+  if (!shell) return cwd ? native.canonicalize(cwd, workspace) : null;
+  const tracked = await native.shellSessionCwd(await shell);
+  // Pin a deleted folder as is: running there is refused, and that refusal is
+  // what moves the session back to a usable folder.
+  return native.canonicalize(tracked, workspace).catch(() => tracked);
 }
 
 export function closeSessionShells(sessionId: string): void {
