@@ -29,6 +29,8 @@ The comparison surface normalizes paths: backslashes to forward slashes, strips 
 
 `checkReadableCanonical` and `checkWritableCanonical` also canonicalize the path and re-check the resolved form so a symlink at an innocent path pointing into `~/.ssh` is caught.
 
+AI reads and listings also pass `excludeSecrets` to `fs_read_file` and `fs_read_dir`. Rust then applies its own copy of the deny-list (`src-tauri/src/modules/fs/secret_path.rs`) to the file it actually opened, so a path swapped after the check is refused. The editor does not pass it, so users can open their own secret files. Both copies of the deny-list are tested against `secret_path_cases.json`.
+
 ## Workspace authorization registry
 
 `WorkspaceRegistry` (`src-tauri/src/modules/workspace.rs:20`) tracks directories that PTY spawn, git commands, and AI tools are allowed to operate in.
@@ -58,7 +60,7 @@ Each hop gets its own reqwest client. `PinnedResolver` supplies only vetted addr
 
 The AI proxy follows up to ten redirects and rejects HTTPS-to-HTTP downgrades. On a change of scheme, host, or port, it keeps only `Accept`, `Accept-Language`, `Content-Type`, `Content-Encoding`, and `User-Agent` from the current request headers. Stripped headers stay removed for the rest of the chain. The proxy never generates a `Referer` header.
 
-The proxy replays the current method and body on 307 and 308 redirects, and on 301 and 302 redirects for non-POST methods, including across origins. On every 303 and on 301 or 302 after POST, the proxy drops the body and removes `Content-Type`, `Content-Encoding`, `Content-Language`, and `Content-Location`. It switches the method to GET in those cases and preserves HEAD on 303.
+The proxy replays the current method and body on 307 and 308 redirects, and on 301 and 302 redirects for non-POST methods. It refuses such a redirect when it would send a body to another origin. On every 303 and on 301 or 302 after POST, the proxy drops the body and removes `Content-Type`, `Content-Encoding`, `Content-Language`, and `Content-Location`. It switches the method to GET in those cases and preserves HEAD on 303.
 
 ## Secret storage
 
@@ -66,7 +68,7 @@ API keys are stored via `secrets_*` commands (`src-tauri/src/modules/secrets.rs`
 
 - macOS: Keychain via `keyring`
 - Windows: Credential Manager via `keyring`
-- Linux: a JSON file in the app's local data dir with mode `0600` (atomic write to `.tmp` then rename)
+- Linux: a JSON file in the app's local data dir with mode `0600` (atomic write to a temporary file then rename, serialized across processes by a lock on `secrets.json.lock`)
 
 Service constant: `fork-ade-ai`. Keys never touch disk outside the keychain/Linux secrets file, never go in `localStorage`, and never appear in logs.
 

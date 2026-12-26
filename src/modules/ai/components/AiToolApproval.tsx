@@ -1,3 +1,6 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { approvalKey, useApprovalStore } from "@/modules/ai/lib/approvals";
+import { useChatStore } from "@/modules/ai/store/chatStore";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -27,6 +30,9 @@ const TOOL_META: Record<string, { label: string; icon: typeof FilePlusIcon }> =
     multi_edit: { label: "Edit file (batch)", icon: Edit02Icon },
     create_directory: { label: "Create directory", icon: FolderAddIcon },
     bash_run: { label: "Run shell command", icon: TerminalIcon },
+    spawn_coding_agent: { label: "Spawn coding agent", icon: TerminalIcon },
+    send_to_agent: { label: "Send to agent", icon: TerminalIcon },
+    read_agent_output: { label: "Read agent output", icon: TerminalIcon },
     bash_background: { label: "Spawn background process", icon: TerminalIcon },
   };
 
@@ -35,6 +41,10 @@ function AiToolApprovalImpl({ part, toolName, onRespond }: Props) {
   const label = meta?.label ?? toolName;
   const Icon = meta?.icon ?? ToolsIcon;
   const input = part.input as Record<string, unknown>;
+  const sessionId = useChatStore((s) => s.activeSessionId);
+  const target = useApprovalStore((s) => sessionId
+    ? s.pendingApprovals.get(approvalKey(sessionId, part.toolCallId))
+    : undefined);
 
   return (
     <div className="rounded-lg border border-border bg-card shadow-sm">
@@ -55,7 +65,16 @@ function AiToolApprovalImpl({ part, toolName, onRespond }: Props) {
       </div>
 
       <div className="px-3 py-2.5">
-        <PreviewBlock toolName={toolName} input={input} />
+        <PreviewBlock toolName={toolName} input={{
+          ...input,
+          path: target?.absPath ?? input.path,
+          cwd: target?.cwd ?? input.cwd,
+        }} />
+        {target?.preflightError ? (
+          <p role="alert" className="mt-2 text-[11px] text-destructive">{target.preflightError}</p>
+        ) : !target ? (
+          <p className="mt-2 text-[11px] text-muted-foreground">Checking approval target…</p>
+        ) : null}
       </div>
 
       <div className="flex items-center justify-end gap-1.5 border-t border-border/60 px-3 py-2">
@@ -72,6 +91,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond }: Props) {
           size="sm"
           variant="default"
           onClick={() => onRespond(true)}
+          disabled={!target || Boolean(target.preflightError)}
           className="h-7 gap-1.5 text-[11px]"
         >
           <HugeiconsIcon icon={Tick02Icon} size={12} strokeWidth={2} />
@@ -83,7 +103,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond }: Props) {
 }
 
 export const AiToolApproval = memo(AiToolApprovalImpl, (a, b) => {
-  // The approval card never changes content for a given approvalId — once
+  // The approval card never changes content for a given approvalId - once
   // the model has emitted the approval-requested part with its input, we
   // don't want to re-render on every downstream token.
   return (
@@ -119,10 +139,7 @@ function PreviewBlock({
       </div>
     );
   }
-  // For file mutations we deliberately do NOT preview content here —
-  // streamed write/edit content thrashes the UI and the AI diff tab is the
-  // authoritative place to review the change. Show just the path + a
-  // one-line size hint so the user knows what's being touched.
+  // The diff tab owns the file preview so streaming input stays cheap.
   if (toolName === "write_file") {
     const content = typeof input.content === "string" ? input.content : "";
     const lines = content ? content.split("\n").length : 0;

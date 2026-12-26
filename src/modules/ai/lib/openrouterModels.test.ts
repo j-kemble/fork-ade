@@ -1,3 +1,6 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -8,19 +11,26 @@ import {
   findOpenRouterModel,
   getOpenRouterModelContextLimit,
   loadOpenRouterCatalog,
+  markOpenRouterModelBatchOnly,
+  type OpenRouterModelInfo,
   parseOpenRouterModels,
   toOpenRouterModelInfo,
-} from "./openrouterModels";
+  useOpenRouterCatalog,
+} from "@/modules/ai/lib/openrouterModels";
 
 function responseFor(id: string, contextLength = 100_000) {
   const body = JSON.stringify({
     data: [{ id, context_length: contextLength, supported_parameters: [] }],
   });
-  return {
-    status: 200,
-    headers: {},
-    body: Array.from(new TextEncoder().encode(body)),
-  };
+  const encoder = new TextEncoder();
+  const head = encoder.encode(JSON.stringify({ status: 200, headers: [] }));
+  const payload = encoder.encode(body);
+  const frame = new ArrayBuffer(4 + head.length + payload.length);
+  new DataView(frame).setUint32(0, head.length);
+  const bytes = new Uint8Array(frame);
+  bytes.set(head, 4);
+  bytes.set(payload, 4 + head.length);
+  return frame;
 }
 
 function deferred<T>() {
@@ -29,6 +39,12 @@ function deferred<T>() {
     resolve = res;
   });
   return { promise, resolve };
+}
+
+const rendered: { models: readonly OpenRouterModelInfo[] } = { models: [] };
+function CatalogProbe() {
+  rendered.models = useOpenRouterCatalog(null).models;
+  return null;
 }
 
 beforeEach(() => {
@@ -137,18 +153,71 @@ describe("OpenRouter model catalog", () => {
     expect(getOpenRouterModelContextLimit("provider-b/model")).toBe(64_000);
   });
 
-  it("does not let an old in-flight request overwrite a rotated key", async () => {
+  it("cancels an in-flight request on key rotation and ignores its result", async () => {
     const oldRequest = deferred<ReturnType<typeof responseFor>>();
     invokeMock.mockReturnValueOnce(oldRequest.promise);
     const oldLoad = loadOpenRouterCatalog("key-in-flight-a");
+    const { requestId } = invokeMock.mock.calls[0][1];
+    expect(requestId).toEqual(expect.any(String));
 
-    invokeMock.mockResolvedValueOnce(responseFor("provider-b/model", 96_000));
+    invokeMock.mockImplementation(async (command) =>
+      command === "ai_http_request"
+        ? responseFor("provider-b/model", 96_000)
+        : undefined,
+    );
     await loadOpenRouterCatalog("key-in-flight-b");
+    expect(invokeMock).toHaveBeenCalledWith("ai_http_cancel", { requestId });
 
     oldRequest.resolve(responseFor("provider-a/model", 16_000));
     await oldLoad;
 
     expect(getOpenRouterModelContextLimit("provider-b/model")).toBe(96_000);
     expect(getOpenRouterModelContextLimit("provider-a/model")).toBeUndefined();
+  });
+
+  it("keeps the newest request when a key is switched away and back", async () => {
+    const requests = [1, 2, 3].map(() =>
+      deferred<ReturnType<typeof responseFor>>(),
+    );
+    let next = 0;
+    invokeMock.mockImplementation((command) =>
+      command === "ai_http_request"
+        ? requests[next++].promise
+        : Promise.resolve(),
+    );
+    const loads = ["key-x", "key-y", "key-x"].map((key) =>
+      loadOpenRouterCatalog(key),
+    );
+    requests[0].resolve(responseFor("stale/model"));
+    await loads[0];
+    expect(getOpenRouterModelContextLimit("stale/model")).toBeUndefined();
+    // The settled stale request must not release the current one.
+    void loadOpenRouterCatalog("key-x");
+    expect(next).toBe(3);
+    requests[1].resolve(responseFor("other/model"));
+    requests[2].resolve(responseFor("fresh/model"));
+    await Promise.all(loads);
+    expect(getOpenRouterModelContextLimit("fresh/model")).toBe(100_000);
+  });
+
+  it("remembers a batch-only mark made before the catalog settles", async () => {
+    const pending = deferred<ReturnType<typeof responseFor>>();
+    invokeMock.mockReturnValueOnce(pending.promise);
+    const load = loadOpenRouterCatalog("key-batch");
+    markOpenRouterModelBatchOnly("vendor/batch");
+    pending.resolve(responseFor("vendor/batch"));
+    await load;
+    const batchOnly = () => {
+      renderToStaticMarkup(createElement(CatalogProbe));
+      return findOpenRouterModel(rendered.models, "vendor/batch")?.batchOnly;
+    };
+    expect(batchOnly()).toBe(true);
+
+    // The mark belongs to that key and survives a round trip.
+    invokeMock.mockImplementation(async () => responseFor("vendor/batch"));
+    await loadOpenRouterCatalog("key-other");
+    expect(batchOnly()).toBe(false);
+    await loadOpenRouterCatalog("key-batch");
+    expect(batchOnly()).toBe(true);
   });
 });

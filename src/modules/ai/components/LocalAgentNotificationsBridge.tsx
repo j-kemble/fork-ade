@@ -4,7 +4,7 @@ import { useWindowFocus } from "@/modules/agents/lib/useWindowFocus";
 import { useAgentStore } from "@/modules/agents/store/agentStore";
 import type { AgentStatus } from "@/modules/agents/lib/types";
 import { useEffect, useRef } from "react";
-import { useChatStore } from "../store/chatStore";
+import { useChatStore } from "@/modules/ai/store/chatStore";
 
 const AGENT = "Fork ADE";
 
@@ -38,9 +38,8 @@ export function LocalAgentNotificationsBridge() {
   const prev = useRef<RunStatus>(status);
 
   useEffect(() => {
-    useAgentStore.getState().setLocalAgent(
-      liveStatus(status) ? { agent: AGENT, status: liveStatus(status)! } : null,
-    );
+    const live = liveStatus(status);
+    useAgentStore.getState().setLocalAgent(live ? { agent: AGENT, status: live } : null);
 
     const was = prev.current;
     prev.current = status;

@@ -34,25 +34,28 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useMemo } from "react";
 import {
   estimateCost,
+  endpointIdFromCompatModel,
+  getCompatModelInfo,
   getModel,
+  isCompatModelId,
   getModelContextLimit,
   type ModelId,
-} from "../config";
-import type { ResizeDir } from "../lib/miniWindowGeometry";
+} from "@/modules/ai/config";
+import type { ResizeDir } from "@/modules/ai/lib/miniWindowGeometry";
 import {
   findOpenRouterModel,
   useOpenRouterCatalog,
-} from "../lib/openrouterModels";
-import type { SessionMeta } from "../lib/sessions";
-import { useMiniWindowGeometry } from "../lib/useMiniWindowGeometry";
-import { useAgentsStore } from "../store/agentsStore";
-import { getOrCreateChat } from "../store/chatRuntime";
-import { useChatStore } from "../store/chatStore";
-import { usePlanStore } from "../store/planStore";
-import { AgentSwitcher } from "./AgentSwitcher";
-import { AiChatView } from "./AiChat";
-import { PlanDiffReview } from "./PlanDiffReview";
-import { TodoStrip } from "./TodoStrip";
+} from "@/modules/ai/lib/openrouterModels";
+import type { SessionMeta } from "@/modules/ai/lib/sessions";
+import { useMiniWindowGeometry } from "@/modules/ai/lib/useMiniWindowGeometry";
+import { useAgentsStore } from "@/modules/ai/store/agentsStore";
+import { getOrCreateChat } from "@/modules/ai/store/chatRuntime";
+import { useChatStore } from "@/modules/ai/store/chatStore";
+import { usePlanStore } from "@/modules/ai/store/planStore";
+import { AgentSwitcher } from "@/modules/ai/components/AgentSwitcher";
+import { AiChatView } from "@/modules/ai/components/AiChat";
+import { PlanDiffReview } from "@/modules/ai/components/PlanDiffReview";
+import { TodoStrip } from "@/modules/ai/components/TodoStrip";
 
 const SUGGESTIONS = [
   {
@@ -187,7 +190,7 @@ function Body({
   const step = useChatStore((s) => s.agentMeta.step);
 
   const chat = useMemo(() => getOrCreateChat(sessionId), [sessionId]);
-  const helpers = useChat<UIMessage>({ chat });
+  const helpers = useChat<UIMessage>({ chat, experimental_throttle: 48 });
   const isBusy =
     helpers.status === "submitted" || helpers.status === "streaming";
 
@@ -214,7 +217,6 @@ function Body({
               status={helpers.status}
               error={helpers.error}
               clearError={helpers.clearError}
-              addToolApprovalResponse={helpers.addToolApprovalResponse}
               stop={helpers.stop}
             />
           </div>
@@ -360,7 +362,7 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
   const tokens = useChatStore((s) => s.agentMeta.tokens);
   const lastInput = useChatStore((s) => s.agentMeta.lastInputTokens);
   const lastCached = useChatStore((s) => s.agentMeta.lastCachedTokens);
-  const estimated = useMemo(() => estimateTokens(messages), [messages]);
+  const estimated = useMemo(() => (lastInput > 0 ? 0 : estimateTokens(messages)), [lastInput, messages]);
   const used = lastInput > 0 ? lastInput : estimated;
   const reported = tokens.inputTokens + tokens.outputTokens;
   const openrouterCatalog = useOpenRouterCatalog(openrouterApiKey);
@@ -378,19 +380,24 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
           selectedOpenrouterModelId ?? openrouterModelId,
         )
       : undefined;
+  const customEndpoints = usePreferencesStore((s) => s.customEndpoints);
+  const compatEndpoint = isCompatModelId(modelId)
+    ? customEndpoints.find((endpoint) => endpoint.id === endpointIdFromCompatModel(modelId))
+    : undefined;
   const contextOverride =
     modelId === "openrouter-custom"
       ? (openrouterModel?.contextLength ?? openrouterContextLimit ?? undefined)
-      : openaiCompatibleContextLimit;
+      : isCompatModelId(modelId) ? compatEndpoint?.contextLimit : openaiCompatibleContextLimit;
   const max = getModelContextLimit(modelId, contextOverride);
   const modelLabel = useMemo(() => {
     if (openrouterModel) return openrouterModel.label;
+    if (isCompatModelId(modelId)) return getCompatModelInfo(modelId, customEndpoints).label;
     try {
       return getModel(modelId as ModelId).label;
     } catch {
       return modelId;
     }
-  }, [modelId, openrouterModel]);
+  }, [modelId, openrouterModel, customEndpoints]);
   const cost = estimateCost(
     modelId,
     tokens,
@@ -554,7 +561,7 @@ function SessionRow({
   return (
     <DropdownMenuItem
       onSelect={(e) => {
-        // Don't dismiss if user clicked the trash icon — handle below.
+        // Don't dismiss if user clicked the trash icon - handle below.
         const target = e.target as HTMLElement | null;
         if (target?.closest("[data-session-delete]")) {
           e.preventDefault();
@@ -595,7 +602,7 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
           Ask Fork ADE anything
         </p>
         <p className="max-w-[18rem] text-[11.5px] leading-relaxed text-muted-foreground">
-          Fork ADE sees the active terminal — cwd, recent commands, and
+          Fork ADE sees the active terminal - cwd, recent commands, and
           output.
         </p>
       </div>

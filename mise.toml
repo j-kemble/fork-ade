@@ -2,3 +2,7 @@
 node = "24"
 pnpm = "11.29.1"
 cargo-nextest = "0.9.154"
+
+[settings]
+# Read the Rust version from rust-toolchain.toml
+idiomatic_version_file_enable_tools = ["rust"]

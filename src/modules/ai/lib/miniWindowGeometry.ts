@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 export type Geom = { x: number; y: number; w: number; h: number };
 export type Viewport = { vw: number; vh: number };
 export type ResizeDir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -10,7 +11,7 @@ const BOTTOM_GAP = 96;
 const TOP_GAP = 16;
 
 const clamp = (v: number, lo: number, hi: number) =>
-  v < lo ? lo : v > hi ? hi : v;
+  v < lo ? lo : Math.min(v, hi);
 
 export function defaultGeom(vp: Viewport): Geom {
   const w = Math.max(MIN_W, Math.min(500, vp.vw - MARGIN_X * 2));
@@ -32,7 +33,12 @@ export function clampGeom(g: Geom, vp: Viewport): Geom {
   };
 }
 
-export function applyDrag(start: Geom, dx: number, dy: number, vp: Viewport): Geom {
+export function applyDrag(
+  start: Geom,
+  dx: number,
+  dy: number,
+  vp: Viewport,
+): Geom {
   return clampGeom({ ...start, x: start.x + dx, y: start.y + dy }, vp);
 }
 

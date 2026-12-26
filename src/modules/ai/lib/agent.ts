@@ -22,18 +22,30 @@ import {
   selectSystemPrompt,
   type CustomEndpoint,
   type ProviderId,
-} from "../config";
-import { buildTools, type ToolContext } from "../tools/tools";
-import { compactModelMessagesDetailed } from "./compact";
-import type { ProviderKeys, CustomEndpointKeys } from "./keyring";
-import { prepareAgentPrompt } from "./prompt";
-import { createProxyFetch } from "./proxyFetch";
+} from "@/modules/ai/config";
+import { buildTools, type ToolContext } from "@/modules/ai/tools/tools";
+import { resolveNewPendingEditPaths } from "@/modules/ai/lib/approvalFiles";
+import { compactModelMessagesDetailed, pendingFileMutations } from "@/modules/ai/lib/compact";
+import type {
+  ProviderKeys,
+  CustomEndpointKeys,
+} from "@/modules/ai/lib/keyring";
+import {
+  prepareAgentPrompt,
+  rotateAnthropicCacheMarker,
+} from "@/modules/ai/lib/prompt";
+import { localProxyFetch, proxyFetch } from "@/modules/ai/lib/proxyFetch";
+import { repairIncompleteToolParts } from "@/modules/ai/lib/history";
+import {
+  cacheGeneration,
+  MODEL_CACHE_CAP,
+  modelCache,
+  secretFingerprint,
+} from "@/modules/ai/lib/modelCache";
 import {
   getOpenRouterModelContextLimit,
   getOpenRouterModelSupportsTools,
-} from "./openrouterModels";
-
-const localProxyFetch = createProxyFetch({ allowPrivateNetwork: true });
+} from "@/modules/ai/lib/openrouterModels";
 
 const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> =
   {
@@ -76,8 +88,6 @@ export type BuildModelOptions = {
   openaiCompatibleBaseURL?: string;
 };
 
-const modelCache = new Map<string, LanguageModel>();
-
 export async function buildLanguageModel(
   provider: ProviderId,
   keys: ProviderKeys,
@@ -96,35 +106,58 @@ export async function buildLanguageModel(
   const ollamaURL = options.ollamaBaseURL ?? OLLAMA_DEFAULT_BASE_URL;
   const compatURL = options.openaiCompatibleBaseURL ?? "";
   const epKey = customEndpointKey ?? "";
-  const cacheKey = `${provider} ${key} ${epKey} ${resolvedModelId} ${lmstudioURL} ${mlxURL} ${ollamaURL} ${compatURL}`;
-  const hit = modelCache.get(cacheKey);
-  if (hit) return hit;
+  const generation = cacheGeneration();
+  const fingerprint = await secretFingerprint(JSON.stringify([key, epKey]));
+  const cacheKey =
+    fingerprint === null
+      ? null
+      : JSON.stringify([
+          provider,
+          fingerprint,
+          resolvedModelId,
+          lmstudioURL,
+          mlxURL,
+          ollamaURL,
+          compatURL,
+        ]);
+  const hit = cacheKey ? modelCache.get(cacheKey) : undefined;
+  if (hit && cacheKey) {
+    modelCache.delete(cacheKey);
+    modelCache.set(cacheKey, hit);
+    return hit;
+  }
 
   let built: LanguageModel;
   switch (provider) {
     case "openai": {
       const { createOpenAI } = await import("@ai-sdk/openai");
-      built = createOpenAI({ apiKey: key })(resolvedModelId);
+      built = createOpenAI({ apiKey: key, fetch: proxyFetch })(resolvedModelId);
       break;
     }
     case "anthropic": {
       const { createAnthropic } = await import("@ai-sdk/anthropic");
-      built = createAnthropic({ apiKey: key })(resolvedModelId);
+      built = createAnthropic({ apiKey: key, fetch: proxyFetch })(
+        resolvedModelId,
+      );
       break;
     }
     case "google": {
       const { createGoogleGenerativeAI } = await import("@ai-sdk/google");
-      built = createGoogleGenerativeAI({ apiKey: key })(resolvedModelId);
+      built = createGoogleGenerativeAI({ apiKey: key, fetch: proxyFetch })(
+        resolvedModelId,
+      );
       break;
     }
     case "xai": {
       const { createXai } = await import("@ai-sdk/xai");
-      built = createXai({ apiKey: key })(resolvedModelId);
+      built = createXai({ apiKey: key, fetch: proxyFetch })(resolvedModelId);
       break;
     }
     case "cerebras": {
       const { createCerebras } = await import("@ai-sdk/cerebras");
-      built = createCerebras({ apiKey: key })(resolvedModelId);
+      built = createCerebras({ apiKey: key, fetch: proxyFetch })(
+        resolvedModelId,
+      );
       break;
     }
     case "deepseek": {
@@ -135,6 +168,7 @@ export async function buildLanguageModel(
         name: "deepseek",
         baseURL: "https://api.deepseek.com",
         apiKey: key,
+        fetch: proxyFetch,
       })(resolvedModelId);
       break;
     }
@@ -146,12 +180,13 @@ export async function buildLanguageModel(
         name: "mistral",
         baseURL: "https://api.mistral.ai/v1",
         apiKey: key,
+        fetch: proxyFetch,
       })(resolvedModelId);
       break;
     }
     case "groq": {
       const { createGroq } = await import("@ai-sdk/groq");
-      built = createGroq({ apiKey: key })(resolvedModelId);
+      built = createGroq({ apiKey: key, fetch: proxyFetch })(resolvedModelId);
       break;
     }
     case "openrouter": {
@@ -162,6 +197,7 @@ export async function buildLanguageModel(
         name: "openrouter",
         baseURL: "https://openrouter.ai/api/v1",
         apiKey: key,
+        fetch: proxyFetch,
         headers: {
           "HTTP-Referer": "https://github.com/j-kemble/fork-ade",
           "X-Title": "Fork ADE",
@@ -224,7 +260,12 @@ export async function buildLanguageModel(
       throw new Error(`Unsupported provider: ${_exhaustive as ProviderId}`);
     }
   }
-  modelCache.set(cacheKey, built);
+  if (cacheKey && generation === cacheGeneration()) {
+    modelCache.set(cacheKey, built);
+    const oldest = modelCache.keys().next().value;
+    if (modelCache.size > MODEL_CACHE_CAP && oldest !== undefined)
+      modelCache.delete(oldest);
+  }
   return built;
 }
 
@@ -308,8 +349,8 @@ export function buildConfiguredLanguageModel(
   });
 }
 
-const PLAN_MODE_PROMPT = `## PLAN MODE — ACTIVE
-Mutating tools (write_file, edit, multi_edit, create_directory) will queue their changes for the user to review as a single diff. Do NOT execute bash_run or bash_background while plan mode is active — restrict yourself to reads (read_file, grep, glob, list_directory) and the queued mutations. After queueing the full set of edits, stop and return a brief summary; do not continue acting until the user has accepted/rejected.`;
+const PLAN_MODE_PROMPT = `## PLAN MODE - ACTIVE
+Mutating tools (write_file, edit, multi_edit, create_directory) will queue their changes for the user to review as a single diff. Do NOT execute bash_run or bash_background while plan mode is active - restrict yourself to reads (read_file, grep, glob, list_directory) and the queued mutations. After queueing the full set of edits, stop and return a brief summary; do not continue acting until the user has accepted/rejected.`;
 
 function buildStableSystem(
   modelId: string,
@@ -319,14 +360,14 @@ function buildStableSystem(
 ): string {
   const base = selectSystemPrompt(modelId);
   const personaBlock = persona?.instructions.trim()
-    ? `\n\n## ACTIVE AGENT — ${persona.name}\n${persona.instructions.trim()}`
+    ? `\n\n## ACTIVE AGENT - ${persona.name}\n${persona.instructions.trim()}`
     : "";
   const customBlock = customInstructions?.trim()
-    ? `\n\n## USER CUSTOM INSTRUCTIONS — follow unless they conflict with safety rules above\n${customInstructions.trim()}`
+    ? `\n\n## USER CUSTOM INSTRUCTIONS - follow unless they conflict with safety rules above\n${customInstructions.trim()}`
     : "";
   const memoryBlock =
     projectMemory && projectMemory.trim().length > 0
-      ? `\n\n## PROJECT — FORK-ADE.md\n${projectMemory.trim()}`
+      ? `\n\n## PROJECT - FORK-ADE.md\n${projectMemory.trim()}`
       : "";
   return `${base}${memoryBlock}${personaBlock}${customBlock}`;
 }
@@ -404,7 +445,9 @@ export async function runAgentStream(opts: RunAgentOptions) {
     opts.projectMemory ?? null,
   );
 
-  const history = await convertToModelMessages(opts.uiMessages);
+  const history = await convertToModelMessages(
+    repairIncompleteToolParts(opts.uiMessages),
+  );
   const keepsReasoning = modelKeepsReasoning(info);
   const prunedHistory = pruneMessages({
     messages: history,
@@ -419,18 +462,35 @@ export async function runAgentStream(opts: RunAgentOptions) {
         opts.openrouterModelContextLimit ??
         undefined)
       : opts.openaiCompatibleContextLimit;
-  const compact = compactModelMessagesDetailed(
-    prunedHistory,
-    getModelContextLimit(modelId, compatCtxOverride),
-  );
-  const compactedHistory = compact.messages;
-  if (compact.compacted) {
-    opts.onCompact?.({ droppedCount: compact.droppedCount });
+  const contextLimit = getModelContextLimit(modelId, compatCtxOverride);
+  const planInstructions = opts.planMode ? PLAN_MODE_PROMPT : null;
+  const systemBytes = stableSystem + (planInstructions ?? "");
+  const pendingCanonicalPaths = new Map<string, string>();
+  const resolvePending = (messages: typeof prunedHistory) =>
+    resolveNewPendingEditPaths(
+      pendingCanonicalPaths,
+      pendingFileMutations(messages),
+      opts.toolContext,
+    );
+  await resolvePending(prunedHistory);
+  function compactHistory(messages: typeof prunedHistory) {
+    const result = compactModelMessagesDetailed(
+      messages,
+      contextLimit,
+      systemBytes,
+      pendingCanonicalPaths,
+    );
+    for (const path of result.elidedReadPaths)
+      opts.toolContext.readCache.delete(path);
+    if (result.compacted)
+      opts.onCompact?.({ droppedCount: result.droppedCount });
+    return result.messages;
   }
+  const compactedHistory = compactHistory(prunedHistory);
 
   const prompt = prepareAgentPrompt(
     stableSystem,
-    opts.planMode ? PLAN_MODE_PROMPT : null,
+    planInstructions,
     compactedHistory,
     provider,
   );
@@ -443,9 +503,13 @@ export async function runAgentStream(opts: RunAgentOptions) {
         true)
       : true;
   const tools = openrouterSupportsTools
-    ? buildTools(opts.toolContext)
+    ? buildTools({
+        ...opts.toolContext,
+        subagentModel: { keys: opts.keys, modelId, local: opts },
+      })
     : undefined;
 
+  let previous = compactedHistory;
   return streamText({
     model,
     system: prompt.system,
@@ -454,6 +518,19 @@ export async function runAgentStream(opts: RunAgentOptions) {
     tools,
     stopWhen: stepCountIs(MAX_AGENT_STEPS),
     abortSignal: opts.abortSignal,
+    prepareStep: async ({ stepNumber, messages }) => {
+      if (stepNumber === 0) {
+        previous = prompt.messages;
+        return {};
+      }
+      const newlyAdded = messages.slice(previous.length);
+      const history = [...previous, ...newlyAdded];
+      await resolvePending(history);
+      previous = compactHistory(history);
+      if (provider === "anthropic")
+        previous = rotateAnthropicCacheMarker(previous);
+      return { messages: previous };
+    },
     onStepFinish: (step) => {
       stepsSeen++;
       if (opts.onStep) {

@@ -9,6 +9,23 @@ Copyright 2026 Crynta, licensed under the Apache License 2.0.
 
 ## Summary
 
+- Hardened AI session persistence, provider transport, shell and filesystem execution, approval binding, and prompt handling.
+- Reduced streaming UI work and added regression coverage for interrupted history, session races, binary IPC, path guards, and reviewed writes.
+- Addressed review findings for compaction, shell lifecycle and cwd tracking, proxy deadlines, terminal paste, session recovery, and redaction.
+- Scoped pending-edit protection to the reviewed files, rejected incomplete provider streams, and covered session recovery after failed switches.
+- Bounded proxied streams, request bodies, DNS lookups, and concurrent requests; refused cross-origin body replays; and widened secret-file, shell-command, and private-key guards.
+- Fixed PowerShell output loss in agent shells, process-group reuse races, Linux secret-store overwrites, and lost chat drafts after failed writes or sends.
+- Refined redaction and secret-path precision, preserved metadata on `Response.clone()`, enforced aggregate stream queue caps, bounded Linux secret-store locking, and hardened opened-file checks across reads, writes, grep, and directory listings.
+- Checked AI file reads against the file actually opened, shared one secret-path guard between Rust and TypeScript, locked the Linux secret store across processes, and capped proxy memory, unread stream data, and stalled DNS lookups.
+- Closed edge cases in agent shell cwd recovery, Windows and WSL path spellings, atomic writes, structured-value redaction, denied approvals, composer draft recovery, and inline completion caching.
+- Refused agent shell commands whose folder was deleted, replaced, or redirected, instead of running them in the session's starting folder, and let the session recover afterwards.
+- Redacted secrets with unlisted names, YAML blocks, unclosed or multi-line quotes, and dotted names, while keeping working directories and ordinary session, cookie, and key values readable.
+- Redacted credential-shaped leaves inside hint-named JSON arrays and objects, 8+ digit hint values, and glued password/pass variants, while preserving valid JSON around apostrophes and harmless inline mapping siblings.
+- Narrowed the secret-path source-extension exemption to bare leaf names, blocked more secret file/folder spellings and backup copies across TypeScript and Rust, and kept ordinary repository folders readable.
+- Guarded reviewed writes and editor saves with full-precision file stamps re-checked immediately before rename, serialized overlapping editor saves, and updated the external-change warning for deleted files.
+- Split Linux secret-store writes into stage and commit steps with a stamp re-check before rename and bounded retry on torn reads, without ever overwriting a corrupt store.
+- Closed Kilo review findings in `isScrubbed`, secret-path tooling/glued/service-account rules, editor failed overwrites and mid-write notifications, and Windows persist error cleanup.
+
 - Hardened `net.rs` against SSRF with IPv6 address vetting, per-hop DNS pinning, direct connections, and redirect restrictions.
 - Fixed OpenRouter model selection and improved model picker performance.
 - Renamed the product to Fork ADE, with a new bundle identifier, CLI name, internal identifiers, logo and icons.
@@ -135,6 +152,7 @@ symlinks), so this list is their notice:
 - `src/modules/theme/omarchyWatch.test.ts`
 - `src/modules/theme/themes/fork-ade-default.ts`
 - `src/styles/terminalTheme.test.ts`
+- `src-tauri/src/modules/fs/secret_path_cases.json`
 
 ## Modified
 
@@ -403,3 +421,77 @@ symlinks), so this list is their notice:
 - `src/modules/updater/index.ts`
 - `src/modules/updater/useUpdater.ts`
 - `terax-icon.png`
+
+## AI hardening and verification
+
+Added:
+
+- `src-tauri/src/modules/cancel.rs`
+- `src-tauri/src/modules/fs/secret_path.rs`
+- `src-tauri/src/modules/proc/group.rs`
+- `src/modules/ai/agents/runSubagent.test.ts`
+- `src/modules/ai/lib/approvalFiles.test.ts`
+- `src/modules/ai/lib/approvalFiles.ts`
+- `src/modules/ai/lib/approvals.ts`
+- `src/modules/ai/lib/collectStreamText.test.ts`
+- `src/modules/ai/lib/collectStreamText.ts`
+- `src/modules/ai/lib/composer.test.ts`
+- `src/modules/ai/lib/fileEdits.ts`
+- `src/modules/ai/lib/hardening.test.ts`
+- `src/modules/ai/lib/history.test.ts`
+- `src/modules/ai/lib/history.ts`
+- `src/modules/ai/lib/modelCache.ts`
+- `src/modules/ai/lib/proxyFetch.test.ts`
+- `src/modules/ai/lib/raceAbort.ts`
+- `src/modules/ai/lib/securityWindows.test.ts`
+- `src/modules/ai/lib/sessions.test.ts`
+- `src/modules/ai/lib/stt.test.ts`
+- `src/modules/ai/store/chatStore.test.ts`
+- `src/modules/ai/store/planStore.test.ts`
+- `src/modules/ai/tools/shell.test.ts`
+- `src/modules/editor/lib/autocomplete/inlineExtension.test.ts`
+- `src/modules/editor/lib/useDocument.test.ts`
+
+Modified:
+
+- `src-tauri/src/modules/fs/mod.rs`
+- `src-tauri/src/modules/fs/mutate.rs`
+- `src-tauri/src/modules/fs/search.rs`
+- `src-tauri/src/modules/fs/tree.rs`
+- `src-tauri/src/modules/proc/mod.rs`
+- `src-tauri/src/modules/shell/background.rs`
+- `src-tauri/src/modules/shell/ringbuffer.rs`
+- `src/components/ai-elements/chat-code.tsx`
+- `src/components/ai-elements/markdown-code.tsx`
+- `src/components/ai-elements/message.tsx`
+- `src/modules/agents/lib/review.ts`
+- `src/modules/ai/agents/runSubagent.ts`
+- `src/modules/ai/components/AgentRunBridge.tsx`
+- `src/modules/ai/components/AiToolApproval.tsx`
+- `src/modules/ai/components/PlanDiffReview.tsx`
+- `src/modules/ai/hooks/useWhisperRecording.ts`
+- `src/modules/ai/lib/compact.test.ts`
+- `src/modules/ai/lib/compact.ts`
+- `src/modules/ai/lib/miniWindowGeometry.ts`
+- `src/modules/ai/lib/native.ts`
+- `src/modules/ai/lib/prompt.ts`
+- `src/modules/ai/lib/proxyFetch.ts`
+- `src/modules/ai/lib/redact.test.ts`
+- `src/modules/ai/lib/redact.ts`
+- `src/modules/ai/lib/security.test.ts`
+- `src/modules/ai/lib/security.ts`
+- `src/modules/ai/lib/stt.ts`
+- `src/modules/ai/store/planStore.ts`
+- `src/modules/ai/tools/context.ts`
+- `src/modules/ai/tools/edit.test.ts`
+- `src/modules/ai/tools/edit.ts`
+- `src/modules/ai/tools/fs.ts`
+- `src/modules/ai/tools/search.ts`
+- `src/modules/ai/tools/shell.ts`
+- `src/modules/ai/tools/subagent.ts`
+- `src/modules/editor/EditorPane.tsx`
+- `src/modules/editor/lib/autocomplete/inlineExtension.ts`
+- `src/modules/editor/lib/externalFormat.ts`
+- `src/modules/editor/lib/useDocument.ts`
+- `src/modules/terminal/lib/terminalPaste.test.ts`
+- `src/modules/terminal/lib/terminalPaste.ts`

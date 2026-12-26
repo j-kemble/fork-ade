@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 "use client";
 
 import { Button } from "@/components/ui/button";
@@ -23,8 +24,8 @@ import {
   useState,
 } from "react";
 import { Streamdown } from "streamdown";
-import { ChatStreamingProvider } from "./chat-code";
-import { MarkdownCode } from "./markdown-code";
+import { ChatStreamingProvider } from "@/components/ai-elements/chat-code";
+import { MarkdownCode, MarkdownPre } from "@/components/ai-elements/markdown-code";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -321,7 +322,7 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
   streaming?: boolean;
 };
 
-const streamdownComponents = { code: MarkdownCode };
+const streamdownComponents = { code: MarkdownCode, pre: MarkdownPre };
 
 export const MessageResponse = memo(
   ({ className, streaming = false, ...props }: MessageResponseProps) => (
@@ -339,6 +340,7 @@ export const MessageResponse = memo(
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
     prevProps.streaming === nextProps.streaming &&
+    prevProps.mode === nextProps.mode &&
     nextProps.isAnimating === prevProps.isAnimating,
 );
 

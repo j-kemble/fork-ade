@@ -1,3 +1,8 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import type { LocalProviderConfig } from "@/modules/ai/lib/agent";
+import type { ProviderKeys } from "@/modules/ai/lib/keyring";
+import type { ReadCacheEntry } from "@/modules/ai/lib/fileEdits";
+
 export type ToolContext = {
   /** Active terminal tab cwd, used to resolve relative paths. Null = home. */
   getCwd: () => string | null;
@@ -7,7 +12,7 @@ export type ToolContext = {
   getTerminalContext: () => string | null;
   isActiveTerminalPrivate: () => boolean;
   /**
-   * Type a string into the active terminal at the prompt — without executing.
+   * Type a string into the active terminal at the prompt - without executing.
    * Returns false if there is no active terminal tab to inject into.
    */
   injectIntoActivePty: (text: string) => boolean;
@@ -17,8 +22,14 @@ export type ToolContext = {
   spawnAgent: (prompt: string) => { tabId: number; leafId: number } | null;
   /** Read the terminal scrollback tail of a managed agent's leaf. */
   readAgentOutput: (leafId: number) => string | null;
-  readCache: Map<string, { size: number; hash: number }>;
-  /** Active chat session id — used by tools that persist per-session state (todos). */
+  readCache: Map<string, ReadCacheEntry>;
+  /** Active chat session id - used by tools that persist per-session state (todos). */
+  requirePinnedApprovals?: boolean;
+  subagentModel?: {
+    keys: ProviderKeys;
+    modelId: string;
+    local: LocalProviderConfig;
+  };
   getSessionId: () => string | null;
 };
 

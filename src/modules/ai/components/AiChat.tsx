@@ -11,7 +11,8 @@ import {
   MessageResponse,
   type MessageResponseProps,
 } from "@/components/ai-elements/message";
-import { MarkdownCode } from "@/components/ai-elements/markdown-code";
+import { stripEnvBlock } from "@/modules/ai/lib/transport";
+import { MarkdownCode, MarkdownPre } from "@/components/ai-elements/markdown-code";
 import {
   MarkdownLink,
   type MarkdownLinkProps,
@@ -36,10 +37,10 @@ import {
   HashtagIcon,
   TerminalIcon,
 } from "@hugeicons/core-free-icons";
-import { SLASH_COMMANDS, FORK_ADE_CMD_RE } from "../lib/slashCommands";
+import { SLASH_COMMANDS, FORK_ADE_CMD_RE } from "@/modules/ai/lib/slashCommands";
 import { Spinner } from "@/components/ui/spinner";
-import { useChatStore } from "../store/chatStore";
-import { sendMessage } from "../store/chatRuntime";
+import { useChatStore } from "@/modules/ai/store/chatStore";
+import { sendMessage } from "@/modules/ai/store/chatRuntime";
 import type {
   ChatStatus,
   DynamicToolUIPart,
@@ -47,8 +48,8 @@ import type {
   UIMessage,
   UIMessagePart,
 } from "ai";
-import { memo, useCallback, useMemo } from "react";
-import { AiToolApproval } from "./AiToolApproval";
+import { memo, useMemo } from "react";
+import { AiToolApproval } from "@/modules/ai/components/AiToolApproval";
 
 function CommandSnippet({ name }: { name: string }) {
   const meta = SLASH_COMMANDS[name];
@@ -127,11 +128,18 @@ const ContextChips = memo(function ContextChips({
 }: {
   chips: ContextChip[];
 }) {
+  const counts = new Map<string, number>();
+  const keyed = chips.map((chip) => {
+    const label = JSON.stringify(chip);
+    const occurrence = (counts.get(label) ?? 0) + 1;
+    counts.set(label, occurrence);
+    return { chip, key: `${label}:${occurrence}` };
+  });
   return (
     <div className="mb-1 flex flex-wrap gap-1">
-      {chips.map((c, i) => (
+      {keyed.map(({ chip: c, key }) => (
         <span
-          key={i}
+          key={key}
           className="inline-flex items-center gap-1 rounded-md border border-border/50 bg-card/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
         >
           {chipIcon(c)}
@@ -170,18 +178,11 @@ function chipLabel(c: ContextChip): string {
 }
 type AnyPart = UIMessagePart<Record<string, never>, Record<string, never>>;
 
-type ApprovalArg = {
-  id: string;
-  approved: boolean;
-  reason?: string;
-};
-
 type Props = {
   messages: UIMessage[];
   status: ChatStatus;
   error: Error | undefined;
   clearError: () => void;
-  addToolApprovalResponse: (arg: ApprovalArg) => void | PromiseLike<void>;
   stop: () => void | PromiseLike<void>;
 };
 
@@ -190,7 +191,6 @@ export function AiChatView({
   status,
   error,
   clearError,
-  addToolApprovalResponse,
 }: Props) {
   const isBusy = status === "submitted" || status === "streaming";
   const lastMessage = messages[messages.length - 1];
@@ -203,13 +203,11 @@ export function AiChatView({
   const hitStepCap = useChatStore((s) => s.agentMeta.hitStepCap);
   const compactionNotice = useChatStore((s) => s.agentMeta.compactionNotice);
   const patchAgentMeta = useChatStore((s) => s.patchAgentMeta);
+  const approvalsPending = useChatStore((s) => s.agentMeta.approvalsPending);
   const showContinue =
-    !isBusy && hitStepCap && lastMessage?.role === "assistant";
+    !isBusy && !approvalsPending && hitStepCap && lastMessage?.role === "assistant";
 
-  const onApproval = useCallback(
-    (id: string, approved: boolean) => addToolApprovalResponse({ id, approved }),
-    [addToolApprovalResponse],
-  );
+  const onApproval = useChatStore((s) => s.respondToApproval);
 
   if (messages.length === 0) {
     return (
@@ -252,7 +250,7 @@ export function AiChatView({
             onContinue={() => {
               patchAgentMeta({ hitStepCap: false });
               void sendMessage(
-                "Continue from where you stopped. Don't recap — just keep going.",
+                "Continue from where you stopped. Don't recap - just keep going.",
               );
             }}
           />
@@ -289,7 +287,7 @@ const CompactionNotice = memo(function CompactionNotice({
     <div className="flex items-center gap-2 rounded-md border border-border/40 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-amber-500/80" />
       <span className="flex-1 truncate">
-        Context compacted — {droppedCount} older tool result
+        Context compacted - {droppedCount} older tool result
         {droppedCount === 1 ? "" : "s"} elided to save tokens.
       </span>
       <button
@@ -333,20 +331,21 @@ const RenderedMessage = memo(function RenderedMessage({
   onApproval: (id: string, approved: boolean) => void;
   streaming: boolean;
 }) {
-  // Index of the trailing text part — only that one is "live" mid-stream.
-  // Earlier text parts (separated by tool calls) are already finalized.
+  const groups = useMemo(() => message.role === "user" ? [] : buildPartGroups(message.parts as AnyPart[]), [message.parts, message.role]);
   let lastTextIdx = -1;
-  for (let i = message.parts.length - 1; i >= 0; i -= 1) {
-    if (message.parts[i]?.type === "text") {
-      lastTextIdx = i;
-      break;
+  let lastReasoningIdx = -1;
+  if (streaming) {
+    for (let index = message.parts.length - 1; index >= 0; index--) {
+      if (lastTextIdx < 0 && message.parts[index].type === "text") lastTextIdx = index;
+      if (lastReasoningIdx < 0 && message.parts[index].type === "reasoning") lastReasoningIdx = index;
+      if (lastTextIdx >= 0 && lastReasoningIdx >= 0) break;
     }
   }
   if (message.role === "user") {
-    const rawText = message.parts
+    const rawText = stripEnvBlock(message.parts
       .filter((p): p is { type: "text"; text: string } => p.type === "text")
       .map((p) => p.text)
-      .join("\n");
+      .join("\n"));
 
     const cmdMatch = rawText.match(FORK_ADE_CMD_RE);
     const commandName = cmdMatch?.[1] ?? null;
@@ -369,10 +368,6 @@ const RenderedMessage = memo(function RenderedMessage({
       </Message>
     );
   }
-
-  const groups = useMemo(() => buildPartGroups(message.parts as AnyPart[]), [
-    message.parts,
-  ]);
 
   return (
     <Message from={message.role}>
@@ -402,7 +397,7 @@ const RenderedMessage = memo(function RenderedMessage({
                 <RenderedPart
                   part={g.part}
                   onApproval={onApproval}
-                  streaming={streaming && g.idx === lastTextIdx}
+                  streaming={streaming && g.idx === (g.part.type === "reasoning" ? lastReasoningIdx : lastTextIdx)}
                 />
               </PartAppear>
             );
@@ -447,10 +442,9 @@ function buildPartGroups(parts: AnyPart[]): Group[] {
         key: `reads-${partKey(run.parts[0], run.startIdx)}`,
       });
     } else {
-      run.parts.forEach((p, k) => {
-        const idx = run!.startIdx + k;
-        out.push({ kind: "single", part: p, idx, key: partKey(p, idx) });
-      });
+      const part = run.parts[0];
+      const idx = run.startIdx;
+      out.push({ kind: "single", part, idx, key: partKey(part, idx) });
     }
     run = null;
   };
@@ -598,6 +592,7 @@ const aiStreamdownComponents = {
     <MarkdownLink {...props} onSettled={useChatStore.getState().focusInput} />
   ),
   code: MarkdownCode,
+  pre: MarkdownPre,
 };
 
 function AiMessageResponse(props: Omit<MessageResponseProps, "components">) {
@@ -620,7 +615,7 @@ const RenderedPart = memo(function RenderedPart({
 }) {
   if (part.type === "text") {
     return (
-      <AiMessageResponse streaming={streaming}>
+      <AiMessageResponse streaming={streaming} mode={streaming ? "streaming" : "static"} isAnimating={streaming}>
         {(part as unknown as { text: string }).text}
       </AiMessageResponse>
     );
@@ -628,7 +623,7 @@ const RenderedPart = memo(function RenderedPart({
 
   if (part.type === "reasoning") {
     return (
-      <Reasoning>
+      <Reasoning isStreaming={streaming}>
         <ReasoningTrigger />
         <ReasoningContent>
           {(part as unknown as { text: string }).text}

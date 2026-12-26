@@ -1,28 +1,28 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { useChat, type UIMessage } from "@ai-sdk/react";
-import type { ToolUIPart, UIMessagePart } from "ai";
+import { isToolUIPart, type ToolUIPart } from "ai";
 import { useEffect, useMemo, useRef } from "react";
-import { native } from "../lib/native";
-import { checkReadable } from "../lib/security";
-import { resolvePath } from "../tools/tools";
 import {
-  flushPersist,
-  useChatStore,
-  type AgentRunStatus,
-} from "../store/chatStore";
-import { getOrCreateChat } from "../store/chatRuntime";
-
-/**
- * Headless bridge that mirrors chat lifecycle into the store, so the status
- * pill / mini-window / panel can react without being inside the chat hook tree.
- *
- * Side effects:
- *  - Patches `agentMeta` on every status / approvals change.
- *  - Auto-opens the mini-window when an approval is pending — the user has
- *    to act on it; hiding it would be hostile.
- *  - For pending `write_file` calls, opens an AI diff tab in the editor area
- *    so the user can review the proposed change before approving.
- *  - Persists messages of the active session on every change.
- */
+  approvalKey,
+  approvalPayload,
+  clearApprovals,
+  pinApproval,
+  useApprovalStore,
+  type PendingApprovalTarget,
+} from "@/modules/ai/lib/approvals";
+import {
+  readFileSnapshot,
+  resolveWritable,
+} from "@/modules/ai/lib/approvalFiles";
+import { applyTextEdits, type EditOperation } from "@/modules/ai/lib/fileEdits";
+import { native } from "@/modules/ai/lib/native";
+import { checkShellCommand } from "@/modules/ai/lib/security";
+import { getOrCreateChat } from "@/modules/ai/store/chatRuntime";
+import { flushPersist, useChatStore } from "@/modules/ai/store/chatStore";
+import { usePlanStore } from "@/modules/ai/store/planStore";
+import { resolvePath } from "@/modules/ai/tools/context";
+import { shellApprovalCwd } from "@/modules/ai/tools/shell";
+import { currentWorkspaceEnv } from "@/modules/workspace";
 
 export type DiffOpenInput = {
   path: string;
@@ -40,334 +40,265 @@ export type AgentRunBridgeProps = {
 export function AgentRunBridge(props: AgentRunBridgeProps) {
   const sessionId = useChatStore((s) => s.activeSessionId);
   if (!sessionId) return null;
-  return <Bridge sessionId={sessionId} {...props} />;
+  return <Bridge key={sessionId} sessionId={sessionId} {...props} />;
 }
 
-type BridgeProps = { sessionId: string } & AgentRunBridgeProps;
+const FILE_TOOLS = new Set([
+  "tool-write_file",
+  "tool-edit",
+  "tool-multi_edit",
+  "tool-create_directory",
+]);
+const SHELL_TOOLS = new Set(["tool-bash_run", "tool-bash_background"]);
 
-type WriteFileInput = { path?: unknown; content?: unknown };
+function pendingParts(messages: UIMessage[]) {
+  const last = messages[messages.length - 1];
+  if (last?.role !== "assistant") return [];
+  return last.parts.filter(
+    (part): part is PendingPart =>
+      isToolUIPart(part) &&
+      (part.state === "approval-requested" ||
+        part.state === "approval-responded"),
+  );
+}
 
-type ToolPartLike = ToolUIPart & {
-  approval?: { id: string };
-  input?: WriteFileInput;
+type PendingPart = Extract<
+  ToolUIPart,
+  { state: "approval-requested" | "approval-responded" }
+>;
+type ApprovalSnapshot = {
+  cwd: string | null;
+  workspace: PendingApprovalTarget["workspace"];
+  planMode: boolean;
 };
 
-type AnyPart = UIMessagePart<Record<string, never>, Record<string, never>>;
+async function preflight(
+  part: PendingPart,
+  sessionId: string,
+  snapshot: ApprovalSnapshot,
+): Promise<{ target: PendingApprovalTarget; diff?: DiffOpenInput }> {
+  const { cwd, workspace, planMode } = snapshot;
+  const approvalId = part.approval.id;
+  const input = (part.input ?? {}) as Record<string, unknown>;
+  const target: PendingApprovalTarget = {
+    approvalId,
+    workspace,
+    planMode,
+    // Only `bash_run` takes a timeout. Elsewhere the tool never sees one.
+    payload: approvalPayload(
+      part.type === "tool-bash_run"
+        ? input
+        : { ...input, timeout_secs: undefined },
+    ),
+  };
+  try {
+    if (SHELL_TOOLS.has(part.type)) {
+      const safety = checkShellCommand(String(input.command ?? ""));
+      if (!safety.ok) throw new Error(safety.reason);
+      if (planMode)
+        throw new Error("Shell commands are unavailable in plan mode");
+      let pinnedCwd: string | null;
+      if (part.type === "tool-bash_run") {
+        pinnedCwd = await shellApprovalCwd(sessionId, cwd, workspace);
+      } else {
+        const requested =
+          typeof input.cwd === "string" ? resolvePath(input.cwd, cwd) : cwd;
+        pinnedCwd = requested && (await native.canonicalize(requested, workspace));
+      }
+      if (!pinnedCwd)
+        throw new Error("No workspace cwd is available for this command");
+      target.cwd = pinnedCwd;
+      return { target };
+    }
+    if (!FILE_TOOLS.has(part.type)) return { target };
+    if (typeof input.path !== "string") throw new Error("Path is required");
+    const abs = await resolveWritable(resolvePath(input.path, cwd), workspace);
+    target.absPath = abs;
+    if (part.type === "tool-create_directory") return { target };
+    const file = await readFileSnapshot(abs, workspace, planMode);
+    target.baseContent = file.baseContent;
+    target.reviewedContent = file.content;
+    target.expectedMtime = file.expectedMtime;
+    target.expectedStamp = file.expectedStamp;
+    target.isNewFile = file.isNewFile;
+    let proposed: string;
+    if (part.type === "tool-write_file") {
+      if (typeof input.content !== "string")
+        throw new Error("File content is required");
+      proposed = input.content;
+    } else {
+      if (file.isNewFile && !planMode) throw new Error("File does not exist");
+      const edits = (
+        part.type === "tool-edit" ? [input] : input.edits
+      ) as EditOperation[];
+      if (!Array.isArray(edits) || !edits.length)
+        throw new Error("No edits supplied");
+      const result = applyTextEdits(file.content, edits);
+      if (result.error !== undefined) throw new Error(result.error);
+      proposed = result.content;
+    }
+    target.proposedContent = proposed;
+    return { target, diff: diffForTarget(target) };
+  } catch (error) {
+    return { target: { ...target, preflightError: String(error) } };
+  }
+}
+
+function diffForTarget(
+  target: PendingApprovalTarget,
+): DiffOpenInput | undefined {
+  if (
+    !target.absPath ||
+    target.proposedContent === undefined ||
+    target.preflightError
+  )
+    return undefined;
+  return {
+    approvalId: target.approvalId,
+    path: target.absPath,
+    originalContent: target.reviewedContent ?? "",
+    proposedContent: target.proposedContent,
+    isNewFile: target.isNewFile ?? false,
+  };
+}
 
 function Bridge({
   sessionId,
   openAiDiffTab,
   closeAiDiffTab,
-}: BridgeProps) {
+}: AgentRunBridgeProps & { sessionId: string }) {
   const chat = useMemo(() => getOrCreateChat(sessionId), [sessionId]);
-  const { status, messages, addToolApprovalResponse } = useChat<UIMessage>({
+  const { messages, addToolApprovalResponse } = useChat<UIMessage>({
     chat,
+    experimental_throttle: 48,
   });
-  const patch = useChatStore((s) => s.patchAgentMeta);
   const openMini = useChatStore((s) => s.openMini);
-  const persistMessages = useChatStore((s) => s.persistMessages);
+  const approvalsPending = useChatStore((s) => s.agentMeta.approvalsPending);
   const setApprovalResponder = useChatStore((s) => s.setApprovalResponder);
-
-  // Expose the approval responder so the diff tab can resolve approvals.
-  // We keep it in a ref-stable closure so identity is stable per render.
+  const openedRef = useRef(new Set<string>());
+  const snapshotsRef = useRef(new Map<string, ApprovalSnapshot>());
+  const inFlightPreflightRef = useRef(new Set<string>());
+  const mountedRef = useRef(false);
+  const messagesRef = useRef(messages);
   useEffect(() => {
-    setApprovalResponder((id, approved) =>
-      addToolApprovalResponse({ id, approved }),
-    );
-    return () => setApprovalResponder(null);
-  }, [setApprovalResponder, addToolApprovalResponse]);
-
-  useEffect(() => {
-    persistMessages(sessionId, messages);
-  }, [sessionId, messages, persistMessages]);
-
-  // Flush the debounced write whenever the chat goes idle (or errors),
-  // and on unmount, so a closed app or session-switch never loses the tail.
-  useEffect(() => {
-    if (status !== "submitted" && status !== "streaming") {
-      flushPersist(sessionId);
-    }
-  }, [sessionId, status]);
-  useEffect(() => {
-    return () => flushPersist(sessionId);
-  }, [sessionId]);
-
-  const approvalsPending = useMemo(() => {
-    let n = 0;
-    for (const m of messages) {
-      if (m.role !== "assistant") continue;
-      for (const p of m.parts) {
-        if ((p as { state?: string }).state === "approval-requested") n++;
-      }
-    }
-    return n;
+    messagesRef.current = messages;
   }, [messages]);
 
   useEffect(() => {
-    let runStatus: AgentRunStatus;
-    if (approvalsPending > 0) runStatus = "awaiting-approval";
-    else if (status === "submitted") runStatus = "thinking";
-    else if (status === "streaming") runStatus = "streaming";
-    else if (status === "error") runStatus = "error";
-    else runStatus = "idle";
-    patch({
-      status: runStatus,
-      approvalsPending,
-      ...(runStatus === "idle" || runStatus === "error"
-        ? { step: null }
-        : {}),
-      ...(runStatus === "idle" ? { error: null } : {}),
+    setApprovalResponder((id, approved) => {
+      const part = pendingParts(chat.messages).find(
+        (part) => part.approval.id === id,
+      );
+      if (part?.state !== "approval-requested") return;
+      const target = useApprovalStore
+        .getState()
+        .pendingApprovals.get(approvalKey(chat.id, part.toolCallId));
+      if (approved && (!target || target.preflightError)) return;
+      void addToolApprovalResponse({ id, approved });
     });
-  }, [status, approvalsPending, patch]);
+    return () => setApprovalResponder(null);
+  }, [chat, setApprovalResponder, addToolApprovalResponse]);
 
   useEffect(() => {
     if (approvalsPending > 0) openMini();
   }, [approvalsPending, openMini]);
 
-  // ---- AI diff tab management ----------------------------------------------
-  // We track which approvalIds have already opened a tab so re-renders don't
-  // open duplicates. Reset when the session changes.
-  const openedRef = useRef<Set<string>>(new Set());
-  const fileMutationFingerprintRef = useRef<string>("");
-  useEffect(() => {
-    openedRef.current = new Set();
-    fileMutationFingerprintRef.current = "";
-  }, [sessionId]);
-
-  // Cheap fingerprint of file-mutation tool parts only. The diff-tab effect
-  // is the most expensive thing on the streaming path, so we skip it when
-  // only text/reasoning tokens have arrived (the common case).
-  const fileMutationFingerprint = useMemo(() => {
-    let fp = "";
-    for (const m of messages) {
-      if (m.role !== "assistant") continue;
-      for (const p of m.parts as AnyPart[]) {
-        const t = (p as { type?: string }).type;
-        if (
-          t === "tool-write_file" ||
-          t === "tool-edit" ||
-          t === "tool-multi_edit"
-        ) {
-          const state = (p as { state?: string }).state ?? "";
-          const id =
-            (p as { approval?: { id?: string } }).approval?.id ?? "";
-          fp += `${id}:${state}|`;
-        }
-      }
-    }
-    return fp;
-  }, [messages]);
+  useEffect(() => () => flushPersist(sessionId), [sessionId]);
 
   useEffect(() => {
-    type Pending = {
-      approvalId: string;
-      path: string;
-      /**
-       * Either a literal proposed content (write_file), or a function that
-       * derives proposed content from the on-disk original (edit/multi_edit).
-       */
-      derive:
-        | { kind: "literal"; content: string }
-        | { kind: "edits"; edits: EditOp[] };
-    };
-    if (fileMutationFingerprint === fileMutationFingerprintRef.current) {
-      return;
-    }
-    fileMutationFingerprintRef.current = fileMutationFingerprint;
-
-    const pending: Pending[] = [];
-    const toClose = new Set<string>();
-
-    for (const m of messages) {
-      if (m.role !== "assistant") continue;
-      for (const part of m.parts as AnyPart[]) {
-        const info = extractFileMutation(part);
-        if (!info) continue;
-        const { state, approvalId, path, derive } = info;
-        if (!approvalId) continue;
-        if (state === "approval-requested") {
-          if (!openedRef.current.has(approvalId)) {
-            pending.push({ approvalId, path, derive });
-          }
-        } else if (
-          state === "approval-responded" ||
-          state === "output-available" ||
-          state === "output-error"
-        ) {
-          if (openedRef.current.has(approvalId)) toClose.add(approvalId);
-        }
-      }
-    }
-
-    for (const id of toClose) {
-      openedRef.current.delete(id);
-      closeAiDiffTab(id);
-    }
-
-    if (pending.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const cwd = useChatStore.getState().live.getCwd();
-      for (const p of pending) {
-        if (cancelled) return;
-        // Mark as opened up-front so a re-render mid-await doesn't double-open.
-        openedRef.current.add(p.approvalId);
-        let abs: string;
-        try {
-          abs = resolvePath(p.path, cwd);
-        } catch {
-          abs = p.path;
-        }
-        const original = await readOriginal(abs);
-        if (cancelled) return;
-        let proposed = "";
-        if (p.derive.kind === "literal") {
-          proposed = p.derive.content;
-        } else {
-          const r = applyEditsLocally(original.content, p.derive.edits);
-          if (!r.ok) {
-            // Edit precondition failed (string not found / not unique).
-            // Skip opening the tab; the approval modal will surface the error.
-            continue;
-          }
-          proposed = r.content;
-        }
-        openAiDiffTab({
-          path: abs,
-          originalContent: original.content,
-          proposedContent: proposed,
-          approvalId: p.approvalId,
-          isNewFile: original.isNewFile,
-        });
-      }
-    })();
-
+    mountedRef.current = true;
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
     };
-  }, [messages, fileMutationFingerprint, openAiDiffTab, closeAiDiffTab]);
+  }, []);
+
+  const fileMutationFingerprint = useMemo(
+    () =>
+      pendingParts(messages)
+        .map((part) => `${part.toolCallId}:${part.state}`)
+        .join("|"),
+    [messages],
+  );
+
+  useEffect(() => {
+    const parts = fileMutationFingerprint
+      ? pendingParts(messagesRef.current)
+      : [];
+    const pendingIds = new Set(
+      parts
+        .filter((part) => part.state === "approval-requested")
+        .map((part) => part.approval.id),
+    );
+    for (const id of openedRef.current) {
+      if (!pendingIds.has(id)) {
+        openedRef.current.delete(id);
+        closeAiDiffTab(id);
+      }
+    }
+    const keep = new Set(parts.map((part) => part.toolCallId));
+    clearApprovals(sessionId, keep);
+    for (const id of snapshotsRef.current.keys()) {
+      if (!keep.has(id)) snapshotsRef.current.delete(id);
+    }
+    const cwd =
+      useChatStore.getState().live.getCwd() ??
+      useChatStore.getState().live.getWorkspaceRoot();
+    const workspace = currentWorkspaceEnv();
+    const planMode = usePlanStore.getState().active;
+    const inFlight = inFlightPreflightRef.current;
+    for (const part of parts) {
+      if (
+        part.state !== "approval-requested" ||
+        openedRef.current.has(part.approval.id)
+      )
+        continue;
+      const prior = useApprovalStore
+        .getState()
+        .pendingApprovals.get(approvalKey(sessionId, part.toolCallId));
+      if (prior) {
+        const diff = diffForTarget(prior);
+        openedRef.current.add(part.approval.id);
+        if (diff) openAiDiffTab(diff);
+        continue;
+      }
+      if (inFlight.has(part.toolCallId)) continue;
+      inFlight.add(part.toolCallId);
+      const snapshot = snapshotsRef.current.get(part.toolCallId) ?? {
+        cwd,
+        workspace,
+        planMode,
+      };
+      snapshotsRef.current.set(part.toolCallId, snapshot);
+      void preflight(part, sessionId, snapshot)
+        .then(({ target, diff }) => {
+          // A run outlives the effect that started it, so check that this
+          // exact approval is still waiting instead of cancelling on re-run.
+          const waiting = pendingParts(chat.messages).some(
+            (pending) =>
+              pending.state === "approval-requested" &&
+              pending.approval.id === part.approval.id,
+          );
+          if (
+            !waiting ||
+            !mountedRef.current ||
+            useChatStore.getState().activeSessionId !== sessionId
+          )
+            return;
+          pinApproval(sessionId, part.toolCallId, target);
+          openedRef.current.add(part.approval.id);
+          if (diff) openAiDiffTab(diff);
+        })
+        .finally(() => inFlight.delete(part.toolCallId));
+    }
+  }, [chat, sessionId, fileMutationFingerprint, openAiDiffTab, closeAiDiffTab]);
+
+  useEffect(() => {
+    const opened = openedRef.current;
+    return () => {
+      for (const id of opened) closeAiDiffTab(id);
+      opened.clear();
+    };
+  }, [closeAiDiffTab]);
 
   return null;
-}
-
-type EditOp = { old_string: string; new_string: string; replace_all?: boolean };
-
-type FileMutation =
-  | {
-      state: string;
-      approvalId: string | null;
-      path: string;
-      derive: { kind: "literal"; content: string };
-    }
-  | {
-      state: string;
-      approvalId: string | null;
-      path: string;
-      derive: { kind: "edits"; edits: EditOp[] };
-    };
-
-function extractFileMutation(part: AnyPart): FileMutation | null {
-  const type = (part as { type?: string }).type;
-  const p = part as ToolPartLike;
-  const state = (p as { state?: string }).state ?? "";
-  const approvalId = p.approval?.id ?? null;
-
-  if (type === "tool-write_file") {
-    const input = (p.input ?? {}) as WriteFileInput;
-    const path = typeof input.path === "string" ? input.path : "";
-    const content = typeof input.content === "string" ? input.content : "";
-    if (!path) return null;
-    return { state, approvalId, path, derive: { kind: "literal", content } };
-  }
-  if (type === "tool-edit") {
-    const input = (p.input ?? {}) as {
-      path?: unknown;
-      old_string?: unknown;
-      new_string?: unknown;
-      replace_all?: unknown;
-    };
-    const path = typeof input.path === "string" ? input.path : "";
-    const oldStr = typeof input.old_string === "string" ? input.old_string : "";
-    const newStr = typeof input.new_string === "string" ? input.new_string : "";
-    if (!path) return null;
-    return {
-      state,
-      approvalId,
-      path,
-      derive: {
-        kind: "edits",
-        edits: [
-          {
-            old_string: oldStr,
-            new_string: newStr,
-            replace_all: Boolean(input.replace_all),
-          },
-        ],
-      },
-    };
-  }
-  if (type === "tool-multi_edit") {
-    const input = (p.input ?? {}) as { path?: unknown; edits?: unknown };
-    const path = typeof input.path === "string" ? input.path : "";
-    if (!path || !Array.isArray(input.edits)) return null;
-    const edits: EditOp[] = (input.edits as Record<string, unknown>[])
-      .map((e) => ({
-        old_string: typeof e.old_string === "string" ? e.old_string : "",
-        new_string: typeof e.new_string === "string" ? e.new_string : "",
-        replace_all: Boolean(e.replace_all),
-      }))
-      .filter((e) => e.old_string.length > 0);
-    if (edits.length === 0) return null;
-    return { state, approvalId, path, derive: { kind: "edits", edits } };
-  }
-  return null;
-}
-
-function applyEditsLocally(
-  original: string,
-  edits: EditOp[],
-): { ok: true; content: string } | { ok: false } {
-  let content = original;
-  for (const e of edits) {
-    if (e.old_string === e.new_string || e.old_string.length === 0)
-      return { ok: false };
-    if (e.replace_all) {
-      if (!content.includes(e.old_string)) return { ok: false };
-      content = content.split(e.old_string).join(e.new_string);
-    } else {
-      const first = content.indexOf(e.old_string);
-      if (first === -1) return { ok: false };
-      const second = content.indexOf(e.old_string, first + 1);
-      if (second !== -1) return { ok: false };
-      content =
-        content.slice(0, first) +
-        e.new_string +
-        content.slice(first + e.old_string.length);
-    }
-  }
-  return { ok: true, content };
-}
-
-async function readOriginal(
-  abs: string,
-): Promise<{ content: string; isNewFile: boolean }> {
-  // The fs guard rejects sensitive paths even on read; mirror that here so
-  // the user sees an empty "before" rather than an error tab.
-  const safety = checkReadable(abs);
-  if (!safety.ok) return { content: "", isNewFile: false };
-  try {
-    const r = await native.readFile(abs);
-    if (r.kind === "text") return { content: r.content, isNewFile: false };
-    // Binary or oversized — we can't render the original sensibly. Show the
-    // proposed content as a "new" view; the user can still cancel.
-    return { content: "", isNewFile: false };
-  } catch (e) {
-    const msg = String(e).toLowerCase();
-    const notFound =
-      msg.includes("no such file") ||
-      msg.includes("not found") ||
-      msg.includes("os error 2");
-    return { content: "", isNewFile: notFound };
-  }
 }

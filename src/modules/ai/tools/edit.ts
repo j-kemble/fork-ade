@@ -1,119 +1,94 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { tool } from "ai";
 import { z } from "zod";
-import { native } from "../lib/native";
-import { checkWritableCanonical } from "../lib/security";
-import { newQueuedEditId, usePlanStore } from "../store/planStore";
-import { resolvePath, type ToolContext } from "./context";
-
-type EditResult =
-  | { ok: true; replacements: number; bytesWritten: number; path: string }
-  | { error: string; path: string };
-
-function djb2(s: string): number {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return h >>> 0;
-}
+import { approvalPayload } from "@/modules/ai/lib/approvals";
+import { native } from "@/modules/ai/lib/native";
+import {
+  checkPlanSnapshot,
+  matchesFileVersion,
+  mutationTarget,
+  readFileSnapshot,
+} from "@/modules/ai/lib/approvalFiles";
+import {
+  applyTextEdits,
+  describeRead,
+  type EditOperation,
+} from "@/modules/ai/lib/fileEdits";
+import { newQueuedEditId, usePlanStore } from "@/modules/ai/store/planStore";
+import type { ToolContext } from "@/modules/ai/tools/context";
 
 async function applyEdits(
-  abs: string,
-  edits: { old_string: string; new_string: string; replace_all?: boolean }[],
+  ctx: ToolContext,
+  toolCallId: string,
+  path: string,
+  edits: EditOperation[],
   kind: "edit" | "multi_edit",
-  readCache: Map<string, { size: number; hash: number }>,
-): Promise<EditResult> {
-  const r = await native.readFile(abs);
-  if (r.kind === "binary")
-    return { error: "binary file refused", path: abs };
-  if (r.kind === "toolarge")
-    return { error: `file too large (${r.size} bytes)`, path: abs };
-
-  const original = r.content;
-  let content = original;
-  let totalReplacements = 0;
-
-  for (const e of edits) {
-    if (e.old_string === e.new_string) {
+) {
+  let abs = path;
+  try {
+    const target = await mutationTarget(
+      ctx,
+      toolCallId,
+      path,
+      approvalPayload({ edits }),
+    );
+    abs = target.abs;
+    const { pin, workspace } = target;
+    const plan = usePlanStore.getState();
+    if (!ctx.readCache.has(abs) && (!plan.active || !pin?.isNewFile)) {
       return {
-        error: "old_string and new_string are identical",
+        error:
+          "must call read_file on this path first (read-before-edit invariant).",
         path: abs,
       };
     }
-    if (e.old_string.length === 0) {
-      return { error: "old_string cannot be empty", path: abs };
+    const snapshot = await readFileSnapshot(abs, workspace, plan.active);
+    if (snapshot.isNewFile && !plan.active)
+      return { error: "file does not exist", path: abs };
+    checkPlanSnapshot(pin, plan.active, snapshot);
+    const result = applyTextEdits(snapshot.content, edits);
+    if (result.error !== undefined) return { error: result.error, path: abs };
+    const { content, replacements } = result;
+    if (plan.active) {
+      plan.enqueue({
+        id: newQueuedEditId(),
+        kind,
+        path: abs,
+        workspace,
+        edits,
+        baseContent: snapshot.baseContent,
+        baseMtime: snapshot.expectedMtime,
+        baseStamp: snapshot.expectedStamp,
+        isNewFile: snapshot.isNewFile,
+        readCache: ctx.readCache,
+      });
+      return {
+        ok: true,
+        queued_for_plan_review: true,
+        replacements,
+        path: abs,
+      };
     }
-    if (e.replace_all) {
-      const before = content;
-      content = content.split(e.old_string).join(e.new_string);
-      const occurrences =
-        (before.length - content.length) /
-          (e.old_string.length - e.new_string.length || 1) || 0;
-      // Recover count via direct search to avoid divide-by-zero edge cases.
-      let n = 0;
-      let i = 0;
-      while ((i = before.indexOf(e.old_string, i)) !== -1) {
-        n++;
-        i += e.old_string.length;
-      }
-      if (n === 0) {
-        return {
-          error: `old_string not found: ${JSON.stringify(e.old_string.slice(0, 80))}`,
-          path: abs,
-        };
-      }
-      totalReplacements += n;
-      void occurrences;
-    } else {
-      const first = content.indexOf(e.old_string);
-      if (first === -1) {
-        return {
-          error: `old_string not found: ${JSON.stringify(e.old_string.slice(0, 80))}`,
-          path: abs,
-        };
-      }
-      const second = content.indexOf(e.old_string, first + 1);
-      if (second !== -1) {
-        return {
-          error:
-            "old_string is not unique. Provide more surrounding context, or set replace_all=true.",
-          path: abs,
-        };
-      }
-      content =
-        content.slice(0, first) +
-        e.new_string +
-        content.slice(first + e.old_string.length);
-      totalReplacements += 1;
+    if (
+      pin &&
+      (!matchesFileVersion(pin, snapshot) ||
+        pin.reviewedContent !== snapshot.content)
+    ) {
+      return {
+        error: "conflict: file changed since it was reviewed",
+        path: abs,
+      };
     }
-  }
-
-  if (usePlanStore.getState().active) {
-    usePlanStore.getState().enqueue({
-      id: newQueuedEditId(),
-      kind,
-      path: abs,
-      originalContent: original,
-      proposedContent: content,
-      isNewFile: false,
+    await native.writeFile(abs, content, {
+      expectedMtime: pin?.expectedMtime ?? snapshot.expectedMtime,
+      expectedStamp: snapshot.expectedStamp,
+      workspace,
     });
-    return {
-      ok: true,
-      replacements: totalReplacements,
-      bytesWritten: content.length,
-      path: abs,
-    };
-  }
-
-  try {
-    await native.writeFile(abs, content);
-    readCache.set(abs, { size: content.length, hash: djb2(content) });
-    return {
-      ok: true,
-      replacements: totalReplacements,
-      bytesWritten: content.length,
-      path: abs,
-    };
-  } catch (err) {
-    return { error: String(err), path: abs };
+    const entry = describeRead(content, false);
+    ctx.readCache.set(abs, entry);
+    return { ok: true, replacements, bytesWritten: entry.size, path: abs };
+  } catch (error) {
+    return { error: String(error), path: abs };
   }
 }
 
@@ -121,35 +96,29 @@ export function buildEditTools(ctx: ToolContext) {
   return {
     edit: tool({
       description:
-        "Replace an exact string in a file. Requires read_file on this path first in the current session — this prevents blind edits. `old_string` must be unique in the file unless `replace_all: true`. Asks for user approval before writing.",
+        "Replace an exact string in a file. Requires read_file on this path first in the current session - this prevents blind edits. `old_string` must be unique in the file unless `replace_all: true`. Asks for user approval before writing.",
       inputSchema: z.object({
         path: z.string(),
         old_string: z
           .string()
-          .describe("Exact substring to replace. Must be unique unless replace_all."),
+          .describe(
+            "Exact substring to replace. Must be unique unless replace_all.",
+          ),
         new_string: z.string().describe("Replacement substring."),
         replace_all: z.boolean().optional(),
       }),
       needsApproval: true,
-      execute: async ({ path, old_string, new_string, replace_all }) => {
-        const reqPath = resolvePath(path, ctx.getCwd());
-        const safety = await checkWritableCanonical(reqPath, native.canonicalize);
-        if (!safety.ok) return { error: safety.reason, path: reqPath };
-        const abs = safety.canonical;
-        if (!ctx.readCache.has(abs)) {
-          return {
-            error:
-              "must call read_file on this path first (read-before-edit invariant).",
-            path: abs,
-          };
-        }
-        return applyEdits(
-          abs,
+      execute: async (
+        { path, old_string, new_string, replace_all },
+        { toolCallId },
+      ) =>
+        applyEdits(
+          ctx,
+          toolCallId,
+          path,
           [{ old_string, new_string, replace_all }],
           "edit",
-          ctx.readCache,
-        );
-      },
+        ),
     }),
 
     multi_edit: tool({
@@ -168,20 +137,8 @@ export function buildEditTools(ctx: ToolContext) {
           .min(1),
       }),
       needsApproval: true,
-      execute: async ({ path, edits }) => {
-        const reqPath = resolvePath(path, ctx.getCwd());
-        const safety = await checkWritableCanonical(reqPath, native.canonicalize);
-        if (!safety.ok) return { error: safety.reason, path: reqPath };
-        const abs = safety.canonical;
-        if (!ctx.readCache.has(abs)) {
-          return {
-            error:
-              "must call read_file on this path first (read-before-edit invariant).",
-            path: abs,
-          };
-        }
-        return applyEdits(abs, edits, "multi_edit", ctx.readCache);
-      },
+      execute: async ({ path, edits }, { toolCallId }) =>
+        applyEdits(ctx, toolCallId, path, edits, "multi_edit"),
     }),
   } as const;
 }

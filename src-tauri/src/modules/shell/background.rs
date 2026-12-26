@@ -1,12 +1,13 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::io::Read;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
+use crate::modules::proc::group::ProcessGroup;
 use serde::Serialize;
-use shared_child::SharedChild;
 
 use super::ringbuffer::BoundedRingBuffer;
 use crate::modules::workspace::{resolve_path, WorkspaceEnv};
@@ -17,7 +18,7 @@ pub struct BackgroundProc {
     pub command: String,
     pub cwd: Option<String>,
     pub started_at_ms: u64,
-    pub child: Arc<SharedChild>,
+    pub(super) process: ProcessGroup,
     pub buffer: Mutex<BoundedRingBuffer>,
     pub exited: AtomicBool,
     pub exit_code: AtomicI32,
@@ -44,8 +45,9 @@ pub struct BackgroundProcInfo {
 }
 
 impl BackgroundProc {
-    pub fn read_logs(&self, since: u64) -> BackgroundLogResponse {
-        let (bytes, next_offset, dropped) = self.buffer.lock().unwrap().read_from(since);
+    pub fn read_logs(&self, since: Option<u64>) -> BackgroundLogResponse {
+        let (bytes, next_offset, dropped) =
+            self.buffer.lock().unwrap().read_bounded(since, 32 * 1024);
         let exited = self.exited.load(Ordering::Acquire);
         let exit_code = if exited && !self.exit_unknown.load(Ordering::Acquire) {
             Some(self.exit_code.load(Ordering::Acquire))
@@ -62,7 +64,7 @@ impl BackgroundProc {
     }
 
     pub fn kill(&self) {
-        let _ = self.child.kill();
+        self.process.kill();
     }
 
     pub fn info(&self, handle: u32) -> BackgroundProcInfo {
@@ -111,21 +113,9 @@ pub fn spawn(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::modules::proc::hide_console(&mut cmd);
-
-    let shared = Arc::new(SharedChild::spawn(&mut cmd).map_err(|e| e.to_string())?);
-    let kill_on_fail = || {
-        let _ = shared.kill();
-    };
-    let stdout_pipe = shared.take_stdout().ok_or_else(|| {
-        kill_on_fail();
-        "no stdout pipe".to_string()
-    })?;
-    let stderr_pipe = shared.take_stderr().ok_or_else(|| {
-        kill_on_fail();
-        "no stderr pipe".to_string()
-    })?;
-    let child = shared;
+    let process = ProcessGroup::spawn(&mut cmd).map_err(|e| e.to_string())?;
+    let stdout_pipe = super::nonblocking(process.take_stdout().ok_or("no stdout pipe")?)?;
+    let stderr_pipe = super::nonblocking(process.take_stderr().ok_or("no stderr pipe")?)?;
 
     let started_at_ms = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -136,46 +126,19 @@ pub fn spawn(
         command: trimmed,
         cwd,
         started_at_ms,
-        child,
+        process,
         buffer: Mutex::new(BoundedRingBuffer::new(RING_CAP)),
         exited: AtomicBool::new(false),
         exit_code: AtomicI32::new(0),
         exit_unknown: AtomicBool::new(false),
     });
 
+    capture_background(stdout_pipe, Arc::downgrade(&proc));
+    capture_background(stderr_pipe, Arc::downgrade(&proc));
     {
         let proc_ref = proc.clone();
-        let mut pipe = stdout_pipe;
         thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            loop {
-                match pipe.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => proc_ref.buffer.lock().unwrap().push(&buf[..n]),
-                    Err(_) => break,
-                }
-            }
-        });
-    }
-    {
-        let proc_ref = proc.clone();
-        let mut pipe = stderr_pipe;
-        thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            loop {
-                match pipe.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => proc_ref.buffer.lock().unwrap().push(&buf[..n]),
-                    Err(_) => break,
-                }
-            }
-        });
-    }
-    {
-        let proc_ref = proc.clone();
-        let child_for_wait = proc.child.clone();
-        thread::spawn(move || {
-            match child_for_wait.wait() {
+            match proc_ref.process.wait_and_cleanup() {
                 Ok(status) => match status.code() {
                     Some(code) => proc_ref.exit_code.store(code, Ordering::Release),
                     None => proc_ref.exit_unknown.store(true, Ordering::Release),
@@ -187,4 +150,33 @@ pub fn spawn(
     }
 
     Ok(proc)
+}
+
+fn capture_background(mut pipe: impl Read + Send + 'static, process: Weak<BackgroundProc>) {
+    thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        let mut deadline = None;
+        loop {
+            let Some(process) = process.upgrade() else {
+                break;
+            };
+            if process.exited.load(Ordering::Acquire) {
+                let end =
+                    deadline.get_or_insert_with(|| Instant::now() + super::PIPE_DRAIN_TIMEOUT);
+                if Instant::now() >= *end {
+                    break;
+                }
+            }
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => process.buffer.lock().unwrap().push(&buf[..n]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    drop(process);
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
 }

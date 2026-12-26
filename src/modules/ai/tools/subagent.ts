@@ -1,9 +1,10 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { tool } from "ai";
 import { z } from "zod";
-import { runSubagent } from "../agents/runSubagent";
-import { SUBAGENTS, type SubagentType } from "../agents/registry";
-import { useChatStore } from "../store/chatStore";
-import type { ToolContext } from "./context";
+import { runSubagent } from "@/modules/ai/agents/runSubagent";
+import { SUBAGENTS, type SubagentType } from "@/modules/ai/agents/registry";
+import { useChatStore } from "@/modules/ai/store/chatStore";
+import type { ToolContext } from "@/modules/ai/tools/context";
 
 const TYPE_KEYS = Object.keys(SUBAGENTS) as [SubagentType, ...SubagentType[]];
 
@@ -15,30 +16,52 @@ export function buildSubagentTools(ctx: ToolContext) {
 Types:
 ${TYPE_KEYS.map((k) => `- ${k}: ${SUBAGENTS[k].description}`).join("\n")}
 
-Auto-executes (no approval) — subagents are read-only by design.`,
+Auto-executes (no approval) - subagents are read-only by design.`,
       inputSchema: z.object({
         type: z.enum(TYPE_KEYS),
         prompt: z
           .string()
           .describe(
-            "Self-contained instruction. The subagent has no memory of prior conversation — include all relevant context.",
+            "Self-contained instruction. The subagent has no memory of prior conversation - include all relevant context.",
           ),
         description: z
           .string()
           .optional()
           .describe("Short label shown in the chat UI for the spawn card."),
       }),
-      execute: async ({ type, prompt, description }) => {
-        const { apiKeys, selectedModelId, patchAgentMeta } =
-          useChatStore.getState();
+      execute: async ({ type, prompt, description }, { abortSignal }) => {
+        const state = useChatStore.getState();
+        const sessionId = ctx.getSessionId();
+        const model = ctx.subagentModel ?? {
+          keys: state.apiKeys,
+          modelId: state.selectedModelId,
+        };
         try {
           const r = await runSubagent({
             type,
             prompt,
-            keys: apiKeys,
-            modelId: selectedModelId,
+            ...model,
+            abortSignal,
             toolContext: ctx,
-            onStep: (label) => patchAgentMeta({ step: label }),
+            onStep: (label) => {
+              if (sessionId)
+                useChatStore
+                  .getState()
+                  .patchSessionAgentMeta(sessionId, { step: label });
+            },
+            onUsage: (delta) => {
+              if (!sessionId) return;
+              const current = useChatStore.getState();
+              const usage = current.agentMetaBySession[sessionId]?.tokens;
+              current.patchSessionAgentMeta(sessionId, {
+                tokens: {
+                  inputTokens: (usage?.inputTokens ?? 0) + delta.inputTokens,
+                  outputTokens: (usage?.outputTokens ?? 0) + delta.outputTokens,
+                  cachedInputTokens:
+                    (usage?.cachedInputTokens ?? 0) + delta.cachedInputTokens,
+                },
+              });
+            },
           });
           return {
             type,

@@ -1,11 +1,15 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::fs::Metadata;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use ignore::WalkBuilder;
 use serde::Serialize;
 
+use super::file::non_secret_path;
+use super::secret_path::secret_path;
 use crate::modules::workspace::{resolve_path, WorkspaceEnv};
 
 #[derive(Serialize)]
@@ -131,22 +135,71 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 /// opts into the per-entry `gitignored` flag; off by default so non-explorer
 /// callers pay nothing.
 #[tauri::command]
-pub fn fs_read_dir(
+pub async fn fs_read_dir(
     path: String,
     show_hidden: bool,
     git_decorations: Option<bool>,
+    exclude_secrets: Option<bool>,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<Vec<DirEntry>, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root = resolve_path(&path, &workspace);
+    super::blocking(move || {
+        let workspace = WorkspaceEnv::from_option(workspace);
+        read_dir_sync(
+            &resolve_path(&path, &workspace),
+            show_hidden,
+            git_decorations.unwrap_or(false),
+            exclude_secrets.unwrap_or(false),
+        )
+    })
+    .await
+}
+
+/// Metadata for a guarded listing, and whether it describes a broken link.
+/// `None` for secrets and links to them, whose targets are never touched.
+fn non_secret_metadata(path: &Path) -> Option<(Metadata, bool)> {
+    if secret_path(path) {
+        return None;
+    }
+    let own = std::fs::symlink_metadata(path).ok()?;
+    if !own.file_type().is_symlink() {
+        return Some((own, false));
+    }
+    let Ok(target) = std::fs::canonicalize(path) else {
+        let target = path.parent()?.join(std::fs::read_link(path).ok()?);
+        return (!secret_path(&target)).then_some((own, true));
+    };
+    if secret_path(&target) {
+        return None;
+    }
+    // The target may have been swapped for a link since, so do not follow it.
+    let meta = std::fs::symlink_metadata(&target).ok()?;
+    (!meta.file_type().is_symlink()).then_some((meta, false))
+}
+
+fn read_dir_sync(
+    path: &Path,
+    show_hidden: bool,
+    git_decorations: bool,
+    exclude_secrets: bool,
+) -> Result<Vec<DirEntry>, String> {
+    let root = if exclude_secrets {
+        non_secret_path(path)?
+    } else {
+        path.to_path_buf()
+    };
     let read = std::fs::read_dir(&root).map_err(|e| {
         log::debug!("fs_read_dir({}) failed: {e}", root.display());
         e.to_string()
     })?;
 
+    // The directory may have been swapped for a link before it was opened.
+    if exclude_secrets && non_secret_path(&root)? != root {
+        return Err("conflict: directory changed while it was opened".into());
+    }
+
     // Gate on a real repo: outside one the walk is pointless and would probe
     // each child for a nested `.git`, which trips macOS folder-access prompts.
-    let git_decorations = git_decorations.unwrap_or(false) && in_git_repo(&root);
+    let git_decorations = git_decorations && in_git_repo(&root);
     let git_visible = if git_decorations {
         git_non_ignored_names(&root, show_hidden)
     } else {
@@ -157,16 +210,21 @@ pub fn fs_read_dir(
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-
-            // `metadata()` follows symlinks → it returns the target's stat in
-            // one syscall (file_type + size + mtime all derived from it). We
-            // fall back to `symlink_metadata` for broken symlinks so we don't
-            // silently drop them from the listing.
-            let (meta, was_symlink) = match std::fs::metadata(entry.path()) {
-                Ok(m) => (Some(m), false),
-                Err(_) => (entry.metadata().ok(), true),
+            if name.starts_with('.') && !show_hidden {
+                return None;
+            }
+            let (meta, was_symlink) = if exclude_secrets {
+                non_secret_metadata(&entry.path())?
+            } else {
+                // `metadata()` follows symlinks → it returns the target's stat
+                // in one syscall (file_type + size + mtime all derived from
+                // it). We fall back to `symlink_metadata` for broken symlinks
+                // so we don't silently drop them from the listing.
+                match std::fs::metadata(entry.path()) {
+                    Ok(meta) => (meta, false),
+                    Err(_) => (entry.metadata().ok()?, true),
+                }
             };
-            let meta = meta?;
 
             let kind = if was_symlink {
                 EntryKind::Symlink
@@ -175,10 +233,6 @@ pub fn fs_read_dir(
             } else {
                 EntryKind::File
             };
-
-            if name.starts_with('.') && !show_hidden {
-                return None;
-            }
 
             let size = meta.len();
             let mtime = meta
@@ -218,39 +272,146 @@ pub fn fs_read_dir(
 /// Symlinks to directories are included (matches shell `cd` semantics).
 /// Hidden entries are filtered by dot-prefix only.
 #[tauri::command]
-pub fn list_subdirs(
+pub async fn list_subdirs(
     path: String,
     show_hidden: bool,
     workspace: Option<WorkspaceEnv>,
 ) -> Result<Vec<String>, String> {
-    let workspace = WorkspaceEnv::from_option(workspace);
-    let root = resolve_path(&path, &workspace);
-    let read = std::fs::read_dir(&root).map_err(|e| {
-        log::debug!("list_subdirs({}) read_dir failed: {e}", root.display());
-        e.to_string()
-    })?;
+    super::blocking(move || {
+        let workspace = WorkspaceEnv::from_option(workspace);
+        let root = resolve_path(&path, &workspace);
+        let read = std::fs::read_dir(&root).map_err(|e| {
+            log::debug!("list_subdirs({}) read_dir failed: {e}", root.display());
+            e.to_string()
+        })?;
 
-    let mut dirs: Vec<String> = read
-        .filter_map(Result::ok)
-        .filter(|entry| match entry.file_type() {
-            Ok(t) if t.is_dir() => true,
-            Ok(t) if t.is_symlink() => std::fs::metadata(entry.path())
-                .map(|m| m.is_dir())
-                .unwrap_or(false),
-            _ => false,
-        })
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| show_hidden || !name.starts_with('.'))
-        .collect();
+        let mut dirs: Vec<String> = read
+            .filter_map(Result::ok)
+            .filter(|entry| match entry.file_type() {
+                Ok(t) if t.is_dir() => true,
+                Ok(t) if t.is_symlink() => std::fs::metadata(entry.path())
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false),
+                _ => false,
+            })
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| show_hidden || !name.starts_with('.'))
+            .collect();
 
-    dirs.sort_by(|a, b| natural_cmp(a, b));
-    Ok(dirs)
+        dirs.sort_by(|a, b| natural_cmp(a, b));
+        Ok(dirs)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::natural_cmp;
+    #[cfg(unix)]
+    use super::EntryKind;
+    use super::{natural_cmp, read_dir_sync};
     use std::cmp::Ordering;
+
+    #[test]
+    fn guarded_listings_hide_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["notes.txt", "server.pem", ".env"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let keys = dir.path().join(".ssh");
+        std::fs::create_dir(&keys).unwrap();
+        let names = |path: &std::path::Path, exclude_secrets| {
+            read_dir_sync(path, true, false, exclude_secrets)
+                .map(|entries| entries.into_iter().map(|e| e.name).collect::<Vec<_>>())
+        };
+        assert_eq!(names(dir.path(), false).unwrap().len(), 4);
+        assert_eq!(names(dir.path(), true).unwrap(), ["notes.txt"]);
+        assert!(names(&keys, false).is_ok());
+        assert!(names(&keys, true).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&keys, &link).unwrap();
+            assert!(names(&link, true).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarded_listings_hide_links_to_secrets() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside = outside.path().canonicalize().unwrap();
+        std::fs::write(outside.join("server.pem"), "secret").unwrap();
+        std::fs::write(outside.join("notes.txt"), "hello").unwrap();
+        std::fs::create_dir(outside.join(".ssh")).unwrap();
+        symlink(outside.join("server.pem"), root.join("key-link")).unwrap();
+        symlink(outside.join(".ssh"), root.join("dir-link")).unwrap();
+        symlink(root.join("key-link"), root.join("chained")).unwrap();
+        symlink("gone/.env", root.join("broken-secret")).unwrap();
+        symlink("gone/notes.txt", root.join("broken")).unwrap();
+        symlink(outside.join("notes.txt"), root.join("plain")).unwrap();
+
+        assert_eq!(read_dir_sync(&root, true, false, false).unwrap().len(), 6);
+        let listed: Vec<_> = read_dir_sync(&root, true, false, true)
+            .unwrap()
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.name,
+                    matches!(entry.kind, EntryKind::Symlink),
+                    entry.size,
+                )
+            })
+            .collect();
+        assert_eq!(listed[0].0, "broken");
+        assert!(listed[0].1);
+        assert_eq!(listed[1..], [("plain".to_string(), false, 5)]);
+    }
+
+    #[test]
+    fn hidden_entries_are_listed_only_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for name in ["notes.txt", ".plain", ".env"] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.join("notes.txt"), root.join(".link")).unwrap();
+            symlink("gone.txt", root.join(".broken")).unwrap();
+        }
+        let names = |show_hidden, exclude_secrets| {
+            let mut names: Vec<_> = read_dir_sync(&root, show_hidden, false, exclude_secrets)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect();
+            names.sort();
+            names
+        };
+        for exclude_secrets in [false, true] {
+            assert_eq!(names(false, exclude_secrets), ["notes.txt"]);
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                names(true, false),
+                [".broken", ".env", ".link", ".plain", "notes.txt"]
+            );
+            assert_eq!(
+                names(true, true),
+                [".broken", ".link", ".plain", "notes.txt"]
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(names(true, false), [".env", ".plain", "notes.txt"]);
+            assert_eq!(names(true, true), [".plain", "notes.txt"]);
+        }
+    }
 
     fn sorted(mut v: Vec<&str>) -> Vec<&str> {
         v.sort_by(|a, b| natural_cmp(a, b));

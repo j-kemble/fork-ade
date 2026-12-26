@@ -4,14 +4,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { usePresence } from "@/lib/usePresence";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useWorkspaceFiles } from "../hooks/useWorkspaceFiles";
-import { useComposer } from "../lib/composer";
-import { SLASH_COMMANDS } from "../lib/slashCommands";
-import { useChatStore } from "../store/chatStore";
-import { useSnippetsStore } from "../store/snippetsStore";
-import { AgentSwitcher } from "./AgentSwitcher";
-import { FilePickerContent } from "./FilePicker";
-import { SnippetPickerContent, type PickerItem } from "./SnippetPicker";
+import { useWorkspaceFiles } from "@/modules/ai/hooks/useWorkspaceFiles";
+import { useComposer } from "@/modules/ai/lib/composer";
+import { SLASH_COMMANDS } from "@/modules/ai/lib/slashCommands";
+import { useChatStore } from "@/modules/ai/store/chatStore";
+import { useSnippetsStore } from "@/modules/ai/store/snippetsStore";
+import { AgentSwitcher } from "@/modules/ai/components/AgentSwitcher";
+import { FilePickerContent } from "@/modules/ai/components/FilePicker";
+import { SnippetPickerContent, type PickerItem } from "@/modules/ai/components/SnippetPicker";
 
 type SnippetTrigger = {
   start: number;
@@ -80,6 +80,7 @@ export function AiComposerInput() {
     return () => window.clearTimeout(t);
   }, [fileTrigger]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Text changes determine textarea height.
   useEffect(() => {
     autoresize(c.textareaRef.current);
   }, [c.value, c.textareaRef]);
@@ -136,6 +137,7 @@ export function AiComposerInput() {
 
   const fileTriggerOpen = fileTrigger !== null;
   const snippetTriggerOpen = trigger !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset selection when picker results change.
   useEffect(() => {
     setActiveIndex(0);
   }, [snippetTriggerOpen, fileTriggerOpen, fileQuery]);
@@ -258,7 +260,7 @@ export function AiComposerInput() {
                   c.submit();
                 }
               }}
-              placeholder="Ask Fork ADE anything   -   # for snippets and commands, @ for files"
+              placeholder="Ask Fork ADE anything - # for snippets and commands, @ for files"
               rows={1}
               className={cn(
                 "max-h-40 flex-1 resize-none bg-transparent text-[13px] leading-relaxed outline-none",

@@ -1,3 +1,4 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 use std::collections::VecDeque;
 
 /// Byte-oriented bounded ring buffer with monotonic offsets.
@@ -40,36 +41,40 @@ impl BoundedRingBuffer {
         }
         let overflow = (self.buf.len() + data.len()).saturating_sub(self.cap);
         if overflow > 0 {
-            for _ in 0..overflow {
-                self.buf.pop_front();
-            }
+            self.buf.drain(..overflow);
             self.dropped = self.dropped.saturating_add(overflow as u64);
         }
         self.buf.extend(data);
     }
 
     pub fn read_from(&self, since: u64) -> (Vec<u8>, u64, u64) {
+        self.read_bounded(Some(since), self.cap)
+    }
+
+    pub fn read_bounded(&self, since: Option<u64>, limit: usize) -> (Vec<u8>, u64, u64) {
         let oldest = self.next_offset.saturating_sub(self.buf.len() as u64);
-        let start = since.max(oldest);
+        let start = since
+            .unwrap_or_else(|| self.next_offset.saturating_sub(limit as u64))
+            .clamp(oldest, self.next_offset);
         let skip = (start - oldest) as usize;
-        let (front, back) = self.buf.as_slices();
-        let mut out = Vec::with_capacity(self.buf.len().saturating_sub(skip));
-        if skip < front.len() {
-            out.extend_from_slice(&front[skip..]);
-            out.extend_from_slice(back);
-        } else {
-            let back_skip = skip - front.len();
-            if back_skip < back.len() {
-                out.extend_from_slice(&back[back_skip..]);
-            }
-        }
-        (out, self.next_offset, self.dropped)
+        let take = limit.min(self.buf.len() - skip);
+        let bytes = self.buf.range(skip..skip + take).copied().collect();
+        (bytes, start + take as u64, self.dropped)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::BoundedRingBuffer;
+
+    #[test]
+    fn bounds_tail_and_incremental_log_reads() {
+        let mut buf = BoundedRingBuffer::new(16);
+        buf.push(b"0123456789");
+        assert_eq!(buf.read_bounded(None, 4), (b"6789".to_vec(), 10, 0));
+        assert_eq!(buf.read_bounded(Some(0), 4), (b"0123".to_vec(), 4, 0));
+        assert_eq!(buf.read_bounded(Some(4), 4), (b"4567".to_vec(), 8, 0));
+    }
 
     #[test]
     fn read_from_returns_all_when_within_cap() {

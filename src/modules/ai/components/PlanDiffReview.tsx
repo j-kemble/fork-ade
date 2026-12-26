@@ -1,3 +1,6 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
+import { presentableDiff } from "@codemirror/merge";
+import { Text } from "@codemirror/state";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -9,50 +12,58 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useState } from "react";
-import { usePlanStore, type QueuedEdit } from "../store/planStore";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { usePlanStore, type QueuedEdit } from "@/modules/ai/store/planStore";
 
 function basename(p: string): string {
   const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
   return i >= 0 ? p.slice(i + 1) : p;
 }
 
-function diffStats(
-  original: string,
-  proposed: string,
-): { added: number; removed: number } {
-  const a = original.split("\n");
-  const b = proposed.split("\n");
-  const setA = new Set(a);
-  const setB = new Set(b);
-  let added = 0;
-  let removed = 0;
-  for (const line of b) if (!setA.has(line)) added++;
-  for (const line of a) if (!setB.has(line)) removed++;
-  return { added, removed };
+function changedLines(original: string, proposed: string) {
+  const lines: { id: string; kind: "add" | "del"; text: string }[] = [];
+  const before = Text.of(original.split("\n"));
+  const after = Text.of(proposed.split("\n"));
+  const seen = new Set<string>();
+  for (const change of presentableDiff(original, proposed)) {
+    for (const { kind, from, to, doc } of [
+      { kind: "del" as const, from: change.fromA, to: change.toA, doc: before },
+      { kind: "add" as const, from: change.fromB, to: change.toB, doc: after },
+    ]) {
+      if (from === to) continue;
+      const last = doc.lineAt(to - 1).number;
+      for (let number = doc.lineAt(from).number; number <= last; number++) {
+        const id = `${kind}:${number}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        lines.push({ id, kind, text: doc.line(number).text });
+      }
+    }
+  }
+  return lines;
+}
+
+async function applyPlan(): Promise<void> {
+  try {
+    const results = await usePlanStore.getState().applyAll();
+    const failed = results.filter((result) => !result.ok).length;
+    if (failed)
+      toast.error(
+        `Could not apply ${failed} of ${results.length} planned changes.`,
+      );
+  } catch (error) {
+    toast.error(`Could not apply the plan: ${String(error)}`);
+  }
 }
 
 export function PlanDiffReview() {
   const queue = usePlanStore((s) => s.queue);
   const removeOne = usePlanStore((s) => s.removeOne);
   const clear = usePlanStore((s) => s.clear);
-  const applyAll = usePlanStore((s) => s.applyAll);
-  const [busy, setBusy] = useState(false);
+  const busy = usePlanStore((s) => s.applying);
 
   if (queue.length === 0) return null;
-
-  const onApply = async () => {
-    setBusy(true);
-    try {
-      const results = await applyAll();
-      const failed = results.filter((r) => !r.ok);
-      if (failed.length) {
-        console.error("plan apply failures:", failed);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-background/85 backdrop-blur-xl">
@@ -81,7 +92,7 @@ export function PlanDiffReview() {
             type="button"
             size="sm"
             className="h-7 gap-1.5 text-[11px]"
-            onClick={onApply}
+            onClick={() => void applyPlan()}
             disabled={busy}
           >
             <HugeiconsIcon icon={Tick02Icon} size={12} strokeWidth={2} />
@@ -91,7 +102,12 @@ export function PlanDiffReview() {
       </div>
       <ul className="flex flex-1 flex-col gap-1.5 overflow-auto p-3">
         {queue.map((q) => (
-          <PlanRow key={q.id} item={q} onReject={() => removeOne(q.id)} />
+          <PlanRow
+            key={q.id}
+            item={q}
+            busy={busy}
+            onReject={() => removeOne(q.id)}
+          />
         ))}
       </ul>
     </div>
@@ -100,22 +116,24 @@ export function PlanDiffReview() {
 
 function PlanRow({
   item,
+  busy,
   onReject,
 }: {
   item: QueuedEdit;
+  busy: boolean;
   onReject: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const isDir = item.kind === "create_directory";
   const isNew = item.isNewFile && !isDir;
-  const stats = isDir
-    ? null
-    : diffStats(item.originalContent, item.proposedContent);
-  const Icon = isDir
-    ? FolderAddIcon
-    : isNew
-      ? FilePlusIcon
-      : FileEditIcon;
+  const lines = useMemo(
+    () =>
+      isDir ? [] : changedLines(item.originalContent, item.proposedContent),
+    [isDir, item.originalContent, item.proposedContent],
+  );
+  const added = lines.filter((line) => line.kind === "add").length;
+  const removed = lines.length - added;
+  const Icon = isDir ? FolderAddIcon : isNew ? FilePlusIcon : FileEditIcon;
 
   return (
     <li className="group/row overflow-hidden rounded-md border border-border/50 bg-card">
@@ -153,19 +171,19 @@ function PlanRow({
           <div className="truncate font-mono text-[10px] text-muted-foreground">
             {item.path}
           </div>
-          {stats ? (
+          {!isDir ? (
             <div className="mt-0.5 flex items-center gap-2 text-[10px] tabular-nums">
               <span className="text-emerald-600 dark:text-emerald-400">
-                +{stats.added}
+                +{added}
               </span>
-              <span className="text-destructive">−{stats.removed}</span>
+              <span className="text-destructive">−{removed}</span>
               <span className="text-muted-foreground">
                 {item.kind === "multi_edit" ? "multi-edit" : item.kind}
               </span>
             </div>
           ) : (
             <div className="mt-0.5 text-[10px] text-muted-foreground">
-              {item.description ?? "create directory"}
+              Create directory
             </div>
           )}
         </div>
@@ -175,17 +193,20 @@ function PlanRow({
           variant="ghost"
           className="size-5 shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100"
           onClick={onReject}
+          disabled={busy}
           aria-label="Reject"
         >
           <HugeiconsIcon icon={Cancel01Icon} size={11} strokeWidth={1.75} />
         </Button>
       </div>
+      {item.composeError || item.applyError ? (
+        <p role="alert" className="px-2.5 pb-2 text-[11px] text-destructive">
+          {item.composeError ?? item.applyError}
+        </p>
+      ) : null}
       {open && !isDir ? (
         <div className="border-t border-border/40 bg-muted/20 px-2.5 py-2">
-          <UnifiedDiffPreview
-            original={item.originalContent}
-            proposed={item.proposedContent}
-          />
+          <UnifiedDiffPreview lines={lines} />
         </div>
       ) : null}
     </li>
@@ -193,25 +214,10 @@ function PlanRow({
 }
 
 function UnifiedDiffPreview({
-  original,
-  proposed,
+  lines,
 }: {
-  original: string;
-  proposed: string;
+  lines: ReturnType<typeof changedLines>;
 }) {
-  // Coarse line-level diff (LCS-lite via set membership). For real diffs
-  // we'd reach for a library; this is good enough for at-a-glance review.
-  const a = original.split("\n");
-  const b = proposed.split("\n");
-  const setA = new Set(a);
-  const setB = new Set(b);
-
-  const lines: Array<{ kind: "add" | "del" | "ctx"; text: string }> = [];
-  // First pass: removed (in a, not in b).
-  for (const l of a) if (!setB.has(l)) lines.push({ kind: "del", text: l });
-  // Then: added (in b, not in a).
-  for (const l of b) if (!setA.has(l)) lines.push({ kind: "add", text: l });
-
   if (lines.length === 0) {
     return (
       <div className="text-[11px] italic text-muted-foreground">
@@ -227,9 +233,9 @@ function UnifiedDiffPreview({
   return (
     <div className="overflow-hidden rounded border border-border/40 font-mono text-[11px] leading-relaxed">
       <div className="max-h-72 overflow-auto">
-        {shown.map((l, i) => (
+        {shown.map((l) => (
           <div
-            key={i}
+            key={l.id}
             className={cn(
               "flex whitespace-pre",
               l.kind === "add"

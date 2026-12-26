@@ -1,17 +1,14 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelCapabilities, ModelInfo } from "../config";
+import { secretFingerprint } from "@/modules/ai/lib/modelCache";
+import { decodeBufferedResponse } from "@/modules/ai/lib/proxyFetch";
+import type { ModelCapabilities, ModelInfo } from "@/modules/ai/config";
 
 const OPENROUTER_MODELS_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=text";
 const CATALOG_TTL_MS = 5 * 60_000;
 export const OPENROUTER_MODEL_ID_PREFIX = "openrouter:";
-
-type HttpResponse = {
-  status: number;
-  headers: Record<string, string>;
-  body: number[];
-};
 
 export type OpenRouterModel = {
   id: string;
@@ -69,9 +66,17 @@ const EMPTY_SNAPSHOT: OpenRouterCatalogSnapshot = {
 
 let snapshot = EMPTY_SNAPSHOT;
 let activeApiKey = "";
-type CatalogRequest = { apiKey: string; promise: Promise<void> };
+let activeFingerprint = "";
+type CatalogRequest = {
+  apiKey: string;
+  requestId: string;
+  promise: Promise<void>;
+};
 let request: CatalogRequest | null = null;
 const knownBatchOnlyIdsByKey = new Map<string, Set<string>>();
+// Holds marks for the active key until its fingerprint is known.
+const unattributedBatchOnlyIds = new Set<string>();
+const MAX_BATCH_ONLY_IDS = 256;
 const listeners = new Set<() => void>();
 
 export function openRouterInternalModelId(openrouterModelId: string): string {
@@ -85,10 +90,6 @@ function notify(): void {
 function setSnapshot(next: OpenRouterCatalogSnapshot): void {
   snapshot = next;
   notify();
-}
-
-function decodeBody(body: number[]): string {
-  return new TextDecoder().decode(Uint8Array.from(body));
 }
 
 function responseError(status: number, body: string): Error {
@@ -249,11 +250,23 @@ function isBatchOnlyModel(model: OpenRouterModel): boolean {
   return parameters.some((parameter) => parameter.toLowerCase() === "batch");
 }
 
+function addBatchOnlyId(ids: Set<string>, id: string): void {
+  ids.add(id);
+  const oldest = ids.values().next().value;
+  if (ids.size > MAX_BATCH_ONLY_IDS && oldest !== undefined) ids.delete(oldest);
+}
+
 function knownBatchOnlyIds(): Set<string> {
-  let ids = knownBatchOnlyIdsByKey.get(activeApiKey);
+  if (!activeFingerprint) return unattributedBatchOnlyIds;
+  let ids = knownBatchOnlyIdsByKey.get(activeFingerprint);
   if (!ids) {
     ids = new Set<string>();
-    knownBatchOnlyIdsByKey.set(activeApiKey, ids);
+  }
+  knownBatchOnlyIdsByKey.delete(activeFingerprint);
+  knownBatchOnlyIdsByKey.set(activeFingerprint, ids);
+  const oldest = knownBatchOnlyIdsByKey.keys().next().value;
+  if (knownBatchOnlyIdsByKey.size > 16 && oldest !== undefined) {
+    knownBatchOnlyIdsByKey.delete(oldest);
   }
   return ids;
 }
@@ -265,8 +278,7 @@ export function toOpenRouterModelInfo(
   if (!normalized) return null;
   const id = normalized.id;
   const parameters = new Set(normalized.supported_parameters ?? []);
-  const batchOnly =
-    isBatchOnlyModel(normalized) || knownBatchOnlyIds().has(normalized.id);
+  const batchOnly = isBatchOnlyModel(normalized);
   const inputs = normalized.architecture?.input_modalities ?? [];
   const tags = [
     ...(inputs.includes("image") ? (["vision"] as const) : []),
@@ -313,8 +325,9 @@ export function parseOpenRouterModels(body: string): OpenRouterModelInfo[] {
 
 export async function fetchOpenRouterModels(
   apiKey: string,
+  requestId?: string,
 ): Promise<OpenRouterModelInfo[]> {
-  const response = await invoke<HttpResponse>("ai_http_request", {
+  const response = await invoke<ArrayBuffer>("ai_http_request", {
     url: OPENROUTER_MODELS_URL,
     method: "GET",
     headers: {
@@ -322,10 +335,12 @@ export async function fetchOpenRouterModels(
       "HTTP-Referer": "https://github.com/j-kemble/fork-ade",
       "X-OpenRouter-Title": "Fork ADE",
     },
+    requestId,
   });
-  const body = decodeBody(response.body);
-  if (response.status < 200 || response.status >= 300) {
-    throw responseError(response.status, body);
+  const decoded = decodeBufferedResponse(response);
+  const body = await decoded.text();
+  if (!decoded.ok) {
+    throw responseError(decoded.status, body);
   }
   return parseOpenRouterModels(body);
 }
@@ -371,18 +386,35 @@ export async function loadOpenRouterCatalog(
   if (request?.apiKey === normalizedApiKey) return request.promise;
 
   setSnapshot({ ...snapshot, status: "loading", error: null });
-  const promise = fetchOpenRouterModels(normalizedApiKey)
-    .then((models) => {
-      if (activeApiKey !== normalizedApiKey) return;
+  const requestId = crypto.randomUUID();
+  // Identity, not the key, decides ownership: switching A to B and back to A
+  // leaves an older request for the same key in flight.
+  const isCurrent = () => request === currentRequest;
+  const promise = Promise.all([
+    fetchOpenRouterModels(normalizedApiKey, requestId),
+    secretFingerprint(normalizedApiKey),
+  ])
+    .then(([models, fingerprint]) => {
+      if (!isCurrent()) return;
+      activeFingerprint = fingerprint ?? "";
+      const batchOnly = knownBatchOnlyIds();
+      if (batchOnly !== unattributedBatchOnlyIds) {
+        for (const id of unattributedBatchOnlyIds) addBatchOnlyId(batchOnly, id);
+        unattributedBatchOnlyIds.clear();
+      }
       setSnapshot({
-        models,
+        models: models.map((model) =>
+          batchOnly.has(model.openrouterModelId)
+            ? { ...model, batchOnly: true, hint: "Batch only" }
+            : model,
+        ),
         status: "ready",
         error: null,
         loadedAt: Date.now(),
       });
     })
     .catch((error) => {
-      if (activeApiKey !== normalizedApiKey) return;
+      if (!isCurrent()) return;
       setSnapshot({
         ...snapshot,
         status: "error",
@@ -390,22 +422,34 @@ export async function loadOpenRouterCatalog(
       });
     })
     .finally(() => {
-      if (request?.apiKey === normalizedApiKey) request = null;
+      if (isCurrent()) request = null;
     });
-  request = { apiKey: normalizedApiKey, promise };
+  const currentRequest: CatalogRequest = {
+    apiKey: normalizedApiKey,
+    requestId,
+    promise,
+  };
+  request = currentRequest;
   return promise;
 }
 
 function activateApiKey(apiKey: string): void {
   if (activeApiKey === apiKey) return;
   activeApiKey = apiKey;
-  request = null;
+  activeFingerprint = "";
+  unattributedBatchOnlyIds.clear();
+  if (request) {
+    void invoke("ai_http_cancel", { requestId: request.requestId }).catch(
+      () => {},
+    );
+    request = null;
+  }
   setSnapshot(EMPTY_SNAPSHOT);
 }
 
 export function markOpenRouterModelBatchOnly(modelId: string): void {
-  if (!modelId.trim()) return;
-  knownBatchOnlyIds().add(modelId);
+  if (!modelId.trim() || !activeApiKey) return;
+  addBatchOnlyId(knownBatchOnlyIds(), modelId);
   const models = snapshot.models.map((model) =>
     model.openrouterModelId === modelId
       ? { ...model, batchOnly: true, hint: "Batch only" }

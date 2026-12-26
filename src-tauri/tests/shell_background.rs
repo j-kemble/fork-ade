@@ -38,10 +38,10 @@ fn spawn_captures_stdout_and_exits_zero() {
         background::spawn("printf 'hello\\n'".into(), None, WorkspaceEnv::Local).expect("spawn");
 
     assert!(wait_until(Duration::from_secs(5), || {
-        proc.read_logs(0).exited
+        proc.read_logs(Some(0)).exited
     }));
 
-    let logs = proc.read_logs(0);
+    let logs = proc.read_logs(Some(0));
     assert!(logs.bytes.contains("hello"));
     assert!(logs.exited);
     assert_eq!(logs.exit_code, Some(0));
@@ -52,9 +52,9 @@ fn spawn_captures_nonzero_exit() {
     let proc = background::spawn("exit 42".into(), None, WorkspaceEnv::Local).expect("spawn");
 
     assert!(wait_until(Duration::from_secs(5), || {
-        proc.read_logs(0).exited
+        proc.read_logs(Some(0)).exited
     }));
-    assert_eq!(proc.read_logs(0).exit_code, Some(42));
+    assert_eq!(proc.read_logs(Some(0)).exit_code, Some(42));
 }
 
 #[test]
@@ -64,7 +64,9 @@ fn kill_terminates_a_running_process() {
     proc.kill();
 
     assert!(
-        wait_until(Duration::from_secs(5), || { proc.read_logs(0).exited }),
+        wait_until(Duration::from_secs(5), || {
+            proc.read_logs(Some(0)).exited
+        }),
         "killed process must reach exited state",
     );
 }
@@ -79,13 +81,13 @@ fn read_logs_advances_offset() {
     .expect("spawn");
 
     assert!(wait_until(Duration::from_secs(5), || {
-        proc.read_logs(0).exited
+        proc.read_logs(Some(0)).exited
     }));
 
-    let first = proc.read_logs(0);
+    let first = proc.read_logs(Some(0));
     assert!(first.next_offset > 0);
 
-    let next = proc.read_logs(first.next_offset);
+    let next = proc.read_logs(Some(first.next_offset));
     assert!(
         next.bytes.is_empty(),
         "consumed offset must return no bytes"
@@ -101,7 +103,7 @@ fn info_reflects_command_and_exit() {
     assert_eq!(info_running.command, "true");
 
     assert!(wait_until(Duration::from_secs(5), || {
-        proc.read_logs(0).exited
+        proc.read_logs(Some(0)).exited
     }));
     let info_done = proc.info(7);
     assert!(info_done.exited);

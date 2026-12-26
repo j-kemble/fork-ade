@@ -1,28 +1,24 @@
+// Modified by j-kemble, 2026, from Terax (https://github.com/crynta/terax-ai). See CHANGES.md.
 import type { ToolExecutionOptions } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolContext } from "./context";
+import type { ToolContext } from "@/modules/ai/tools/context";
 
 const nativeMock = vi.hoisted(() => ({
   canonicalize: vi.fn(async (path: string) => path),
   readFile: vi.fn(),
-  writeFile: vi.fn(async () => undefined),
+  writeFile: vi.fn(async () => ({ mtime: 13, stamp: "v1:saved" })),
 }));
 
-vi.mock("../lib/native", () => ({ native: nativeMock }));
+vi.mock("@/modules/ai/lib/native", () => ({ native: nativeMock }));
 
-vi.mock("../lib/security", () => ({
-  checkWritableCanonical: vi.fn(async (path: string) => ({
-    ok: true as const,
-    canonical: path,
-  })),
-}));
-
-vi.mock("../store/planStore", () => ({
+vi.mock("@/modules/ai/store/planStore", () => ({
   newQueuedEditId: () => "queued-edit",
   usePlanStore: { getState: () => ({ active: false, enqueue: vi.fn() }) },
 }));
 
-import { buildEditTools } from "./edit";
+import { checkPlanSnapshot } from "@/modules/ai/lib/approvalFiles";
+import { pinApproval } from "@/modules/ai/lib/approvals";
+import { buildEditTools } from "@/modules/ai/tools/edit";
 
 const toolOptions: ToolExecutionOptions = {
   toolCallId: "tool-call",
@@ -51,11 +47,13 @@ function readContext() {
   return makeContext(new Map([[FILE, { size: 0, hash: 0 }]]));
 }
 
-function setFile(content: string) {
+function setFile(content: string, stamp?: string) {
   nativeMock.readFile.mockResolvedValue({
     kind: "text",
     content,
     size: content.length,
+    mtime: 12,
+    stamp,
   });
 }
 
@@ -82,7 +80,6 @@ async function runMultiEdit(
 beforeEach(() => {
   vi.clearAllMocks();
   nativeMock.canonicalize.mockImplementation(async (p: string) => p);
-  nativeMock.writeFile.mockResolvedValue(undefined);
 });
 
 describe("edit tool guards", () => {
@@ -174,7 +171,10 @@ describe("edit tool replacement", () => {
       new_string: "there",
     });
     expect(result.replacements).toBe(1);
-    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "hello there");
+    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "hello there", {
+      expectedMtime: 12,
+      workspace: { kind: "local" },
+    });
   });
 
   it("replaces every occurrence and counts them with replace_all", async () => {
@@ -186,7 +186,10 @@ describe("edit tool replacement", () => {
       replace_all: true,
     });
     expect(result.replacements).toBe(3);
-    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "z b z b z");
+    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "z b z b z", {
+      expectedMtime: 12,
+      workspace: { kind: "local" },
+    });
   });
 });
 
@@ -201,7 +204,10 @@ describe("multi_edit atomicity", () => {
       ],
     });
     expect(result.replacements).toBe(2);
-    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "1 2");
+    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "1 2", {
+      expectedMtime: 12,
+      workspace: { kind: "local" },
+    });
   });
 
   it("writes nothing when a later edit in the batch fails", async () => {
@@ -227,6 +233,123 @@ describe("multi_edit atomicity", () => {
       ],
     });
     expect(result.error).toContain("not unique");
+    expect(nativeMock.writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("reviewed plan snapshots", () => {
+  it("uses stamps in preference to mtime", () => {
+    const pin = {
+      approvalId: "review",
+      workspace: { kind: "local" } as const,
+      planMode: true,
+      isNewFile: false,
+      reviewedContent: "hello",
+      expectedMtime: 12,
+      expectedStamp: "v1:reviewed",
+    };
+    const snapshot = {
+      content: "hello",
+      isNewFile: false,
+      expectedMtime: 12,
+      expectedStamp: "v1:outside",
+    };
+    expect(() => checkPlanSnapshot(pin, true, snapshot)).toThrow("conflict");
+    expect(() =>
+      checkPlanSnapshot(pin, true, {
+        ...snapshot,
+        expectedMtime: 13,
+        expectedStamp: "v1:reviewed",
+      }),
+    ).not.toThrow();
+  });
+});
+
+describe("reviewed edit targets", () => {
+  it("uses the reviewed absolute path after the live cwd changes", async () => {
+    setFile("hello", "v1:reviewed");
+    const ctx = {
+      ...readContext(),
+      getCwd: () => "/other",
+      requirePinnedApprovals: true,
+    };
+    pinApproval("session", toolOptions.toolCallId, {
+      approvalId: "review",
+      absPath: FILE,
+      workspace: { kind: "local" },
+      expectedMtime: 12,
+      expectedStamp: "v1:reviewed",
+      reviewedContent: "hello",
+      planMode: false,
+    });
+    expect(
+      await runEdit(ctx, {
+        path: "a.txt",
+        old_string: "hello",
+        new_string: "bye",
+      }),
+    ).toMatchObject({ replacements: 1 });
+    expect(nativeMock.writeFile).toHaveBeenCalledWith(FILE, "bye", {
+      expectedMtime: 12,
+      expectedStamp: "v1:reviewed",
+      workspace: { kind: "local" },
+    });
+    expect(
+      (
+        await runEdit(ctx, {
+          path: "a.txt",
+          old_string: "hello",
+          new_string: "bye",
+        })
+      ).error,
+    ).toContain("reviewed tool target is unavailable");
+  });
+
+  it.each([
+    ["v1:reviewed", "v1:outside"],
+    [undefined, "v1:outside"],
+    ["v1:reviewed", undefined],
+  ])("refuses different stamps at the same mtime (%s, %s)", async (expectedStamp, stamp) => {
+    setFile("hello", stamp);
+    const ctx = { ...readContext(), requirePinnedApprovals: true };
+    pinApproval("session", toolOptions.toolCallId, {
+      approvalId: "review",
+      absPath: FILE,
+      workspace: { kind: "local" },
+      expectedMtime: 12,
+      expectedStamp,
+      reviewedContent: "hello",
+      planMode: false,
+    });
+    const result = await runEdit(ctx, {
+      path: FILE,
+      old_string: "hello",
+      new_string: "bye",
+    });
+    expect(result.error).toContain("conflict");
+    expect(nativeMock.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses a target with a version newer than the approval", async () => {
+    setFile("hello");
+    const ctx = { ...readContext(), requirePinnedApprovals: true };
+    pinApproval("session", toolOptions.toolCallId, {
+      approvalId: "review",
+      absPath: FILE,
+      workspace: { kind: "local" },
+      expectedMtime: 11,
+      reviewedContent: "hello",
+      planMode: false,
+    });
+    expect(
+      (
+        await runEdit(ctx, {
+          path: "a.txt",
+          old_string: "hello",
+          new_string: "bye",
+        })
+      ).error,
+    ).toContain("conflict");
     expect(nativeMock.writeFile).not.toHaveBeenCalled();
   });
 });
