@@ -169,7 +169,7 @@ describe("redactSensitive", () => {
     "session_id=abc",
     "PHP_SESSION_ID=abc",
     '{"session_id":42,"sessionId":true}',
-    '{"passwordless":"yes","password1x":"b"}',
+    '{"passwordless":"yes"}',
     '{"my_session_id":"abc"}',
   ])("keeps the harmless values in %j", (text) => {
     expect(redactSensitive(text)).toBe(text);
@@ -459,6 +459,9 @@ describe("redaction runtime", () => {
     "pass: 5\n",
     "password=;",
     "password: | ",
+    "password: |\n token: |\n",
+    "password=token=",
+    "password=a,token:'b ",
     "password= # ",
     '"password":"a',
     '"password":5,',
@@ -546,6 +549,11 @@ describe("structured JSON values", () => {
       'DB_PASSWORD="x" {"token":["a"]} run API_KEY=abc now',
       'DB_PASSWORD="<REDACTED>" {"token":["<REDACTED>"]} run API_KEY=<REDACTED> now',
     ],
+    ['{"secret":{"DB_PASSWORD=abc":1}}', '{"secret":{"DB_PASSWORD=<REDACTED>":"<REDACTED>"}}'],
+    [
+      `{"secret":{'{"token":"abc"}' => 1}}`,
+      '{"secret":{"<REDACTED>" => "<REDACTED>"}}',
+    ],
     [
       `{"tokens":{"a":1},"auth_tokens":{"sk-${"a".repeat(24)}":1}}`,
       '{"tokens":{"a":1},"auth_tokens":{"<REDACTED:openai-key>":"<REDACTED>"}}',
@@ -622,6 +630,133 @@ describe("structured JSON values", () => {
     const start = performance.now();
     redactSensitive(text);
     expect(performance.now() - start).toBeLessThan(400);
+  });
+});
+
+describe("structures under names that only hint at a credential", () => {
+  it.each([
+    [
+      '{"custom_key":[123456789012, 42, "hunter2Xy9", "main"]}',
+      '{"custom_key":["<REDACTED>", 42, "<REDACTED>", "main"]}',
+    ],
+    [
+      '{"custom_key":{"a":"hunter2Xy9","b":{"c":["main","hunter2Xy9"]},"d":true},"e":"hunter2Xy9"}',
+      '{"custom_key":{"a":"<REDACTED>","b":{"c":["main","<REDACTED>"]},"d":true},"e":"hunter2Xy9"}',
+    ],
+    [
+      '{"custom_key":{"password":"abc","pass":12,"dbPass":1234567,"access_tokens":3,"token":5,"secret":null}}',
+      '{"custom_key":{"password":"<REDACTED>","pass":12,"dbPass":"<REDACTED>","access_tokens":3,"token":"<REDACTED>","secret":null}}',
+    ],
+    [
+      '{"custom_key":{"password":{"a":["b",1]},"pwd":"/home/me/app1234","x":""}}',
+      '{"custom_key":{"password":{"a":["<REDACTED>","<REDACTED>"]},"pwd":"/home/me/app1234","x":""}}',
+    ],
+    // Names that the search for quoted keys does not cover.
+    [
+      '{"custom_key":{"my password":"abc","my secret":{"a":"b"},"my pass":7,"my token":true}}',
+      '{"custom_key":{"my password":"<REDACTED>","my secret":{"a":"<REDACTED>"},"my pass":7,"my token":true}}',
+    ],
+    ['{"custom_key":{token:["a"], b:1}}', '{"custom_key":{token=<REDACTED> b:1}}'],
+    [
+      "['custom_key' => ['a' => 'hunter2Xy9', 'main', 'hunter2Xy9']]",
+      "['custom_key' => ['a' => '<REDACTED>', 'main', '<REDACTED>']]",
+    ],
+    ['{"custom_key":["DB_PASSWORD=abc"]}', '{"custom_key":["DB_PASSWORD=<REDACTED>"]}'],
+    [
+      '{"custom_key":["Authorization: Bearer shorttoken"]}',
+      '{"custom_key":["Authorization: Bearer <REDACTED>"]}',
+    ],
+    [
+      String.raw`{"custom_key":["{\"password\": \"abc\"}"]}`,
+      String.raw`{"custom_key":["{\"password\": \"<REDACTED>\"}"]}`,
+    ],
+    [
+      String.raw`{"custom_key":["{\"b_key\": [\"123456789012\", \"main\"]}", "main"]}`,
+      String.raw`{"custom_key":["{\"b_key\": [\"<REDACTED>\", \"main\"]}", "main"]}`,
+    ],
+    [
+      `{"custom_key":["{'b_key': ['123456789012', 'main']}", "hunter2Xy9"]}`,
+      `{"custom_key":["{'b_key': ['<REDACTED>', 'main']}", "<REDACTED>"]}`,
+    ],
+    [
+      String.raw`log "{\"custom_key\":[\"hunter2Xy9\",123456789012]}" done`,
+      String.raw`log "{\"custom_key\":[\"<REDACTED>\",\"<REDACTED>\"]}" done`,
+    ],
+    [
+      '\ufdd0 {"custom_key":["\ufdd00\ufdd1",{"token":["a"]},"hunter2Xy9"]}',
+      '\ufdd0 {"custom_key":["\ufdd00\ufdd1",{"token":["<REDACTED>"]},"<REDACTED>"]}',
+    ],
+    // The structure in the redacted value never makes it to the output.
+    [
+      String.raw`${"\ufdd0"} {"custom_key":["hunter2Xy9 {\"token\":[\"a\"]}"]}`,
+      `\ufdd0 {"custom_key":["<REDACTED>"]}`,
+    ],
+    ['{"custom_key":{"DB_PASSWORD=abc":1}}', '{"custom_key":{"DB_PASSWORD=<REDACTED>":"<REDACTED>"}}'],
+  ])("redacts only what looks like a credential in %s", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  it.each([
+    ['{"custom_key":["main","hunter2Xy9', '{"custom_key":["main",<REDACTED>'],
+    [
+      '{"custom_key":["hunter2Xy9\n[INFO] request abc12345 done',
+      '{"custom_key":[<REDACTED>\n[INFO] request abc12345 done',
+    ],
+    [
+      '{"custom_key":["hunter2Xy9"}\nrequest "abc12345" done',
+      '{"custom_key":["<REDACTED>"}\nrequest "abc12345" done',
+    ],
+    [
+      '{"custom_key":["hunter2Xy9",\n[INFO] request abc12345 done',
+      '{"custom_key":["<REDACTED>",\n[INFO] request abc12345 done',
+    ],
+    [
+      '{"custom_key":["hunter2Xy9",\nrequest abc12345 done',
+      '{"custom_key":["<REDACTED>",\nrequest abc12345 done',
+    ],
+    [
+      String.raw`{"line":"{\"custom_key\":[\"hunter2Xy9","id":"abc12345"}`,
+      String.raw`{"line":"{\"custom_key\":[<REDACTED>","id":"abc12345"}`,
+    ],
+  ])("stops where the structure in %j breaks off", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
+  });
+
+  const nestedBlocks = Array.from(
+    { length: 850 },
+    (_, depth) => `${" ".repeat(depth)}token: |\n`,
+  ).join("");
+  const fill = (unit: string) =>
+    unit.repeat(Math.ceil(400_000 / unit.length));
+  it.each([
+    ["leaves", `{"custom_key":[${fill('"hunter2Xy9",1,')}2]}`],
+    ["objects", `{"custom_key":[${fill('{"a":"b"},')}2]}`],
+    ["deep nesting", `{"custom_key":${"[".repeat(200_000)}${"]".repeat(200_000)}}`],
+    ["nested hints", fill('{"custom_key":')],
+    ["mixed quotes", fill(`{"custom_key":{'my_key':`)],
+    ["nested secrets", `{"custom_key":[${fill('{"token":["a"]},')}2]}`],
+    ["mismatched containers", fill('{"custom_key":[}')],
+    ["cut off strings", fill('{"custom_key":["a\n')],
+    ["cut off strings of the other kind", fill(`{'custom_key':["a\n`)],
+    ["cut off containers", fill('{"custom_key":["a",')],
+    ["escaped containers", fill(String.raw`{\"custom_key\":[\"a\"]},`)],
+    ["escaped containers in a leaf", `{"custom_key":["${fill(String.raw`{\"b_key\": [\"a`)}"]}`],
+    ["blanks", `{"custom_key":[${fill(" ")}`],
+    ["nested YAML blocks", `password="\n${nestedBlocks}"`],
+    ["backslashes", `{"custom_key":["${fill("\\")}`],
+    [
+      "distinct keys",
+      Array.from(
+        { length: 6_000 },
+        (_, i) =>
+          `{"db${i}_password":"a 'token${i}':'b","app${i}_key":["hunter2Xy9 'c${i}':'d"],"n${i}":1}\n`,
+      ).join(""),
+    ],
+    ["mappings", fill('custom_key: {"token":"abc","user":"bob"}\n')],
+  ])("handles %s in linear time", (_label, text) => {
+    const start = performance.now();
+    redactSensitive(text);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 
@@ -989,6 +1124,20 @@ describe("name classification", () => {
       '{"DBPASS":"<REDACTED>","TOKENVALUE":"<REDACTED>","DEPLOY_KEY":"<REDACTED>"}',
     ],
     ['{"passcode":"948271"}', '{"passcode":"<REDACTED>"}'],
+    ["SESSION=123456789012", "SESSION=<REDACTED>"],
+    ['{"session_id":"123456789012"}', '{"session_id":"<REDACTED>"}'],
+    ['{"custom_key":123456789012}', '{"custom_key":"<REDACTED>"}'],
+    ['myCookie="foo=1; sid=123456789012"', 'myCookie="<REDACTED>"'],
+    ["passwordx=abc", "passwordx=<REDACTED>"],
+    ["pass123abc=abc", "pass123abc=<REDACTED>"],
+    ["dbpass123abc=abc", "dbpass123abc=<REDACTED>"],
+    ["passwd123abc=abc", "passwd123abc=<REDACTED>"],
+    ["pwd123abc=abc", "pwd123abc=<REDACTED>"],
+    ['{"password1x":"b"}', '{"password1x":"<REDACTED>"}'],
+    ['{"passwordx":"b"}', '{"passwordx":"<REDACTED>"}'],
+    ['{"pass123abc":"abc"}', '{"pass123abc":"<REDACTED>"}'],
+    ['{"dbpass123abc":"abc"}', '{"dbpass123abc":"<REDACTED>"}'],
+    ['{"passwd123abc":"abc"}', '{"passwd123abc":"<REDACTED>"}'],
   ])("redacts secret name in %s", (text, expected) => {
     expect(redactSensitive(text)).toBe(expected);
   });
@@ -1063,10 +1212,68 @@ describe("name classification", () => {
     "idempotency_key=abc",
     '{"object_key":"a/b.txt"}',
     "session_id=2026-12-25T20:32:49Z",
+    "SESSION=2026-12-25",
+    '{"passenger":"a","passport":"b","bypass":"c","compass":"d"}',
+    '{"password_less":"yes","isPasswordless":"no"}',
     "custom_key=https://example.com/v1/items/123",
     "const x = { session: getSession1(id) }",
   ])("keeps harmless name or value in %j", (text) => {
     expect(redactSensitive(text)).toBe(text);
+  });
+
+  it.each([
+    ['{password:false,token:"a b"}', "{password=<REDACTED>}"],
+    ['{pass1a:x, dbPass:"a b", mode:"dev"}', '{pass1a=<REDACTED> dbPass="<REDACTED>", mode:"dev"}'],
+    [`{"password":"a 'token': 'b" c', "d":1}`, `{"password":"<REDACTED>"<REDACTED>, "d":1}`],
+    [
+      `{"password":"a 'token':'b","user":"O'Neil"}`,
+      `{"password":"<REDACTED>","user":"O'Neil"}`,
+    ],
+    [
+      `{"password":"a 'token':{'b","user":"O'Neil","pin_password":1234,"d":1}`,
+      `{"password":"<REDACTED>","user":"O'Neil","pin_password":"<REDACTED>","d":1}`,
+    ],
+    [
+      `{"custom_key":["hunter2Xy9 'token':'b", "main"],"user":"O'Neil"}`,
+      `{"custom_key":["<REDACTED>", "main"],"user":"O'Neil"}`,
+    ],
+    [
+      `{'secret':{'a':'b "token":"c'}}\n{password:"d e", user:"bob"}`,
+      `{'secret':{'a':'<REDACTED>'}}\n{password="<REDACTED>", user:"bob"}`,
+    ],
+    [
+      `{'custom_key':[{'secret':{'a':'b "token":"c'}}]}\n{password:"d e"}`,
+      `{'custom_key':[{'secret':{'a':'<REDACTED>'}}]}\n{password="<REDACTED>"}`,
+    ],
+    [
+      `{'secret':['a "token":"b'], \\'c':1}\n{password:"d e"}`,
+      `{'secret':['<REDACTED>'], \\'c':1}\n{password="<REDACTED>"}`,
+    ],
+    [
+      `{"a":"b 'token':'","c":"d 'secret':'"}\n{password:'e f'}`,
+      `{"a":"b 'token':'<REDACTED>'secret':'"}\n{password='<REDACTED>'}`,
+    ],
+    ['{"password":"a "token":"b"}', '{"password":"<REDACTED>"token":"<REDACTED>"}'],
+    [`password="a token='b", user="O'Neil"`, `password="<REDACTED>", user="O'Neil"`],
+    ['custom_key: {"token":"abc","user":"bob"}', 'custom_key: {"token":"<REDACTED>","user":"bob"}'],
+    [
+      'custom_key: {"token":["abc"],"user":"bob"}',
+      'custom_key: {"token":["<REDACTED>"],"user":"bob"}',
+    ],
+    ['custom_key: {"token":"abc","a":"hunter2Xy9"}', "custom_key=<REDACTED>"],
+    ['custom_key: {"token":"abc","my password":"b"}', "custom_key=<REDACTED>"],
+    [`custom_key: {"token":"abc",'user':"bob"}`, "custom_key=<REDACTED>"],
+    ['custom_key: {"token":"abc","user":"bob"', "custom_key=<REDACTED>"],
+    [
+      'password: "a\ntoken: >\n  b"\n  c\nmode: dev',
+      'password="<REDACTED>"\nmode: dev',
+    ],
+    [
+      "custom_key: |\n  {'token': ['abc'], 'a': 1}\n  more text\nmode: dev",
+      "custom_key: <REDACTED>\nmode: dev",
+    ],
+  ])("redacts the value of a name inside another value in %j", (text, expected) => {
+    expect(redactSensitive(text)).toBe(expected);
   });
 
   it.each([

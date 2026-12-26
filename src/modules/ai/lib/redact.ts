@@ -66,12 +66,12 @@ const BENIGN_WORDS = new RegExp(
 const BROAD_SECRET_NAME = new RegExp(
   [
     "secret",
-    "passw(?:or)?d(?:\\d*_|[a-z]{2,}_)",
+    "passw(?:or)?d",
     "token(?!s_)",
-    "pwd\\d*_",
-    "[a-z\\d]pass\\d*_",
+    "pwd(?:_|\\d+[a-z\\d]*_)",
+    "[a-z\\d]pass(?:_|\\d+[a-z\\d]*_)",
     "[a-z\\d]_pass_|_pass_[a-z\\d]",
-    "_pass\\d+_",
+    "_pass\\d+[a-z\\d]*_",
     "pass(?:phrase|code|key|value|val|hash)\\d*_",
   ].join("|"),
 );
@@ -351,6 +351,21 @@ function classifyName(name: string, isJson: boolean): Strength | null {
   return core ?? classifyBroad(name, isJson);
 }
 
+type ClassifyKey = (key: string) => Strength | null;
+
+/** The same keys tend to repeat in JSON. */
+function cachedKeyClassifier(): ClassifyKey {
+  const known = new Map<string, Strength | null>();
+  return (key) => {
+    let strength = known.get(key);
+    if (strength === undefined) {
+      strength = classifyName(key, true);
+      known.set(key, strength);
+    }
+    return strength;
+  };
+}
+
 /** `PWD` usually holds the current directory. */
 function isPwdPath(name: string, value: string): boolean {
   const leaf = name.slice(
@@ -385,12 +400,18 @@ function looksLikeCredential(value: string): boolean {
       TIMESTAMP.test(piece)
     )
       continue;
-    if (piece.length >= 8 && /[A-Za-z]/.test(piece) && /\d/.test(piece))
+    if (
+      /^\d{8,}$/.test(piece) ||
+      (piece.length >= 8 && /[A-Za-z]/.test(piece) && /\d/.test(piece))
+    )
       return true;
     if (piece.length >= 20) longPiece = true;
   }
   return pieceCount === 1 && longPiece;
 }
+
+// Left by `redactJson` where the value held a credential.
+const REDACTED_LEAF = /["'[,:{]<REDACTED>|\ufdd0\d+\ufdd1/;
 
 const LINE_TEXT = /[^\r\n]*/y;
 const HORIZONTAL_SPACE = /[ \t]*/y;
@@ -623,7 +644,10 @@ function redactStructure(
   };
   const keepKey = (from: number, to: number) => {
     const key = text.slice(from, to);
-    const redacted = redactShapes(key);
+    // The key can be text with secrets of its own, as in `{"TOKEN=a": 1}`.
+    let redacted = redactShapes(key);
+    if (/[:=]/.test(key))
+      redacted = key.search(JSON_KEY) < 0 ? redactPlain(key) : bareMarker;
     if (redacted !== key) replace(from, to, redacted);
   };
   const giveUp = (end: number) => {
@@ -724,15 +748,219 @@ function numberValue(
 const PLACEHOLDER = /\ufdd0(?:\ufdd0|(\d{1,9})\ufdd1)/g;
 const SENTINEL = /\ufdd0/g;
 
-function redactJson(text: string, structures: string[]): string {
+type Edit = { from: number; to: number; replacement: string };
+
+function structureEdit(
+  text: string,
+  from: number,
+  keyQuote: string,
+  structures: string[],
+): Edit {
+  const { redacted, end } = redactStructure(text, from, keyQuote);
+  const replacement = `\ufdd0${structures.push(redacted) - 1}\ufdd1`;
+  return { from, to: end, replacement };
+}
+
+// Shows that a string really ended, as another key or item comes next.
+const CLEAN_CLOSE =
+  /\s*(?:[}\]]|$|,\s*(?:(\\{0,15}["'])[^"'\\\r\n]{0,256}\1\s*(?:[:,}\]]|=>)|[\w.-]{1,128}\s*[:=]))/y;
+
+/** Whether the closing quote is more likely to open the next string. */
+function opensNext(text: string, value: Value): boolean {
+  return value.quote !== "" && /\w/.test(text[value.end] ?? "");
+}
+
+function closesCleanly(text: string, end: number): boolean {
+  return matchEnd(CLEAN_CLOSE, text, end) >= 0;
+}
+
+/** Edits may overlap, everything that one of them covers is replaced. */
+function applyEdits(
+  text: string,
+  edits: Edit[],
+  escapeSentinels: boolean,
+): string {
+  edits.sort((a, b) => a.from - b.from || b.to - a.to);
   const chunks: string[] = [];
   let cursor = 0;
-  let escapeSentinels = false;
-  const pushRaw = (slice: string) =>
+  const keep = (to: number) => {
+    const kept = text.slice(cursor, to);
     chunks.push(
-      escapeSentinels ? slice.replace(SENTINEL, "\ufdd0\ufdd0") : slice,
+      escapeSentinels ? kept.replace(SENTINEL, "\ufdd0\ufdd0") : kept,
     );
+  };
+  for (const { from, to, replacement } of edits) {
+    if (to <= cursor) continue;
+    if (from >= cursor) keep(from);
+    chunks.push(from >= cursor ? replacement : "<REDACTED>");
+    cursor = to;
+  }
+  keep(text.length);
+  return chunks.join("");
+}
+
+function isSecretLeaf(
+  key: string,
+  strength: Strength | null,
+  value: string,
+  quoted: boolean,
+): boolean {
+  if (quoted ? !value || isPwdPath(key, value) : FLAG_VALUE.test(value))
+    return false;
+  if (!strength || strength === "hint") return looksLikeCredential(value);
+  if (quoted || matchEnd(JSON_NUMBER, value, 0) !== value.length) return true;
+  return (
+    strength === "strong" ||
+    (strength === "weak" && isLongNumber(value, 0, value.length))
+  );
+}
+
+// Unlike `redactStructure` this keeps harmless values, and it returns where it
+// stopped, since what cannot be read may be unrelated.
+function findSecretLeaves(
+  scanner: Scanner,
+  start: number,
+  keyQuote: string,
+  classify: ClassifyKey,
+  structures: string[],
+  edits: Edit[],
+  sealed: Edit[],
+): number {
+  const { text } = scanner;
+  const depth = quoteDepth(keyQuote.length - 1);
+  const closers: string[] = [];
+  let at = start;
+  let key = "";
+  // Whether a value or a key may come next.
+  let expected = true;
+
+  const checkLeaf = (from: number, body: number, to: number, quote: string) => {
+    const quoted = body > from;
+    const value = text.slice(body, to - quote.length);
+    if (isSecretLeaf(key, classify(key), value, quoted)) {
+      const mark = quoted ? quote : keyQuote;
+      const edit = { from, to, replacement: `${mark}<REDACTED>${mark}` };
+      edits.push(edit);
+      if (quote && closesCleanly(text, to)) sealed.push(edit);
+    }
+  };
+
+  // In malformed text a leaf can end with a name whose value comes after it, as
+  // in `["a,token:"b"`. The patterns that run later still have to see the name.
+  const hidesName = (from: number, to: number) => {
+    const next = skipBlanks(text, to, depth);
+    return (
+      !/^(?:[,:\]}]|=>|$)/.test(text.slice(next, next + 2)) &&
+      /[:=]/.test(text.slice(from, to))
+    );
+  };
+
+  for (;;) {
+    const previous = at;
+    at = skipBlanks(text, at, depth);
+    if (at >= text.length) return at;
+    const char = text[at];
+    if (char === "}" || char === "]") {
+      if (closers.pop() !== char) return at;
+      at++;
+      if (!closers.length) return at;
+      expected = false;
+      continue;
+    }
+    const arrow = text.startsWith("=>", at);
+    if (char === "," || char === ":" || arrow) {
+      if (char === ",") key = "";
+      expected = true;
+      at += arrow ? 2 : 1;
+      continue;
+    }
+    if (!expected) return at;
+    if (char === "{" || char === "[") {
+      const strength = classify(key);
+      if (strength && strength !== "hint") {
+        const edit = structureEdit(text, at, keyQuote, structures);
+        edits.push(edit);
+        sealed.push(edit);
+        at = edit.to;
+        expected = false;
+      } else {
+        closers.push(char === "{" ? "}" : "]");
+        at++;
+      }
+      key = "";
+      continue;
+    }
+
+    const inObject = closers[closers.length - 1] === "}";
+    let open = at;
+    while (text[open] === "\\") open++;
+    if (text[open] === '"' || text[open] === "'") {
+      const level = quoteDepth(open - at);
+      if (text[open] === '"' && level < depth) return at;
+      const from = open - 2 ** level + 1;
+      const quote = text.slice(from, open + 1);
+      const { end, closed } = scanner.quote(quote, open + 1);
+      const next = skipBlanks(text, end, depth);
+      if (
+        closed &&
+        (text.startsWith("=>", next) || (inObject && !key && text[next] === ":"))
+      ) {
+        key = text.slice(open + 1, end - quote.length);
+        at = end;
+        continue;
+      }
+      if (!closed || end !== open + 1 + quote.length) {
+        const value = quotedValue(scanner, from, quote);
+        if (!value || (value.quote && hidesName(open + 1, end))) return open + 1;
+        checkLeaf(from, open + 1, value.end, value.quote);
+        if (!value.quote) return value.end;
+      }
+      at = end;
+      expected = false;
+      continue;
+    }
+
+    if (inObject && !key) {
+      const end = matchEnd(BARE_KEY, text, at);
+      if (end >= 0 && text[skipBlanks(text, end, depth)] === ":") {
+        key = text.slice(at, end);
+        at = end;
+        continue;
+      }
+    }
+    let end = Math.max(at + 1, matchEnd(BARE_VALUE, text, at));
+    while (end > at + 1 && /[ \t]/.test(text[end - 1])) end--;
+    // Several words on a new line are more likely to be other output.
+    if (
+      hidesName(at, end) ||
+      (/[\r\n]/.test(text.slice(previous, at)) &&
+        /[ \t]/.test(text.slice(at, end)))
+    )
+      return at;
+    checkLeaf(at, at, end, "");
+    at = end;
+    expected = false;
+  }
+}
+
+type Walk = { scanner: Scanner; end: number; sealed: Edit[]; next: number };
+
+/** Whether a redacted structure or cleanly closed string covers the position. */
+function isSealed(walk: Walk, at: number): boolean {
+  const { sealed } = walk;
+  while (walk.next < sealed.length && sealed[walk.next].to <= at) walk.next++;
+  return walk.next < sealed.length && sealed[walk.next].from <= at;
+}
+
+function redactJson(text: string, structures: string[]): string {
+  const edits: Edit[] = [];
   const scanner = new Scanner(text);
+  // Structures can be nested in strings of others, once per kind of quote. For
+  // each kind the walks only move forward, so the total work stays linear.
+  const walks = new Map<string, Walk>();
+  const classify = cachedKeyClassifier();
+  let cursor = 0;
+  let sealedEnd = 0;
   JSON_KEY.lastIndex = 0;
   for (
     let found = JSON_KEY.exec(text);
@@ -740,29 +968,43 @@ function redactJson(text: string, structures: string[]): string {
     found = JSON_KEY.exec(text)
   ) {
     const { 0: match, 1: keyQuote, 2: key, index } = found;
-    const strength = classifyName(key, true);
-    if (!strength) continue;
+    if (index < sealedEnd) continue;
+    if ([...walks.values()].some((walk) => isSealed(walk, index))) continue;
     let start = index + match.length;
-    if (text[start] === "{" || text[start] === "[") {
-      if (strength === "hint") continue;
-      if (
-        !escapeSentinels &&
-        structures.length === 0 &&
-        text.includes("\ufdd0")
-      ) {
-        escapeSentinels = true;
-        for (let i = 0; i < chunks.length; i++) {
-          chunks[i] = chunks[i].replace(SENTINEL, "\ufdd0\ufdd0");
-        }
+    const quote = openingQuote(text, start);
+    const isStructure = text[start] === "{" || text[start] === "[";
+    // In malformed text a value can outlast the one it starts in.
+    if (start < cursor && !isStructure && !quote) continue;
+    const strength = classify(key);
+    if (!strength) continue;
+    if (isStructure) {
+      if (strength === "hint") {
+        const kind = keyQuote.slice(-(2 ** quoteDepth(keyQuote.length - 1)));
+        const walk = walks.get(kind) ?? {
+          scanner: new Scanner(text),
+          end: 0,
+          sealed: [],
+          next: 0,
+        };
+        walks.set(kind, walk);
+        if (start >= walk.end)
+          walk.end = findSecretLeaves(
+            walk.scanner,
+            start,
+            kind,
+            classify,
+            structures,
+            edits,
+            walk.sealed,
+          );
+        continue;
       }
-      const { redacted, end } = redactStructure(text, start, keyQuote);
-      pushRaw(text.slice(cursor, start));
-      chunks.push(`\ufdd0${structures.push(redacted) - 1}\ufdd1`);
-      cursor = end;
-      JSON_KEY.lastIndex = end;
+      const edit = structureEdit(text, start, keyQuote, structures);
+      edits.push(edit);
+      sealedEnd = edit.to;
+      cursor = Math.max(cursor, sealedEnd);
       continue;
     }
-    const quote = openingQuote(text, start);
     let value = quote
       ? quotedValue(scanner, start, quote)
       : numberValue(text, start, strength, keyQuote);
@@ -783,7 +1025,8 @@ function redactJson(text: string, structures: string[]): string {
         }
       }
     }
-    if (!value) continue;
+    if (!value || value.end <= cursor) continue;
+    if (index < cursor && opensNext(text, value)) continue;
     const rawValue = quote
       ? text.slice(start + quote.length, value.end - value.quote.length)
       : text.slice(start, value.end);
@@ -792,17 +1035,20 @@ function redactJson(text: string, structures: string[]): string {
       (strength === "hint" && !looksLikeCredential(rawValue))
     )
       continue;
-    pushRaw(text.slice(cursor, start));
-    chunks.push(`${padding}${value.quote}<REDACTED>${value.quote}`);
+    edits.push({
+      from: start,
+      to: value.end,
+      replacement: `${padding}${value.quote}<REDACTED>${value.quote}`,
+    });
     cursor = value.end;
-    JSON_KEY.lastIndex = value.end;
+    if (value.quote && closesCleanly(text, cursor)) sealedEnd = cursor;
   }
-  return cursor
-    ? chunks.join("") +
-        (escapeSentinels
-          ? text.slice(cursor).replace(SENTINEL, "\ufdd0\ufdd0")
-          : text.slice(cursor))
-    : text;
+  if (!edits.length) return text;
+  return applyEdits(
+    text,
+    edits,
+    structures.length > 0 && text.includes("\ufdd0"),
+  );
 }
 
 const YAML_HEADER =
@@ -944,20 +1190,53 @@ function isBenignValue(
   );
 }
 
+const REDACTED_VALUE = /^"<REDACTED(?::[a-z-]+)?>"$/;
+
+/** Whether the value is valid JSON in which no credential is left. */
+function isScrubbed(value: string): boolean {
+  if (!/^[{[]/.test(value)) return false;
+  const json = value.replace(/\ufdd0\d{1,9}\ufdd1/g, '"<REDACTED>"');
+  try {
+    JSON.parse(json);
+  } catch {
+    return false;
+  }
+  const edits: Edit[] = [];
+  const classify = cachedKeyClassifier();
+  findSecretLeaves(new Scanner(json), 0, '"', classify, [], edits, []);
+  return edits.every(({ from, to }) => REDACTED_VALUE.test(json.slice(from, to)));
+}
+
 function redactAssignments(text: string): string {
   const chunks: string[] = [];
   let cursor = 0;
+  // Blocks inside of a block end with it, so they are not read again.
+  let blockEnd = 0;
+  let sealedEnd = 0;
   const scanner = new Scanner(text);
   for (const found of text.matchAll(ENV_NAME)) {
     const { 0: name, index } = found;
-    if (index < cursor) continue;
+    if (index < sealedEnd) continue;
     const nameEnd = index + name.length;
     if (matchEnd(BEFORE_ASSIGN, text, nameEnd) < 0) continue;
+    // A redacted value can end with another name, as in `{pass:a,token:"b"}`.
+    const covered = index < cursor;
+    if (covered) {
+      const start = matchEnd(ASSIGN, text, nameEnd);
+      if (
+        start < cursor &&
+        !openingQuote(text, start) &&
+        (index < blockEnd || !startsLine(text, index))
+      )
+        continue;
+    }
     if (name.includes(".") && matchEnd(HOST_PORT, text, nameEnd) >= 0) continue;
     const strength = classifyName(name, false);
     if (!strength) continue;
     const value = findValue(scanner, index, nameEnd);
-    if (!value) continue;
+    if (value?.yamlBlock) blockEnd = value.end;
+    if (!value || value.end <= cursor) continue;
+    if (covered && opensNext(text, value)) continue;
     const rawValue = value.quote
       ? text.slice(
           value.start + value.quote.length,
@@ -966,7 +1245,9 @@ function redactAssignments(text: string): string {
       : text.slice(value.start, value.end).trim();
     if (
       isPwdPath(name, rawValue) ||
-      (strength === "hint" && !looksLikeCredential(rawValue))
+      (strength === "hint" &&
+        ((!looksLikeCredential(rawValue) && !REDACTED_LEAF.test(rawValue)) ||
+          isScrubbed(rawValue)))
     )
       continue;
     const isSummary =
@@ -980,13 +1261,15 @@ function redactAssignments(text: string): string {
       )
     )
       continue;
-    chunks.push(
-      text.slice(cursor, index),
-      value.yamlBlock
-        ? `${name}: <REDACTED>`
-        : `${name}=${value.quote}<REDACTED>${value.quote}`,
-    );
+    if (!covered)
+      chunks.push(
+        text.slice(cursor, index),
+        value.yamlBlock
+          ? `${name}: <REDACTED>`
+          : `${name}=${value.quote}<REDACTED>${value.quote}`,
+      );
     cursor = value.end;
+    if (value.quote && closesCleanly(text, cursor)) sealedEnd = cursor;
   }
   return cursor ? chunks.join("") + text.slice(cursor) : text;
 }
@@ -1006,15 +1289,20 @@ function redactShapes(text: string): string {
   return out;
 }
 
-export function redactSensitive(text: string): string {
-  const structures: string[] = [];
-  const out = redactAssignments(
+/** Redacts everything that is recognized without reading the text as JSON. */
+function redactPlain(text: string): string {
+  return redactAssignments(
     redactShapes(
-      redactJson(redactPrivateKeys(text), structures)
+      text
         .replace(SECRET_HEADER, "$1: <REDACTED>")
         .replace(AUTH_HEADER, "$1<REDACTED>"),
     ),
   );
+}
+
+export function redactSensitive(text: string): string {
+  const structures: string[] = [];
+  const out = redactPlain(redactJson(redactPrivateKeys(text), structures));
   return structures.length
     ? out.replace(PLACEHOLDER, (match, index?: string) =>
         index === undefined ? "\ufdd0" : (structures[Number(index)] ?? match),
